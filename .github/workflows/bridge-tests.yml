@@ -9,3 +9,5 @@ jobs:
       - uses: actions/checkout@v4
       - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/bridge_test.cpp -o bridge_test
       - run: ./bridge_test
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/scheduler_test.cpp -o scheduler_test
+      - run: ./scheduler_test
