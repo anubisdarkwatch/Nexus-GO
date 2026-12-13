@@ -1,0 +1,11 @@
+name: Bridge simulation
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  host-tests:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/bridge_test.cpp -o bridge_test
+      - run: ./bridge_test
