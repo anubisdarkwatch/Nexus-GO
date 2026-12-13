@@ -1,6 +1,10 @@
 #include <Arduino.h>
 #include <SPI.h>
 #include <RadioLib.h>
+#include <WiFi.h>
+#include <WebServer.h>
+#include <Preferences.h>
+#include <esp_system.h>
 
 // B2B Wio SX1262, not the edge-pin adapter.
 SX1262 radio = new Module(41, 39, 42, 40);
@@ -15,6 +19,39 @@ unsigned active=0;
 bool ready=false;
 uint32_t since=0;
 uint32_t count[2]={0,0};
+bool alternate=false;
+bool initialized=false;
+bool apOn=false;
+float lastRssi[2]={0,0},lastSnr[2]={0,0};
+Preferences prefs;
+WebServer server(80);
+void saveMode(uint8_t mode){prefs.putUChar("rxmode",mode);}
+void startPortal(){
+  if(apOn)return;
+  // Unique randomly generated credential, available only via physical serial.
+  String pass=prefs.getString("apkey","");
+  if(pass.length()!=16){
+    char key[17];snprintf(key,sizeof(key),"%08lx%08lx",(unsigned long)esp_random(),(unsigned long)esp_random());
+    pass=key;if(prefs.putString("apkey",pass)!=pass.length()){Serial.println("AP credential storage failed");return;}
+  }
+  WiFi.mode(WIFI_AP);
+  if(!WiFi.softAP("NEXUS-GO",pass.c_str(),1,0,2)){WiFi.mode(WIFI_OFF);Serial.println("AP failed");return;}
+  server.on("/",HTTP_GET,[]{
+    server.sendHeader("Cache-Control","no-store");
+    server.send(200,"text/html",R"HTML(<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexus GO</title><style>body{background:#080608;color:#eee;font:16px system-ui;margin:20px}main{max-width:650px;margin:auto}h1,h2{color:#ff5267}section{background:#180d13;border:1px solid #742635;border-radius:12px;padding:18px;margin:12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#bcaeb5}</style><main><small>ANUBIS DARKWATCH</small><h1>NEXUS GO</h1><section><h2>RX ONLY</h2>Live radio diagnostics. No transmission or bridging.</section><section><h2>RADIO STATUS</h2><pre id="status">Connecting...</pre></section></main><script>async function poll(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();document.getElementById('status').textContent=JSON.stringify(d,null,2)}catch{document.getElementById('status').textContent='Telemetry unavailable'}finally{setTimeout(poll,2000)}}poll()</script></html>)HTML");
+  });
+  server.on("/api/status",HTTP_GET,[]{
+    char body[512];
+    char mt[64]="null",mc[64]="null";
+    if(count[0])snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
+    if(count[1])snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
+    snprintf(body,sizeof(body),"{\"version\":\"0.1.1-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
+    server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
+  });
+  server.onNotFound([]{server.send(404,"text/plain","Not found");});
+  server.begin();apOn=true;
+  Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
+}
 bool tune(unsigned i) {
   radio.standby();
   irq=false;
@@ -32,31 +69,36 @@ bool tune(unsigned i) {
 }
 void setup(){
   Serial.begin(115200); delay(1500);
-  Serial.println("NEXUS GO 0.1.0-dev / RX ONLY / B2B");
+  Serial.println("NEXUS GO 0.1.1-dev / RX ONLY / B2B");
+  if(!prefs.begin("nexus",false)){Serial.println("NVS unavailable");return;}
   SPI.begin(7,8,9,41);
   pinMode(38,OUTPUT); digitalWrite(38,HIGH);
   int16_t s=radio.begin(906.875,250,11,5,0x2B,10,16,1.8);
   Serial.printf("SX1262 begin=%d\n",s);
   if(s)return;
+  initialized=true;
   radio.setPacketReceivedAction(onPacket);
-  ready=tune(0);
-  Serial.println("Serial: m = Meshtastic, c = MeshCore, a = alternate (experimental)");
+  uint8_t mode=prefs.getUChar("rxmode",0);
+  alternate=mode==2;
+  ready=tune(mode==1?1:0);
+  Serial.println("Serial: m = Meshtastic, c = MeshCore, a = alternate (experimental), w = Wi-Fi status AP, x = Wi-Fi off");
 }
-bool alternate=false;
 void loop(){
-  if(!ready){delay(500);return;}
+  if(apOn)server.handleClient();
   while(Serial.available()){
     char c=Serial.read();
-    if(c=='m'||c=='c'){alternate=false;ready=tune(c=='c');}
-    if(c=='a'){alternate=true;since=millis();}
+    if(c=='w')startPortal();
+    if(c=='x'&&apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}
+    if(initialized&&(c=='m'||c=='c')){alternate=false;ready=tune(c=='c');if(ready)saveMode(c=='c'?1:0);}
+    if(initialized&&c=='a'){alternate=true;since=millis();if(ready)saveMode(2);}
   }
-  if(!ready)return;
+  if(!ready){delay(10);return;}
   if(irq){
     irq=false;
     uint8_t data[255];
     size_t len=radio.getPacketLength();
     int16_t s=len&&len<=sizeof(data)?radio.readData(data,len):-1;
-    if(!s){++count[active];Serial.printf("RX %s bytes=%u RSSI=%.1f SNR=%.1f total=%lu\n",profiles[active].name,(unsigned)len,radio.getRSSI(),radio.getSNR(),(unsigned long)count[active]);}
+    if(!s){++count[active];lastRssi[active]=radio.getRSSI();lastSnr[active]=radio.getSNR();Serial.printf("RX %s bytes=%u RSSI=%.1f SNR=%.1f total=%lu\n",profiles[active].name,(unsigned)len,radio.getRSSI(),radio.getSNR(),(unsigned long)count[active]);}
     else Serial.printf("RX error=%d\n",s);
     ready=radio.startReceive()==0;
     since=millis();
