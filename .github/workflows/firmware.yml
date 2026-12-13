@@ -5,18 +5,22 @@ permissions:
 jobs:
   build:
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [xiao_s3, tdeck_plus]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - run: pip install platformio==6.1.18
-      - run: pio run -e xiao_s3
+      - run: pio run -e ${{ matrix.target }}
       - uses: actions/upload-artifact@v4
         with:
-          name: nexus-go-xiao-s3-dev
+          name: nexus-go-${{ matrix.target }}-dev
           path: |
-            .pio/build/xiao_s3/firmware.bin
-            .pio/build/xiao_s3/bootloader.bin
-            .pio/build/xiao_s3/partitions.bin
+            .pio/build/${{ matrix.target }}/firmware.bin
+            .pio/build/${{ matrix.target }}/bootloader.bin
+            .pio/build/${{ matrix.target }}/partitions.bin
           if-no-files-found: error

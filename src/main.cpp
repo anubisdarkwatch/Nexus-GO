@@ -6,8 +6,13 @@
 #include <Preferences.h>
 #include <esp_system.h>
 
-// B2B Wio SX1262, not the edge-pin adapter.
-SX1262 radio = new Module(41, 39, 42, 40);
+#ifdef NEXUS_TDECK
+constexpr const char* boardName="T-Deck Plus";
+SX1262 radio = new Module(9,45,17,13);
+#else
+constexpr const char* boardName="XIAO B2B";
+SX1262 radio = new Module(41,39,42,40);
+#endif
 struct Profile { const char* name; float freq; float bw; uint8_t sf, cr, sync; uint16_t pre; };
 constexpr Profile profiles[] = {
   {"MT LongFast",906.875,250,11,5,0x2B,16},
@@ -50,7 +55,7 @@ void startPortal(){
   });
   server.onNotFound([]{server.send(404,"text/plain","Not found");});
   server.begin();apOn=true;
-  Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
+  Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
 }
 bool tune(unsigned i) {
   radio.standby();
@@ -69,10 +74,19 @@ bool tune(unsigned i) {
 }
 void setup(){
   Serial.begin(115200); delay(1500);
-  Serial.println("NEXUS GO 0.1.1-dev / RX ONLY / B2B");
+  Serial.printf("NEXUS GO 0.1.1-dev / RX ONLY / %s\n",boardName);
   if(!prefs.begin("nexus",false)){Serial.println("NVS unavailable");return;}
+#ifdef NEXUS_TDECK
+  pinMode(10,OUTPUT); digitalWrite(10,HIGH); delay(100);
+  // Shared SPI bus: deselect display and SD before accessing LoRa.
+  pinMode(12,OUTPUT); digitalWrite(12,HIGH);
+  pinMode(39,OUTPUT); digitalWrite(39,HIGH);
+  pinMode(42,OUTPUT); digitalWrite(42,LOW);
+  SPI.begin(40,38,41,9);
+#else
   SPI.begin(7,8,9,41);
   pinMode(38,OUTPUT); digitalWrite(38,HIGH);
+#endif
   int16_t s=radio.begin(906.875,250,11,5,0x2B,10,16,1.8);
   Serial.printf("SX1262 begin=%d\n",s);
   if(s)return;
