@@ -7,3 +7,7 @@ Experimental portable Meshtastic / MeshCore gateway. First target: Seeed XIAO ES
 Architecture reference: [SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD) (GPL-3.0). Any adapted GPL code must retain notices and comply with GPL distribution terms. Desktop Mesh Nexus remains separate.
 
 Build with PlatformIO; CI artifacts are intended for bench testing only. Back up existing firmware before flashing. Attach a suitable antenna. Serial console: 115200 baud.
+
+## Bench milestone — adaptive dual-profile RX (2026-12-14)
+
+XIAO B2B v0.2.3-dev demonstrated 4 MT LongFast and 6 MC US raw packets during one adaptive session with no manual retuning, 639 CAD scans, 25 hits, 614 misses, 21 timeouts, 0 radio errors and 0 recoveries. See [bench record](docs/BENCH-2026-12-14.md). This is sequential single-radio reception, not simultaneous reception, decoding or bridging.
