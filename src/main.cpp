@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include "rx_scheduler.h"
 
 #ifdef NEXUS_TDECK
 constexpr const char* boardName="T-Deck Plus";
@@ -25,6 +26,10 @@ bool ready=false;
 uint32_t since=0;
 uint32_t count[2]={0,0};
 bool alternate=false;
+bool adaptive=false;
+nexus::RxScheduler scheduler;
+uint32_t scans=0,hits=0,misses=0,timeouts=0,errors=0,recoveries=0;
+uint32_t retryAt=0;
 bool initialized=false;
 bool apOn=false;
 float lastRssi[2]={0,0},lastSnr[2]={0,0};
@@ -50,15 +55,15 @@ void startPortal(){
     char mt[64]="null",mc[64]="null";
     if(count[0])snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
     if(count[1])snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
-    snprintf(body,sizeof(body),"{\"version\":\"0.1.1-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
+    snprintf(body,sizeof(body),"{\"version\":\"0.2.0-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
     server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
   });
   server.onNotFound([]{server.send(404,"text/plain","Not found");});
   server.begin();apOn=true;
   Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
 }
-bool tune(unsigned i) {
-  radio.standby();
+int16_t configure(unsigned i) {
+  int16_t st=radio.standby(); if(st)return st;
   irq=false;
   const auto &p=profiles[i];
   int16_t s=radio.setFrequency(p.freq);
@@ -67,14 +72,78 @@ bool tune(unsigned i) {
   if(!s)s=radio.setCodingRate(p.cr);
   if(!s)s=radio.setSyncWord(p.sync);
   if(!s)s=radio.setPreambleLength(p.pre);
-  if(!s)s=radio.startReceive();
-  Serial.printf("PROFILE %s status=%d\n",p.name,s);
+  if(!s)active=i;
+  return s;
+}
+constexpr uint32_t rxFlags=RADIOLIB_IRQ_RX_DEFAULT_FLAGS | (1UL<<RADIOLIB_IRQ_PREAMBLE_DETECTED);
+int16_t startRx(){return adaptive ? radio.startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF,rxFlags,RADIOLIB_IRQ_RX_DEFAULT_MASK,0) : radio.startReceive();}
+bool tune(unsigned i) {
+  int16_t s=configure(i);
+  if(!s)s=startRx();
+  if(!adaptive||s)Serial.printf("PROFILE %s status=%d\n",profiles[i].name,s);
   if(s)return false;
   active=i; since=millis(); return true;
 }
+void stats(){
+ Serial.printf("CAD mode=%s ready=%d scans=%lu hits=%lu misses=%lu timeouts=%lu errors=%lu recoveries=%lu MT=%lu MC=%lu\n",adaptive?"adaptive":alternate?"slow":"manual",ready,(unsigned long)scans,(unsigned long)hits,(unsigned long)misses,(unsigned long)timeouts,(unsigned long)errors,(unsigned long)recoveries,(unsigned long)count[0],(unsigned long)count[1]);
+}
+void home(){
+ ready=tune(1);scheduler.reset(millis());
+ if(!ready){++errors;retryAt=millis();}
+}
+void peek(){
+ int16_t s=configure(0);
+ if(!s){
+   ChannelScanConfig_t cfg{};
+   cfg.cad.symNum=RADIOLIB_SX126X_CAD_ON_2_SYMB;
+   cfg.cad.detPeak=RADIOLIB_SX126X_CAD_PARAM_DEFAULT;
+   cfg.cad.detMin=RADIOLIB_SX126X_CAD_PARAM_DEFAULT;
+   cfg.cad.exitMode=RADIOLIB_SX126X_CAD_GOTO_RX;
+   cfg.cad.timeout=256000; // 4 seconds in 15.625 us radio units
+   cfg.cad.irqFlags=RADIOLIB_IRQ_CAD_DEFAULT_FLAGS|rxFlags;
+   cfg.cad.irqMask=RADIOLIB_IRQ_CAD_DEFAULT_MASK|RADIOLIB_IRQ_RX_DEFAULT_MASK;
+   s=radio.startChannelScan(cfg);
+ }
+ if(s){++errors;home();return;}
+ ++scans;
+}
+void packet(){
+ uint8_t data[255];size_t len=radio.getPacketLength();
+ int16_t s=len&&len<=sizeof(data)?radio.readData(data,len):-1;
+ if(!s){++count[active];lastRssi[active]=radio.getRSSI();lastSnr[active]=radio.getSNR();
+ Serial.printf("RX %s bytes=%u RSSI=%.1f SNR=%.1f total=%lu\n",profiles[active].name,(unsigned)len,lastRssi[active],lastSnr[active],(unsigned long)count[active]);}
+ else {++errors;Serial.printf("RX error=%d\n",s);}
+}
+void adaptiveTick(){
+ using namespace nexus;
+ if(!ready){if(millis()-retryAt>=1000){++recoveries;home();}return;}
+ uint32_t f=radio.getIrqFlags(), now=millis();
+ irq=false;
+ auto state=scheduler.state();
+ if(state==RxState::Peek && (f&RADIOLIB_SX126X_IRQ_CAD_DONE)){
+   bool detected=f&RADIOLIB_SX126X_IRQ_CAD_DETECTED;
+   if(detected){++hits;scheduler.cadResult(true,now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_CAD_DONE|RADIOLIB_SX126X_IRQ_CAD_DETECTED);}
+   else {++misses;scheduler.cadResult(false,now);home();return;}
+ }
+ if(f&RADIOLIB_SX126X_IRQ_RX_DONE){
+   packet();
+   if(scheduler.state()!=RxState::Home){home();return;}
+   scheduler.finished();ready=startRx()==0;scheduler.reset(millis());if(!ready){++errors;retryAt=millis();}return;
+ }
+ if(f&(RADIOLIB_SX126X_IRQ_HEADER_ERR|RADIOLIB_SX126X_IRQ_CRC_ERR|RADIOLIB_SX126X_IRQ_TIMEOUT)){
+   ++errors;home();return;
+ }
+ if(scheduler.state()==RxState::Home){
+   if(f&RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED){scheduler.preamble(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED);}
+   if(f&RADIOLIB_SX126X_IRQ_HEADER_VALID){scheduler.header(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_VALID);}
+ }
+ auto action=scheduler.tick(now);
+ if(action==RxAction::StartPeek)peek();
+ else if(action==RxAction::StartHome){++timeouts;home();}
+}
 void setup(){
   Serial.begin(115200); delay(1500);
-  Serial.printf("NEXUS GO 0.1.1-dev / RX ONLY / %s\n",boardName);
+  Serial.printf("NEXUS GO 0.2.0-dev / RX ONLY / %s\n",boardName);
   if(!prefs.begin("nexus",false)){Serial.println("NVS unavailable");return;}
 #ifdef NEXUS_TDECK
   pinMode(10,OUTPUT); digitalWrite(10,HIGH); delay(100);
@@ -95,17 +164,20 @@ void setup(){
   uint8_t mode=prefs.getUChar("rxmode",0);
   alternate=mode==2;
   ready=tune(mode==1?1:0);
-  Serial.println("Serial: m = Meshtastic, c = MeshCore, a = alternate (experimental), w = Wi-Fi status AP, x = Wi-Fi off");
+  Serial.println("Serial: m = Meshtastic, c = MeshCore, a = alternate (experimental), d = adaptive CAD, s = stats, w = Wi-Fi status AP, x = Wi-Fi off");
 }
 void loop(){
   if(apOn)server.handleClient();
   while(Serial.available()){
     char c=Serial.read();
-    if(c=='w')startPortal();
+    if(c=='s')stats();
+    if(c=='w'){if(adaptive)Serial.println("Exit CAD with m/c/a before Wi-Fi");else startPortal();}
+    if(initialized&&c=='d'){if(apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}alternate=false;adaptive=true;scans=hits=misses=timeouts=errors=recoveries=0;home();Serial.println("ADAPTIVE CAD RX ONLY / MC home / MT peek");}
     if(c=='x'&&apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}
-    if(initialized&&(c=='m'||c=='c')){alternate=false;ready=tune(c=='c');if(ready)saveMode(c=='c'?1:0);}
-    if(initialized&&c=='a'){alternate=true;since=millis();if(ready)saveMode(2);}
+    if(initialized&&(c=='m'||c=='c')){adaptive=false;alternate=false;ready=tune(c=='c');if(ready)saveMode(c=='c'?1:0);}
+    if(initialized&&c=='a'){adaptive=false;alternate=true;ready=tune(active);if(ready)saveMode(2);}
   }
+  if(adaptive){adaptiveTick();delay(1);return;}
   if(!ready){delay(10);return;}
   if(irq){
     irq=false;
