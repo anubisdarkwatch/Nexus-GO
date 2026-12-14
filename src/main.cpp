@@ -57,7 +57,7 @@ void startPortal(){
     char mt[64]="null",mc[64]="null";
     if(count[0])snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
     if(count[1])snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
-    snprintf(body,sizeof(body),"{\"version\":\"0.2.1-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
+    snprintf(body,sizeof(body),"{\"version\":\"0.2.2-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
     server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
   });
   server.onNotFound([]{server.send(404,"text/plain","Not found");});
@@ -65,8 +65,8 @@ void startPortal(){
   Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
 }
 int16_t configure(unsigned i) {
-  failedStage="finishReceive";
-  int16_t s=radio.finishReceive();
+  failedStage="standby";
+  int16_t s=radio.standby();
   if(s)return s;
   irq=false;
   const auto &p=profiles[i];
@@ -93,7 +93,7 @@ void stats(){
 }
 void home(){
  ready=tune(1);scheduler.reset(millis());
- if(!ready){++errors;retryAt=millis();}else consecutiveRecovery=0;
+ if(!ready){++errors;retryAt=millis();}
 }
 void peek(){
  int16_t s=configure(0);
@@ -102,10 +102,10 @@ void peek(){
    cfg.cad.symNum=RADIOLIB_SX126X_CAD_ON_2_SYMB;
    cfg.cad.detPeak=RADIOLIB_SX126X_CAD_PARAM_DEFAULT;
    cfg.cad.detMin=RADIOLIB_SX126X_CAD_PARAM_DEFAULT;
-   cfg.cad.exitMode=RADIOLIB_SX126X_CAD_GOTO_RX;
-   cfg.cad.timeout=4000000; // RadioLib accepts microseconds
-   cfg.cad.irqFlags=RADIOLIB_IRQ_CAD_DEFAULT_FLAGS|rxFlags;
-   cfg.cad.irqMask=RADIOLIB_IRQ_CAD_DEFAULT_MASK|RADIOLIB_IRQ_RX_DEFAULT_MASK;
+   cfg.cad.exitMode=RADIOLIB_SX126X_CAD_GOTO_STDBY;
+   cfg.cad.timeout=0; // CAD only; explicit continuous RX on hit
+   cfg.cad.irqFlags=RADIOLIB_IRQ_CAD_DEFAULT_FLAGS;
+   cfg.cad.irqMask=RADIOLIB_IRQ_CAD_DEFAULT_MASK;
    failedStage="startCAD";s=radio.startChannelScan(cfg);
  }
  if(s){++errors;Serial.printf("CAD start failed status=%d stage=%s\n",s,failedStage);home();return;}
@@ -135,7 +135,7 @@ void adaptiveTick(){
  auto state=scheduler.state();
  if(state==RxState::Peek && (f&RADIOLIB_SX126X_IRQ_CAD_DONE)){
    bool detected=f&RADIOLIB_SX126X_IRQ_CAD_DETECTED;
-   if(detected){++hits;scheduler.cadResult(true,now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_CAD_DONE|RADIOLIB_SX126X_IRQ_CAD_DETECTED);}
+   if(detected){++hits;scheduler.cadResult(true,now);int16_t st=startRx();if(st){++errors;Serial.printf("CAD handoff startRx=%d\n",st);home();}return;}
    else {++misses;scheduler.cadResult(false,now);home();return;}
  }
  if(f&RADIOLIB_SX126X_IRQ_RX_DONE){
@@ -156,7 +156,7 @@ void adaptiveTick(){
 }
 void setup(){
   Serial.begin(115200); delay(1500);
-  Serial.printf("NEXUS GO 0.2.1-dev / RX ONLY / %s\n",boardName);
+  Serial.printf("NEXUS GO 0.2.2-dev / RX ONLY / %s\n",boardName);
   if(!prefs.begin("nexus",false)){Serial.println("NVS unavailable");return;}
 #ifdef NEXUS_TDECK
   pinMode(10,OUTPUT); digitalWrite(10,HIGH); delay(100);

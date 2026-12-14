@@ -1,0 +1,2 @@
+# 0.2.2-dev explicit CAD handoff
+Bench 0.2.1: repeated -705 at finishReceive, recovery always attempt 1 because successful home retune reset budget prematurely. This experiment restores standby-based profile switching and uses CAD_GOTO_STDBY followed by explicit continuous receive on detection. This may miss short preambles; evaluate with owned nodes. Three reinitializations maximum per adaptive session, reset by d. No TX. Root cause of SPI timeout not proven. Hardware validation pending.
