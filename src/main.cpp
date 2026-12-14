@@ -30,6 +30,7 @@ bool adaptive=false;
 nexus::RxScheduler scheduler;
 uint32_t scans=0,hits=0,misses=0,timeouts=0,errors=0,recoveries=0;
 uint32_t retryAt=0;
+uint32_t lockHeaders=0,lockPreambles=0;
 unsigned consecutiveRecovery=0;
 const char* failedStage="none";
 bool initialized=false;
@@ -57,7 +58,7 @@ void startPortal(){
     char mt[64]="null",mc[64]="null";
     if(count[0])snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
     if(count[1])snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
-    snprintf(body,sizeof(body),"{\"version\":\"0.2.2-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
+    snprintf(body,sizeof(body),"{\"version\":\"0.2.3-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
     server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
   });
   server.onNotFound([]{server.send(404,"text/plain","Not found");});
@@ -89,7 +90,7 @@ bool tune(unsigned i) {
   active=i; since=millis(); return true;
 }
 void stats(){
- Serial.printf("CAD mode=%s ready=%d scans=%lu hits=%lu misses=%lu timeouts=%lu errors=%lu recoveries=%lu MT=%lu MC=%lu\n",adaptive?"adaptive":alternate?"slow":"manual",ready,(unsigned long)scans,(unsigned long)hits,(unsigned long)misses,(unsigned long)timeouts,(unsigned long)errors,(unsigned long)recoveries,(unsigned long)count[0],(unsigned long)count[1]);
+ Serial.printf("CAD mode=%s ready=%d scans=%lu hits=%lu misses=%lu timeouts=%lu errors=%lu recoveries=%lu MT=%lu MC=%lu lockHeaders=%lu lockPreambles=%lu\n",adaptive?"adaptive":alternate?"slow":"manual",ready,(unsigned long)scans,(unsigned long)hits,(unsigned long)misses,(unsigned long)timeouts,(unsigned long)errors,(unsigned long)recoveries,(unsigned long)count[0],(unsigned long)count[1],(unsigned long)lockHeaders,(unsigned long)lockPreambles);
 }
 void home(){
  ready=tune(1);scheduler.reset(millis());
@@ -146,9 +147,9 @@ void adaptiveTick(){
  if(f&(RADIOLIB_SX126X_IRQ_HEADER_ERR|RADIOLIB_SX126X_IRQ_CRC_ERR|RADIOLIB_SX126X_IRQ_TIMEOUT)){
    ++errors;home();return;
  }
- if(scheduler.state()==RxState::Home){
-   if(f&RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED){scheduler.preamble(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED);}
-   if(f&RADIOLIB_SX126X_IRQ_HEADER_VALID){scheduler.header(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_VALID);}
+ if(scheduler.state()!=RxState::Peek){
+   if(f&RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED){if(scheduler.state()==RxState::Lock)++lockPreambles;scheduler.preamble(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED);}
+   if(f&RADIOLIB_SX126X_IRQ_HEADER_VALID){if(scheduler.state()==RxState::Lock)++lockHeaders;scheduler.header(now);radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_VALID);}
  }
  auto action=scheduler.tick(now);
  if(action==RxAction::StartPeek)peek();
@@ -156,7 +157,7 @@ void adaptiveTick(){
 }
 void setup(){
   Serial.begin(115200); delay(1500);
-  Serial.printf("NEXUS GO 0.2.2-dev / RX ONLY / %s\n",boardName);
+  Serial.printf("NEXUS GO 0.2.3-dev / RX ONLY / %s\n",boardName);
   if(!prefs.begin("nexus",false)){Serial.println("NVS unavailable");return;}
 #ifdef NEXUS_TDECK
   pinMode(10,OUTPUT); digitalWrite(10,HIGH); delay(100);
@@ -186,7 +187,7 @@ void loop(){
     if(c=='s')stats();
     if(c=='r'){adaptive=false;alternate=false;ready=false;int16_t st=radio.begin(906.875,250,11,5,0x2B,10,16,1.8);Serial.printf("RESET SX1262 begin=%d\n",st);initialized=st==0;if(initialized){radio.setPacketReceivedAction(onPacket);ready=tune(0);}}
     if(c=='w'){if(adaptive)Serial.println("Exit CAD with m/c/a before Wi-Fi");else startPortal();}
-    if(initialized&&c=='d'){if(apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}alternate=false;adaptive=true;scans=hits=misses=timeouts=errors=recoveries=0;consecutiveRecovery=0;home();Serial.println("ADAPTIVE CAD RX ONLY / MC home / MT peek");}
+    if(initialized&&c=='d'){if(apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}alternate=false;adaptive=true;scans=hits=misses=timeouts=errors=recoveries=0;consecutiveRecovery=0;lockHeaders=lockPreambles=0;count[0]=count[1]=0;home();Serial.println("ADAPTIVE CAD RX ONLY / MC home / MT peek");}
     if(c=='x'&&apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}
     if(initialized&&(c=='m'||c=='c')){adaptive=false;alternate=false;ready=tune(c=='c');if(ready)saveMode(c=='c'?1:0);}
     if(initialized&&c=='a'){adaptive=false;alternate=true;ready=tune(active);if(ready)saveMode(2);}

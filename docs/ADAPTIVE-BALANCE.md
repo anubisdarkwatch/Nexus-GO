@@ -1,0 +1,2 @@
+# 0.2.3-dev balanced receive experiment
+Bench v0.2.2: 71 scans, 54 hits, 48 timeouts, zero errors/recoveries, 5 MT and zero MC packets. Increase MC home dwell to 180 ms, cap unconfirmed MT CAD lock at 220 ms; one preamble can extend acquisition to 350 ms, one valid header permits 4 s. Repeated IRQs cannot extend deadlines indefinitely. Counters reset at d and include MT lock header/preamble counts. These timings are experimental and may reduce MT capture rate. No TX or decoding. Validate both networks with known sends and compare manual baseline.
