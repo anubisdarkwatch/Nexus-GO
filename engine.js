@@ -1,0 +1,186 @@
+import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
+import {boards,images} from './catalog.js';
+const APP=65536, MB=1048576, encoder=new TextEncoder();
+export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
+export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
+const bin=s=>Uint8Array.from(s.match(/../g),x=>parseInt(x,16));
+const equal=(a,b)=>a.length===b.length&&a.every((x,i)=>x===b[i]);
+const digest=async bytes=>new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
+export const sha=async bytes=>hex(await digest(bytes));
+const dv=a=>new DataView(a.buffer,a.byteOffset,a.byteLength);
+function ints(...args){
+ const out=new Uint8Array(args.length*4);
+ args.forEach((n,i)=>dv(out).setUint32(4*i,n,true));
+ return out;
+}
+export function variant(board,chip,rev){
+ check(boards[board]?.[2]===chip,'Chip mismatch. Verify the board and USB port.');
+ if(chip==='ESP32-P4'){
+  if(rev>=1&&rev<=199)return board==='Tab'?'Tab':'D1001-prev3';
+  check(board==='D1001'&&rev>=301&&rev<=399,'Unsupported P4 revision. Tab5 requires an early P4.');
+  return 'D1001-postv3';
+ }
+ return board;
+}
+export async function group(seed){
+ check(seed.length===32,'Invalid pairing file.');
+ const derive=async label=>sha(new Uint8Array([...seed,...encoder.encode('mesh-nexus/v1/'+label)]));
+ const id=(await derive('id')).slice(0,8);
+ return {id,slots:[bin((await derive('deck')).slice(0,32)),bin((await derive('w10')).slice(0,32)),
+    encoder.encode('NX-'+id),encoder.encode((await derive('dashboard')).slice(0,32))]};
+}
+export async function importGroup(bytes){
+ const obj=JSON.parse(new TextDecoder().decode(bytes));
+ check(obj.type==='mesh-nexus-v1'&&/^[0-9a-f]{64}$/.test(obj.seed),'Choose a Mesh Nexus .nxkey file.');
+ const g=await group(bin(obj.seed));
+ check(g.id===obj.id,'Pairing file is damaged.');return g;
+}
+export async function newGroup(){
+ const seed=crypto.getRandomValues(new Uint8Array(32)), g=await group(seed);
+ return {g,bytes:encoder.encode(JSON.stringify({type:'mesh-nexus-v1',seed:hex(seed),id:g.id}))};
+}
+function crcPosition(d,start){
+ let pos=start+24, c=0xef;
+ check(d[start]===233&&d[start+1]>=1&&d[start+1]<=16,'Invalid ESP image.');
+ for(let i=0;i<d[start+1];i++){
+  const n=dv(d).getUint32(pos+4,true);pos+=8;
+  check(pos+n<=d.length,'Invalid segment.');
+  for(let j=0;j<n;j++)c^=d[pos++];
+ }
+ return [pos-pos%16+15,c];
+}
+export function identify(d){
+ if(d.length<APP+32||d[APP]!==233)return;
+ const n=dv(d).getUint32(APP+28,true);
+ if(n>0x640000||n+APP+32>d.length)return;
+ const text=new TextDecoder().decode(d.subarray(APP+32,APP+32+n));
+ const matches=Object.keys(boards).filter(k=>boards[k][4].every(m=>text.includes(m)));
+ check(matches.length<2,'Conflicting Nexus model identifiers.');return matches[0];
+}
+export async function assemble(board,rev,packed,g){
+ const chip=boards[board][2],spec=images[variant(board,chip,rev)],p4=chip==='ESP32-P4';
+ check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
+ const d=unzlibSync(packed);
+ check(d.length===spec.len&&identify(d)===board&&d[32768]===170&&d[32769]===80,'Unexpected firmware layout.');
+ for(const [slot,off,n] of spec.slots){
+  const replacement=g?.slots[slot];
+  check(replacement?.length===n&&off>=APP+32&&off+n<d.length-33&&d.subarray(off,off+n).every(b=>b===0),'Pairing data missing or invalid.');
+  d.set(replacement,off);
+ }
+ for(const start of [p4?8192:0,APP]){
+  const view=dv(d),lo=view.getUint16(start+15,true),hi=view.getUint16(start+17,true);
+  check(d[start+23]===1&&view.getUint16(start+12,true)===(p4?18:9)&&rev>=lo&&(!hi||rev<=hi),'Unsupported image or chip revision.');
+  const [pos,crc]=crcPosition(d,start);
+  check(start===APP?pos+33===d.length:pos+33<=32768,'Unexpected image length.');
+  const personalize=start===APP&&spec.slots.length;
+  if(personalize)d[pos]=crc;
+  const hash=await digest(d.subarray(start,pos+1));
+  if(personalize)d.set(hash,pos+1);
+  check(d[pos]===crc&&equal(d.subarray(pos+1,pos+33),hash),'ESP checksum failed.');
+ }
+ return d;
+}
+export function plan(board,old,target){
+ const prior=identify(old);
+ check(!prior||prior===board,'Existing Nexus firmware identifies a different model. Check your board.');
+ const match=prior===board&&equal(old.subarray(0,0x8c00),target.subarray(0,0x8c00))&&
+ (equal(old.subarray(0xe000,APP),target.subarray(0xe000,APP))||old.subarray(0xe000,APP).every(v=>v===255));
+ if(match&&equal(old.subarray(APP,target.length),target.subarray(APP)))return {mode:'current'};
+ const address=match?APP:0;
+ return {mode:match?'update':'install',address,data:target.slice(address)};
+}
+// One local snapshot, bound to the selected model and the chip's factory ID.
+export async function snapshot(dev,bytes){
+ const head=encoder.encode(JSON.stringify({format:'NXB1',board:dev.board,uid:dev.uid,rev:dev.rev,sha:await sha(bytes)}));
+ const payload=new Uint8Array(512+bytes.length);
+ payload.set(head);payload.set(bytes,512);return payload;
+}
+export async function restore(dev,payload){
+ check(payload.length===512+dev.size,'Backup size mismatch.');
+ const header=JSON.parse(new TextDecoder().decode(payload.subarray(0,payload.indexOf(0))));
+ const data=payload.subarray(512);
+ check(header.format==='NXB1'&&header.board===dev.board&&header.uid===dev.uid&&header.rev===dev.rev,'This backup belongs to a different device.');
+ check(header.sha===await sha(data),'Backup integrity check failed.');
+ return {data,address:0,mode:'restore'};
+}
+export async function saveLocal(handle,bytes){
+ const writable=await handle.createWritable();
+ try{await writable.write(bytes);await writable.close()}catch(e){try{await writable.abort()}catch{} throw e}
+ const saved=new Uint8Array(await (await handle.getFile()).arrayBuffer());
+ check(equal(saved,bytes),'The saved file failed verification.');
+}
+// Use a fixed output buffer for each SLIP frame instead of joining thousands of small arrays.
+export async function frame(t,n){
+ const out=new Uint8Array(n);let pos=0,esc=false,started=false;
+ const deadline=Date.now()+20000;
+ while(Date.now()<deadline){
+  const chunk=t.buffer;
+  if(!chunk.length){await new Promise(r=>setTimeout(r,3));continue}
+  t.buffer=new Uint8Array(0);
+  for(let i=0;i<chunk.length;i++){
+   let b=chunk[i];
+   if(!started){check(b===192,'Invalid USB response.');started=true;continue}
+   if(esc){check(b===220||b===221,'Damaged USB frame.');b=b===220?192:219;esc=false}
+   else if(b===219){esc=true;continue}
+   else if(b===192){
+    check(pos===n,'Incomplete USB transfer.');t.buffer=chunk.subarray(i+1);return out;
+   }
+   check(pos<n,'Oversized USB frame.');out[pos++]=b;
+  }
+ }
+ throw Error('USB read timed out. Reconnect in boot mode.');
+}
+export async function readAll(dev,progress){
+ const {loader:l,size}=dev,t=l.transport;
+ const buf=new Uint8Array(size);
+ await l.checkCommand('read flash',0xd2,ints(0,size,4096,16));
+ for(let off=0;off<size;off+=4096){
+  buf.set(await frame(t,4096),off);
+  await t.write(ints(off+4096));
+  if(off%65536===0)progress(off/size);
+ }
+ const sum=await frame(t,16);
+ check(equal(sum,md5(buf))&&!buf.every(x=>x===0),'Backup transfer verification failed.');
+ check(size!==32*MB||!equal(buf.subarray(0,16*MB),buf.subarray(16*MB)),'Unexpected mirrored flash.');
+ progress(1);return buf;
+}
+export async function probe(l,board){
+ await l.detectChip('default_reset',4);
+ const c=l.chip;
+ check(c?.CHIP_NAME===boards[board][2],'Wrong chip. Check the selected device and USB port.');
+ const security=await l.getSecurityInfo();
+ check(!l.secureDownloadMode&&!security.parsedFlags.SECURE_BOOT_EN&&!security.parsedFlags.SECURE_DOWNLOAD_ENABLE&&security.flashCryptCnt===0,'Protected chip or security state. Stopping without writing.');
+ const rev=100*await c.getMajorChipVersion(l)+await c.getMinorChipVersion(l);
+ const key=variant(board,c.CHIP_NAME,rev);
+ const uid=await c.readMac(l);
+ check(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(uid)&&!/^((00:){5}00|(ff:){5}ff)$/i.test(uid),'No reliable device ID.');
+ if(c.postConnect)await c.postConnect(l);
+ // The S3 inherits an ESP32-only revision getter. Use its own eFuse version fields above.
+ c.getChipRevision=async()=>rev;
+ await l.runStub();check(l.IS_STUB,'Flash helper failed to start.');
+ const capacity=await l.detectFlashSize();
+ const mb=boards[board][3].find(n=>capacity===n+'MB');
+ check(mb,'Unexpected flash size. Confirm the exact board variant.');
+ const size=mb*MB;
+ await l.checkCommand('set SPI parameters',0x0b,ints(0,size,65536,4096,256,65535));
+ return {loader:l,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB · ID '+uid.slice(-5)};
+}
+export async function connect(port,board){
+ const transport=new Transport(port,false);
+ try{
+  const loader=new ESPLoader({transport,baudrate:115200,romBaudrate:115200,serialOptions:{bufferSize:262144},terminal:{clean(){},write(){},writeLine(){}}});
+  return await probe(loader,board);
+ }catch(e){try{await transport.disconnect()}catch{} throw e}
+}
+export async function write(dev,action,progress){
+ const l=dev.loader,{address,data}=action;
+ check(data?.length&&address+data.length<=dev.size&&[0,APP].includes(address),'Invalid flash range.');
+ check(await l.chip.readMac(l)===dev.uid,'Device changed. Stopping.');
+ await l.writeFlash({fileArray:[{address,data}],flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,
+  reportProgress:(_,n,total)=>progress(n/total),calculateMD5Hash:bytes=>hex(md5(bytes))});
+}
+export async function close(dev){
+ if(!dev)return;
+ try{await dev.loader.after('hard_reset')}catch{}
+ try{await dev.loader.transport.disconnect()}catch{}
+}

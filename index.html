@@ -1,0 +1,45 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer"><title>Mesh Nexus · USB Flasher</title><link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css"><script type="module" src="./ui.js"></script></head>
+<body>
+<header><div class="wrap top"><img alt="" src="./logo.png"><div class="name"><small>ANUBIS DARKWATCH</small><b>MESH <span>NEXUS</span></b></div><div class="sep"></div><strong>USB Flasher</strong><span id="edition">WEB BETA</span></div></header>
+<main class="wrap">
+<div id="support" hidden>Open this site in desktop Chrome or Edge over HTTPS. Web Serial and local file saving are required. Firefox and Safari can preview the device list.</div>
+<div class="intro"><div><small id="eyebrow">DEVICE LIBRARY &nbsp; / &nbsp; 06</small><h1>Choose your device</h1></div>
+<div id="switch"><button id="install" aria-pressed="true">Install / update</button><button id="restore" aria-pressed="false">Restore</button></div></div>
+<div class="cols"><div><div id="grid"></div>
+<div class="note"><b>Already using a lab or tester kit?</b> Public pairing is separate. Keep your original desktop kit to preserve its links. Never connect your MeshCore or Meshtastic gateway radios here.</div></div>
+<section>
+<div id="summary"><small id="role">USB SETUP</small><h2 id="title">Starting…</h2><p id="spec"></p></div>
+<div id="setup" hidden><p id="what"></p><div class="steps"><b>01 &nbsp; Prepare the board</b><p id="boot"></p>
+<div id="pair">
+<b>02 &nbsp; Wireless group</b>
+<p id="pairtext">Create one private key file for all four linked devices, or open the same file again.</p>
+<div class="actions"><button id="create">New group</button><button id="open">Open key</button></div>
+</div>
+<div id="restorefile" hidden><b>02 &nbsp; Previous backup</b><p>Use a .nxb file saved by this site for this exact unit.</p><button id="load">Choose backup</button></div>
+<label><input type="checkbox" id="confirm"><span id="physical"></span></label></div>
+<button class="cta" id="start" disabled>Connect USB</button>
+<p class="sub">Choose the boot port. No writes until you confirm.</p></div>
+<div id="job" hidden><small id="step"></small><h3 id="status" role="status"></h3><div id="device"></div>
+<progress aria-label="Transfer progress" max="100" id="progress"></progress>
+<p id="description"></p>
+<button class="cta" id="save" hidden>Save full backup</button>
+<div id="review" hidden>
+<label for="phrase" id="prompt"></label><input id="phrase" type="text" autocomplete="off" spellcheck="false">
+<button class="cta" id="write" disabled>Confirm write</button></div>
+<button id="cancel" hidden>Cancel &amp; disconnect</button><button id="again" class="cta" hidden>Back to devices</button>
+<p id="saved"></p></div>
+<p role="alert" id="error"></p>
+</section></div>
+<details><summary>How to flash, pair and recover</summary>
+<p><strong>Prepare.</strong> Use a USB data cable, stable power and desktop Chrome or Edge. Close all serial apps. Unplug both gateway nodes. Stop any recordings and back up SD cards separately. Attach antennas to receivers. Connect one target at a time. The chip check cannot distinguish every model.</p>
+<p><strong>Pair once.</strong> The T-Deck Plus, W10, Nano Vision and Tab5 need the same .nxkey file. Create it once, then reuse it on each. The browser keeps it in memory for this tab only. Keep it private and backed up. If lost, create a new group and reflash the four devices. The D1001 demo and XIAO + Wio run independently.</p>
+<p><strong>Install.</strong> Check the model and select the port that appeared in boot mode. If unsure, cancel and compare the USB list before and after plugging it in. Allow several minutes to read flash. Save your .nxb backup to a new filename. A full installation replaces firmware, partitions and settings. A compatible update only replaces the application. Keep this page open and USB connected until verified.</p>
+<p><strong>Recover.</strong> Select Restore, the same model and the original .nxb file. Reconnect in boot mode. Save the current flash under a different name before confirming. Restore rewrites the full chip. If interrupted, keep the first working backup, reset into boot mode and repeat. Desktop .bin backups require their original desktop launcher.</p>
+<p><strong>Privacy.</strong> This page fetches firmware templates from GitHub Pages. Keys, flash contents and device IDs stay in your browser and chosen local files. These files can contain credentials. Store them privately outside any synced folder. Never upload them to an issue.</p>
+<p><strong>First test.</strong> Use M on the Deck, MC FIXED on W10 and AIR RX / SPLIT on Vision. Check Links, then NANO LIVE on the Tab5. The D1001 runs a simulated dashboard. The XIAO receiver uses USB serial at 115200. Hardware validation of this web flasher is pending.</p>
+</details>
+<footer><a href="https://github.com/anubisdarkwatch/Nexus-GO">NEXUS GO ON GITHUB</a><span>WEB SERIAL &nbsp; • &nbsp; V1.0 BETA</span></footer>
+</main></body></html>

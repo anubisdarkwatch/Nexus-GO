@@ -1,56 +1,30 @@
-# Nexus GO
+# Mesh Nexus · USB Web Flasher
 
-**Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
+[Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. First hardware trials are pending.
 
-Nexus GO uses one SX1262 LoRa radio to listen for raw packets on two profiles. In adaptive mode the receiver spends most of its time on MeshCore US and checks for Meshtastic LongFast activity. It listens to one profile at a time, so it can miss traffic on the other.
-
-**Looking to relay text between networks?** Use [Mesh Nexus for Windows](https://github.com/anubisdarkwatch/Mesh-Nexus) with two USB gateway radios. The Windows bridge works independently of Nexus GO.
-
-## What you can build here
-
-The public **v0.2.3-dev** firmware reports packet counts, RSSI, SNR and channel activity detection (CAD) statistics over USB serial. LoRa reception is read-only. This build has no message decoding, LoRa forwarding or graphical display. Its optional Wi-Fi status page runs outside adaptive mode.
-
-| US 915 MHz board | PlatformIO environment | Bench notes |
+| Device | Build | Notes |
 | --- | --- | --- |
-| Seeed XIAO ESP32-S3 with Wio SX1262 B2B | `xiao_s3` | [XIAO bench record](docs/BENCH-2026-12-14.md) |
-| LILYGO T-Deck Plus with SX1262 and 16 MB flash | `tdeck_plus` | [Board setup](docs/TDECK.md) · [T-Deck bench record](docs/BENCH-DECK-2026-12-14.md) |
+| LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
+| Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
+| Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
+| M5Stack Tab5 Atlas | 0.2.0 | Early P4 v0.1–1.x, 16 MB |
+| Seeed reTerminal D1001 | 0.1.0 | Offline demo, P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
+| Seeed XIAO ESP32-S3 + Wio SX1262 B2B | 0.2.3-dev | Separate serial receiver, 8 MB |
 
-### First bench test
+Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
 
-1. Confirm your board and band. Attach a suitable antenna, back up the original firmware and connect a USB data cable. Flashing replaces the installed app, including any existing graphical firmware.
-2. With PlatformIO installed, run the build for your board from the project root. Use `pio run -e xiao_s3` or `pio run -e tdeck_plus`. To upload, repeat that command with `-t upload`. Use only the environment that matches your board.
-3. Open the board's USB serial console at **115200 baud**. The T-Deck display can stay dark with this build. Send commands through the serial terminal.
-4. Send `d` for adaptive CAD, then `s` to read statistics. Wait for new traffic. A CAD hit is a potential signal. Look for `RX MT LongFast` and `RX MC US` to confirm raw packet reception.
+### First group
 
-| Serial command | Action |
-| --- | --- |
-| `m` or `c` | Stay on Meshtastic LongFast or MeshCore US |
-| `a` | Alternate slowly between profiles |
-| `d` | Start adaptive CAD and stop the Wi-Fi portal |
-| `s` | Print current counters |
-| `w` or `x` | Start or stop the [diagnostics portal](docs/PORTAL.md). Leave CAD with `m`, `c` or `a` before starting it. |
+Create a new .nxkey once. Load that same file for Deck, W10, Nano Vision and Tab5. Keep it private. Each group is independent of the desktop lab and test kits. Changing the key replaces wireless pairing, including on app-only updates. Keep your original installer to maintain an existing pairing. The D1001 and XIAO + Wio do not need this file.
 
-## Bench results · December 14, 2026
+### Recovery
 
-Both boards received traffic on both profiles without manual retuning. Each row is one session. The totals do not measure delivery rates.
+Use Restore with the same board and its original .nxb file. The site saves a separate backup of the current flash before restoring. A full install or restore can replace firmware and settings. Back up SD cards separately. Do not post any keys, backups or private firmware.
 
-| Board | MT | MC | Scans | Hits | Misses | Timeouts | Radio errors | Recoveries |
-| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| XIAO B2B | 4 | 6 | 639 | 25 | 614 | 21 | 0 | 0 |
-| T-Deck Plus | 4 | 5 | 296 | 26 | 270 | 22 | 0 | 0 |
+### Deployment and privacy
 
-[Adaptive CAD](docs/ADAPTIVE.md) · [Scheduler](docs/SCHEDULER.md) · [Host bridge prototype](docs/BRIDGE.md)
+This branch contains a static GitHub Pages site. Serve its root over HTTPS, or use localhost for development. All dependencies are included. The browser fetches templates from this site and handles pairing, backups and flashing locally. No installer service or Python runtime is required.
 
-The host bridge prototype runs in isolation from the radio driver. Keep LoRa transmission disabled until authorized channel mappings, loop prevention and rate limits are validated.
+The compressed .nx assets are templates for this site only. **Do not flash them directly.** Linked templates contain empty credential slots and an invalid trailer. The browser validates each asset against catalog.js, derives separate credentials from a random local seed, populates fixed-length fields, then rebuilds the ESP application checksum and SHA-256 trailer. ESP flash writes require a valid chip, supported layout and user confirmation. Chip detection alone cannot prove the exact board model.
 
-## Lab preview
-
-The separate lab builds pair a T-Deck and W10 with a Nano Vision recorder and an optional Tab5 display. The image below shows simulated data. The public PlatformIO targets above do not include these paired builds.
-
-[![Tab5 Command Center demo with Meshtastic and MeshCore counters, packet activity and receiver links](docs/images/tab5-overview.png)](docs/lab-preview.md)
-
-[Explore the Nano Vision, Tab5 and Atlas previews](docs/lab-preview.md)
-
-## Credits
-
-Architecture reference [SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD) (GPL-3.0). Any adapted GPL code must retain notices and comply with GPL distribution terms.
+The bundled vendor module uses esptool-js 0.7.1, fflate 0.8.2 and @noble/hashes 1.8.0. See licenses for notices. The public project source and desktop kits are separate from this web branch.
