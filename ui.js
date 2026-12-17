@@ -6,7 +6,7 @@ const info={
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
  Tab:['DASHBOARD','M5Stack Tab5 • early P4 only (v0.1–v1.x). Leaves the C6 unchanged.','Connect USB-C. Hold power until the green LED blinks, then release.','Tap Preview simulated data or connect your paired Nano Vision. Check Atlas.'],
- D1001:['OFFLINE DEMO','Seeed reTerminal D1001 • simulated traffic only. First hardware test. The flasher selects the P4 build.','Power on and connect a USB-C data cable. Use the P4 programming port.','Tap to calibrate, then try Simulator. All traffic is simulated.'],
+ D1001:['OFFLINE DEMO','Seeed reTerminal D1001 • simulated traffic only. Rotated 180° from v0.1.0. Use System → Flip screen to switch back.','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
  Xiao:['RECEIVER','Seeed XIAO ESP32-S3 + Wio SX1262 B2B • US 915 MHz. Separate serial receiver. Rebuilt for this kit.','Use a spare unit only. Fit the antenna. Hold BOOT, tap RESET and release BOOT.','Open serial at 115200. Send lowercase d for adaptive CAD and s for statistics.']
 };
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);

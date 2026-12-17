@@ -8,10 +8,14 @@
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
 | M5Stack Tab5 Atlas | 0.2.0 | Early P4 v0.1–1.x, 16 MB |
-| Seeed reTerminal D1001 | 0.1.0 | Offline demo, P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
+| Seeed reTerminal D1001 | 0.1.1 | Offline demo, P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
 | Seeed XIAO ESP32-S3 + Wio SX1262 B2B | 0.2.3-dev | Separate serial receiver, 8 MB |
 
 Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
+
+### D1001 orientation
+
+The [D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) starts rotated 180° relative to v0.1.0. Tap **System → Flip screen** below Brightness to change it. The screen and touch rotate together. The device remembers your choice on restart. Hold a blank area for four seconds to recalibrate if needed. Hardware confirmation is pending.
 
 ### First group
 
