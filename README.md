@@ -2,13 +2,19 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
+**[Open the USB Web Flasher](https://anubisdarkwatch.github.io/Nexus-GO/)** · [Supported models and recovery](https://github.com/anubisdarkwatch/Nexus-GO/blob/gh-pages/README.md)
+
+Use desktop Chrome or Edge with a USB data cable. The web beta supports T-Deck Plus, W10 LAB, Nano Vision, Tab5 (early P4), [reTerminal D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) and XIAO ESP32-S3 + Wio SX1262 B2B. Unplug gateway radios and save the backup before confirming a write. Physical flashing tests are pending.
+
+For a new wireless group, create **one** private `.nxkey` file and reuse it for the Deck, W10, Nano Vision and Tab5. Keep using your original desktop kit to preserve an existing lab pairing. Never post key files or device backups.
+
 Nexus GO uses one SX1262 LoRa radio to listen for raw packets on two profiles. In adaptive mode the receiver spends most of its time on MeshCore US and checks for Meshtastic LongFast activity. It listens to one profile at a time, so it can miss traffic on the other.
 
 **Looking to relay text between networks?** Use [Mesh Nexus for Windows](https://github.com/anubisdarkwatch/Mesh-Nexus) with two USB gateway radios. The Windows bridge works independently of Nexus GO.
 
 ## What you can build here
 
-The public **v0.2.3-dev** firmware reports packet counts, RSSI, SNR and channel activity detection (CAD) statistics over USB serial. LoRa reception is read-only. This build has no message decoding, LoRa forwarding or graphical display. Its optional Wi-Fi status page runs outside adaptive mode.
+The **v0.2.3-dev** firmware built from this branch reports packet counts, RSSI, SNR and channel activity detection (CAD) statistics over USB serial. LoRa reception is read-only. This build has no message decoding, LoRa forwarding or graphical display. Its optional Wi-Fi status page runs outside adaptive mode.
 
 | US 915 MHz board | PlatformIO environment | Bench notes |
 | --- | --- | --- |
