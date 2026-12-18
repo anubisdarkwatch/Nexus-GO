@@ -9,7 +9,7 @@
 <link rel="preload" href="./logo.png" as="image" fetchpriority="high">
 <link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="./art/glyphs.png" as="image">
-<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=130"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=130"></script>
+<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=131"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=130"></script>
 </head>
 <body>
 <dialog id="nxIntro" aria-label="Mesh Nexus startup">
@@ -36,15 +36,15 @@
   </div>
   <button id="nxSkip" type="button">Skip intro ↵</button>
 </dialog>
-<script src="./intro.js?v=130"></script>
+<script src="./intro.js?v=131"></script>
 <header><div class="wrap top">
-<a href="#flasher" class="brand" aria-label="Mesh Nexus home"><img src="./logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
+<a href="./nexus.html" class="brand" aria-label="Mesh Nexus home"><img src="./logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
 <nav aria-label="Primary"><a href="#flasher" id="navflash" aria-current="page"><i data-i="chip"></i>Flasher</a><a href="#apps" id="navapps"><i data-i="apps"></i>Apps</a><a href="#guide" id="navguide"><i data-i="book"></i>Guide</a><a href="./docs.html" class="docsLink">Docs</a></nav>
 <div class="tools"><button id="cap"><span class="led"></span><span id="captext">Checking browser</span></button><button id="appearance" title="Appearance" aria-label="Appearance" aria-haspopup="dialog"><i data-i="palette"></i></button><a href="https://github.com/anubisdarkwatch/Nexus-GO" title="Nexus GO on GitHub" aria-label="Nexus GO on GitHub" target="_blank" rel="noopener"><i data-i="git"></i></a></div>
 </div></header>
 <div class="hero"><canvas id="headerRain" aria-hidden="true"></canvas><div class="wrap">
 <div class="kicker"><span></span> ANUBIS DARKWATCH</div>
-<button type="button" id="nxReplay" aria-label="Replay intro"><i data-i="play"></i><span>Replay intro</span></button>
+<a class="backHub" href="./nexus.html">← Mesh Nexus home</a><button type="button" id="nxReplay" aria-label="Replay intro"><i data-i="play"></i><span>Replay intro</span></button>
 <h1 id="heroTitle">Firmware <em>Flasher</em></h1>
 <p id="subtitle">Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.</p>
 </div></div>

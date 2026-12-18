@@ -1,0 +1,119 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'self'; object-src 'none'">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#090a0d">
+<meta name="description" content="Connect Meshtastic and MeshCore with Mesh Nexus or monitor radio traffic with Nexus GO. Get the bridge, flash a receiver and search the field guide.">
+<title>Mesh Nexus · Anubis Darkwatch</title>
+<link rel="icon" href="./logo.png">
+<link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="stylesheet" href="./intro.css?v=130">
+<link rel="stylesheet" href="./nexus.css">
+<script type="module" src="./nexus.js"></script>
+</head><body><dialog id="nxIntro" aria-label="Mesh Nexus startup">
+  <canvas class="field" aria-hidden="true"></canvas>
+  <div class="edge"><b>COMMAND CENTER</b><span>V0.6.0</span></div>
+  <div class="unit" aria-hidden="true">
+    <div class="seal">
+      <svg class="wires" viewBox="0 0 1600 300" preserveAspectRatio="none">
+        <defs><g id="nxCircuit">
+          <path pathLength="100" d="M0 30H250L290 70H476L530 124H720"/>
+          <path pathLength="100" d="M0 60H140L178 98H324L365 139H730"/>
+          <path pathLength="100" d="M0 153H740"/>
+          <path pathLength="100" d="M0 239H140L180 199H395L427 167H720"/>
+          <path pathLength="100" d="M0 278H245L282 241H472L530 183H720"/>
+        </g></defs>
+        <use href="#nxCircuit"/><use class="pulse" href="#nxCircuit"/>
+        <g transform="translate(1600 0) scale(-1 1)"><use href="#nxCircuit"/><use class="pulse" href="#nxCircuit"/></g>
+      </svg>
+      <div class="insignia"><img src="./logo.png" alt="" fetchpriority="high"></div>
+    </div>
+    <div class="word">MESH <span>NEXUS</span></div>
+    <div class="signature">ANUBIS DARKWATCH</div>
+    <div class="track"></div>
+  </div>
+  <button id="nxSkip" type="button">Skip intro ↵</button>
+</dialog><script src="./intro.js?v=131"></script><dialog id="theme" aria-labelledby="themeTitle">
+<div class="row"><h2 id="themeTitle"><i data-i="palette"></i>Appearance</h2><button id="themeClose" aria-label="Close appearance"><i data-i="close"></i></button></div>
+<label class="checkline"><input type="checkbox" id="nxAuto" checked>Show the intro on startup</label>
+<h4 id="rainLabel">Hieroglyph rain</h4>
+<div id="rainOptions" class="switch" role="group" aria-labelledby="rainLabel">
+<button data-rain="off">Off</button><button data-rain="subtle">Subtle</button><button data-rain="darkwatch">Darkwatch</button>
+</div>
+<p id="motionNote" hidden>Your device requests reduced motion. The intro and rain are paused.</p>
+<button class="primary" id="themeDone">Done</button>
+</dialog><a class="skip" href="#main">Skip to content</a>
+<header><div class="frame bar">
+<a class="brand" href="nexus.html"><img src="logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
+<nav id="links" aria-label="Main"><a href="#systems">Overview</a><a href="#devices">Hardware</a><a href="docs.html">Field guide</a><a href="#downloads">Downloads</a><a href="#updates">Releases</a></nav>
+<div class="tools">
+<button id="appearance" title="Appearance" aria-label="Appearance"><i data-i="palette"></i></button>
+<a class="git" href="https://github.com/anubisdarkwatch/Mesh-Nexus" aria-label="Mesh Nexus on GitHub"><i data-i="git"></i></a>
+<button id="menu" aria-expanded="false" aria-controls="links" aria-label="Toggle menu">☰</button>
+</div></div></header>
+<main id="main">
+<section class="hero">
+<canvas id="headerRain" aria-hidden="true"></canvas>
+<div class="frame heroGrid">
+<div class="intro">
+<div class="eyebrow"><span class="signal"><s></s><s></s><s></s><s></s></span>ANUBIS DARKWATCH &nbsp; // &nbsp; MESH NEXUS</div>
+<h1>Two networks.<br><em>One Nexus.</em></h1>
+<p>Relay messages between Meshtastic and MeshCore, or take Nexus GO into the field to monitor both networks.</p>
+<div class="actions"><a class="primary btn" href="#start">Get started <span>→</span></a><a class="btn" href="./#flasher"><i data-i="chip"></i>Web flasher</a></div>
+</div>
+<div class="art">
+<svg viewBox="0 0 600 490" aria-hidden="true" class="scope">
+<defs>
+<g id="radials"><circle cx="300" cy="245" r="205" stroke-width="10" stroke-dasharray="1 7.05"/><circle cx="300" cy="245" r="223" stroke-dasharray="64 18 3 5 2 48"/><circle cx="300" cy="245" r="176" stroke-width="2" stroke-dasharray="34 10 121 10"/></g>
+<g id="route"><path d="M-520 245H105L130 220H172 M-380 271H20L64 315H152 M-420 224H-50L-9 183H92L123 214H189 M-520 165H-6L46 113H102L145 156H243 M-200 327H-10L40 377H110L159 328H244"/><circle cx="46" cy="113" r="4"/><circle cx="20" cy="271" r="3"/><circle cx="40" cy="377" r="4"/><circle cx="92" cy="183" r="3"/></g>
+</defs>
+<g class="traces"><use href="#route"/><use href="#route" transform="translate(600 0) scale(-1 1)"/></g>
+<g class="power"><use href="#route"/><use href="#route" transform="translate(600 0) scale(-1 1)"/></g>
+<use href="#radials" class="turn"/><circle cx="300" cy="245" r="191"/><circle class="sweep" cx="300" cy="245" r="191" stroke-dasharray="108 492" stroke-width="3"/>
+</svg>
+<img src="logo.png" alt="Mesh Nexus jackal emblem" fetchpriority="high">
+<button id="nxReplay"><i data-i="play"></i> Replay intro</button>
+</div></div>
+</section>
+<section class="frame section" id="systems">
+<div class="sectionhead"><h2>Explore the ecosystem</h2><a href="#map">How it connects <span>↘</span></a></div>
+<div class="pair">
+<a class="feature" href="docs.html#desktop"><div><small>01 / MESSAGE BRIDGE</small><h3>Mesh Nexus</h3><p>Connect two USB radios and relay channel messages from your computer.</p><b>Set up the bridge &nbsp;→</b></div>
+<img class="pc" src="art/desktop.webp" alt="Command Center dashboard sample"></a>
+<a class="feature go" href="docs.html#pairing"><div><small>02 / FIELD MONITORING</small><h3>Nexus GO</h3><p>Track packet counts and signal strength. Add Nano Vision to record a route.</p><b>Pair the field kit &nbsp;→</b></div>
+<div class="kit"><img src="art/Lab.svg" alt="W10"><img src="art/Deck.svg" alt="T-Deck Plus"></div></a>
+</div></section>
+<section class="band" id="start"><div class="frame">
+<small>QUICK START</small><h2>What do you want to do?</h2>
+<div class="picker" id="purpose" aria-label="Choose your goal" role="group"><button>Try the simulator</button><button>Bridge two networks</button><button>Monitor traffic</button><button>Record a route</button></div>
+<div id="map"><div id="steps" aria-live="polite"></div><div id="diagram"></div></div>
+</div></section>
+<section class="frame section" id="devices"><small>DEVICE DIRECTORY</small><div class="sectionhead"><h2>Choose your hardware</h2><a href="docs.html#inventory">Compatibility guide →</a></div>
+<div id="filters" class="picker" role="group" aria-label="Filter devices"><button>All devices</button><button>Bridges</button><button>Receivers</button><button>Recorder</button><button>Displays</button></div>
+<div id="hardware"></div><p class="hint">Device art shows example screens. Check the exact model and flash capacity before installing. Use desktop Chrome or Edge for USB flashing. Back up each device first.</p>
+</section>
+<section id="downloads" class="band"><div class="frame"><small>SOFTWARE &amp; FIRMWARE</small><div class="sectionhead"><h2>Downloads</h2><a href="checksums.txt">SHA-256 checksums ↗</a></div>
+<div class="files">
+<div><i data-i="apps"></i><div><h3>Mesh Nexus USB</h3><p>v0.6.0 · Windows, Linux, macOS and Raspberry Pi OS · Test build</p></div><a href="docs.html#desktop">Installation</a><a class="btn" download href="apps/Mesh-Nexus-USB-v0.6.0.zip"><i data-i="download"></i>USB ZIP</a></div>
+<div><i data-i="sliders"></i><div><h3>Pi 5 + Whisplay Plus</h3><p>v0.6.0 preview 1 · 480 × 640 touch panel · Raspberry Pi OS Desktop</p></div><a href="docs.html#whisplay">Pi setup</a><a class="btn" download href="apps/Mesh-Nexus-Pi5-Whisplay-Plus-v0.6.0-preview.1.zip"><i data-i="download"></i>Pi ZIP</a></div>
+<div><i data-i="chip"></i><div><h3>USB web flasher</h3><p>v1.3.0 · Seven board families · Backup, installation and recovery</p></div><a href="docs.html#flash">Recovery</a><a class="btn" href="./#flasher">Open flasher ↗</a></div>
+<div><i data-i="usb"></i><div><h3>Nexus GO USB Relay</h3><p>v1.2 · Windows · Legacy wired logging for Nano Vision</p></div><a href="docs.html#relay">Relay setup</a><a class="btn" download href="apps/Nexus-GO-USB-Relay-v1.2-Windows.zip"><i data-i="download"></i>Relay ZIP</a></div>
+</div></div></section>
+<section class="frame section" id="manual"><small>FIELD GUIDE &nbsp; / &nbsp; 24 CHAPTERS</small>
+<div class="sectionhead"><h2>Find an answer</h2><a href="Mesh-Nexus-Field-Guide-v1.3.0.pdf" download>Download field guide PDF ↓</a></div>
+<form action="docs.html" method="get"><label for="query">Search the field guide</label><input id="query" type="search" placeholder="Search setup, pairing, troubleshooting…" name="q" maxlength="100"><button class="primary btn">Search</button></form>
+<div class="quick"><a href="docs.html#overview">Browse all chapters</a><a href="docs.html#proof">Check delivery</a><a href="docs.html#trouble">Troubleshooting</a><a href="docs.html#logs">Read signal logs</a><a href="docs.html#whisplay">Print Pi instructions</a></div></section>
+<section class="band" id="updates"><div class="frame pair"><div><small>RELEASE NOTES</small><h2>What’s new</h2>
+<h3>Mesh Nexus USB · v1.0.0-rc.1</h3><p>Try the release candidate with the renamed Windows launcher, reviewed sends and signal charts. Windows hardware checks and over-the-air confirmation are still pending.</p>
+<div class="quick"><a href="https://github.com/anubisdarkwatch/Mesh-Nexus/archive/refs/heads/release/v1.0.0.zip">Candidate ZIP ↓</a><a href="https://github.com/anubisdarkwatch/Mesh-Nexus/blob/release/v1.0.0/RELEASE-CHECKS.md">Test checklist ↗</a></div>
+<h3>Nexus GO flasher · v1.3.0</h3><p>Pair the reTerminal D1001 with Nano Vision using the Nano Live beta, or stay with the offline demo. Live display testing is ongoing.</p>
+<a href="docs.html#d-live">Read the setup guide →</a></div>
+<div><small>ROADMAP</small><h2>Next field tests</h2>
+<details open><summary>Windows stable release</summary><p>Verify clean installation, both directions on independent clients, duplicate blocking and recovery after reconnecting USB.</p></details>
+<details><summary>Pi, Linux and macOS</summary><p>Check physical USB ports and permissions. Test the Whisplay screen and touch controls on the Pi 5.</p></details>
+<details><summary>Portable monitoring</summary><p>Confirm D1001 Nano Live on both P4 revisions and compare the remote counts with Nano Vision during a recording.</p></details>
+<a href="developer.html">Developer guide and source →</a></div>
+</div></section></main>
+<footer class="frame"><a class="brand" href="nexus.html"><img src="logo.png" alt=""> <span>MESH <b>NEXUS</b></span></a><small>CYBER // RF // MAKER</small><a href="https://github.com/anubisdarkwatch/Mesh-Nexus">Mesh Nexus ↗</a><a href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO ↗</a><a href="developer.html">Developers</a></footer>
+</body></html>

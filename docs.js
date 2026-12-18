@@ -46,3 +46,24 @@ document.addEventListener('click',e=>{
 });
 if('scrollRestoration' in history)history.scrollRestoration='manual';
 read();
+
+const mode=$('mode');
+function setLight(on){
+ document.documentElement.classList.toggle('light',on);
+ mode.textContent=on?'Dark mode':'Light mode';
+ try{localStorage.setItem('nx.reading',on?'light':'dark')}catch{}
+}
+try{setLight(localStorage.getItem('nx.reading')==='light')}catch{}
+mode.onclick=()=>setLight(!document.documentElement.classList.contains('light'));
+$('print').onclick=()=>{if(!$('results').hidden)read();window.print()};
+for(const pre of document.querySelectorAll('pre')){
+ const b=document.createElement('button');
+ b.className='copy';b.textContent='Copy';pre.after(b);
+ b.onclick=async()=>{
+  try{await navigator.clipboard.writeText(pre.textContent);b.textContent='Copied'}
+  catch{const range=document.createRange();range.selectNodeContents(pre);const sel=getSelection();sel.removeAllRanges();sel.addRange(range);b.textContent='Selected · copy manually'}
+  setTimeout(()=>b.textContent='Copy',2100);
+ };
+}
+const term=new URLSearchParams(location.search).get('q');
+if(term&&!location.hash){q.value=term.slice(0,100);history.replaceState(null,"",location.pathname);search()}

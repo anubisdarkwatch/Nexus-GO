@@ -1,4 +1,10 @@
-# Mesh Nexus + Nexus GO · USB Web Flasher v1.3.0
+# Mesh Nexus + Nexus GO
+
+[Open Mesh Nexus](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html) · [Hardware](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) · [Software](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#downloads) · [Developer guide](https://anubisdarkwatch.github.io/Nexus-GO/developer.html)
+
+The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 24 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
+
+## USB Web Flasher v1.3.0
 
 [Search the Field Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html) · [Download the illustrated PDF](./Mesh-Nexus-Field-Guide-v1.3.0.pdf)
 

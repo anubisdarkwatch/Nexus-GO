@@ -68,7 +68,12 @@
   if(busy)dismiss();else update();
  });
  atlas.onload=update;atlas.src='./art/glyphs.png';
- if(get('intro')!=='off')play();
+ let seen=false;
+ try { seen=sessionStorage.getItem('nexus.intro.seen')==='yes' } catch {}
+ if(!seen && get('intro')!=='off'){
+  play();
+  if(modal.open)try{sessionStorage.setItem('nexus.intro.seen','yes')}catch{}
+ }
  document.addEventListener('DOMContentLoaded',()=>{
   header=$('headerRain');
   const choices=document.querySelectorAll('[data-rain]');

@@ -119,3 +119,5 @@ article img,.tip{background:radial-gradient(ellipse at 40% 0%,#351524,#140f16 75
 .docsLink{color:#ffb2bd}nav{gap:clamp(15px,2.15vw,34px)}
 @media(max-width:1020px) and (min-width:761px){nav{gap:16px}nav i{display:none}.brand{font-size:.95rem}#captext{display:none}#cap:after{content:'USB'}}
 @media(max-width:465px){nav{gap:18px}nav i{display:none}}
+
+.backHub{display:inline-block;font-size:.86rem;margin-top:16px;text-decoration:underline;text-underline-offset:4px;color:#ffe1e4}
