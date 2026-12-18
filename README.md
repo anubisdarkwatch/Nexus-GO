@@ -1,4 +1,4 @@
-# Mesh Nexus + Nexus GO · USB Web Flasher v1.1.0
+# Mesh Nexus + Nexus GO · USB Web Flasher v1.2.0
 
 [Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. The combined USB workflow has passed simulated tests. Physical flashing still needs verification.
 
@@ -13,6 +13,12 @@
 | Seeed XIAO ESP32-S3 + Wio SX1262 B2B | 0.2.3-dev | Separate serial receiver, 8 MB |
 
 Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
+
+### Appearance
+
+The splash uses the Mesh Nexus Command Center logo, animation, Orbitron type, and hieroglyph artwork. Click the splash or press Escape to skip it. Use **Replay intro** on the banner to watch it again without losing your selection.
+
+Select the palette icon in the header to turn the startup intro on or off or choose a rain preset. Preferences stay in this browser. System reduced motion takes priority. USB work pauses the animated effects. The flasher version is separate from each firmware version.
 
 ### Wio Tracker L2 Pro
 

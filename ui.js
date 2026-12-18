@@ -1,7 +1,7 @@
 import {boards} from './catalog.js?v=110';
 import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=110';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
-import {decorate,landscape} from './graphics.js?v=110';
+import {decorate} from './graphics.js?v=120';
 const info={
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
@@ -20,6 +20,7 @@ function ready(){
 }
 function busy(value){
  pending=value;
+ document.dispatchEvent(new CustomEvent('nexus-busy',{detail:value}));
  for(const b of document.querySelectorAll('#switch button,#filters button,#release,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
  $('grid').classList.toggle('busy',value);ready();
 }
@@ -205,5 +206,5 @@ function route(){
 }
 document.addEventListener('click',e=>{if(pending&&e.target.closest('a'))e.preventDefault()});
 window.addEventListener('hashchange',route);
-decorate();route();landscape($('mesh'));
+decorate();route();
 

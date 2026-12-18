@@ -6,16 +6,45 @@
 <meta name="referrer" content="no-referrer"><meta name="theme-color" content="#090a0d">
 <meta name="description" content="Flash Mesh Nexus and Nexus GO devices over USB, back up your firmware and get the desktop and Pi bridge apps.">
 <title>Mesh Nexus | Firmware Flasher</title>
-<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=110"><script type="module" src="./ui.js?v=110"></script>
+<link rel="preload" href="./logo.png" as="image" fetchpriority="high">
+<link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
+<link rel="preload" href="./art/glyphs.png" as="image">
+<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=120"><link rel="stylesheet" href="./intro.css?v=120"><script type="module" src="./ui.js?v=120"></script>
 </head>
 <body>
+<dialog id="nxIntro" aria-label="Mesh Nexus startup">
+  <canvas class="field" aria-hidden="true"></canvas>
+  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.2.0</span></div>
+  <div class="unit" aria-hidden="true">
+    <div class="seal">
+      <svg class="wires" viewBox="0 0 1600 300" preserveAspectRatio="none">
+        <defs><g id="nxCircuit">
+          <path pathLength="100" d="M0 30H250L290 70H476L530 124H720"/>
+          <path pathLength="100" d="M0 60H140L178 98H324L365 139H730"/>
+          <path pathLength="100" d="M0 153H740"/>
+          <path pathLength="100" d="M0 239H140L180 199H395L427 167H720"/>
+          <path pathLength="100" d="M0 278H245L282 241H472L530 183H720"/>
+        </g></defs>
+        <use href="#nxCircuit"/><use class="pulse" href="#nxCircuit"/>
+        <g transform="translate(1600 0) scale(-1 1)"><use href="#nxCircuit"/><use class="pulse" href="#nxCircuit"/></g>
+      </svg>
+      <div class="insignia"><img src="./logo.png" alt="" fetchpriority="high"></div>
+    </div>
+    <div class="word">MESH <span>NEXUS</span></div>
+    <div class="signature">ANUBIS DARKWATCH</div>
+    <div class="track"></div>
+  </div>
+  <button id="nxSkip" type="button">Skip intro ↵</button>
+</dialog>
+<script src="./intro.js?v=120"></script>
 <header><div class="wrap top">
 <a href="#flasher" class="brand" aria-label="Mesh Nexus home"><img src="./logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
 <nav aria-label="Primary"><a href="#flasher" id="navflash" aria-current="page"><i data-i="chip"></i>Flasher</a><a href="#apps" id="navapps"><i data-i="apps"></i>Apps</a><a href="#guide" id="navguide"><i data-i="book"></i>Guide</a></nav>
-<div class="tools"><button id="cap"><span class="led"></span><span id="captext">Checking browser</span></button><a href="https://github.com/anubisdarkwatch/Nexus-GO" title="Nexus GO on GitHub" aria-label="Nexus GO on GitHub" target="_blank" rel="noopener"><i data-i="git"></i></a></div>
+<div class="tools"><button id="cap"><span class="led"></span><span id="captext">Checking browser</span></button><button id="appearance" title="Appearance" aria-label="Appearance" aria-haspopup="dialog"><i data-i="palette"></i></button><a href="https://github.com/anubisdarkwatch/Nexus-GO" title="Nexus GO on GitHub" aria-label="Nexus GO on GitHub" target="_blank" rel="noopener"><i data-i="git"></i></a></div>
 </div></header>
-<div class="hero"><canvas id="mesh" aria-hidden="true"></canvas><div class="wrap">
+<div class="hero"><canvas id="headerRain" aria-hidden="true"></canvas><div class="wrap">
 <div class="kicker"><span></span> ANUBIS DARKWATCH</div>
+<button type="button" id="nxReplay" aria-label="Replay intro"><i data-i="play"></i><span>Replay intro</span></button>
 <h1 id="heroTitle">Firmware <em>Flasher</em></h1>
 <p id="subtitle">Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.</p>
 </div></div>
@@ -73,6 +102,16 @@
 <details><summary>Supported hardware and releases</summary><div id="versions"></div><p>Browser flashing is in beta. The L2 v0.3.9 bridge was confirmed on hardware. New firmware and the combined USB workflow still need physical testing. No C6 companion firmware is written.</p><a href="./checksums.txt">File checksums</a> · <a href="https://github.com/anubisdarkwatch/Nexus-GO/tree/gh-pages/licenses">Licenses</a></details>
 </section>
 </main>
-<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
+<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.2.0</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
+<dialog id="theme" aria-labelledby="themeTitle">
+<div class="row"><h2 id="themeTitle"><i data-i="palette"></i>Appearance</h2><button id="themeClose" aria-label="Close appearance"><i data-i="close"></i></button></div>
+<label class="checkline"><input type="checkbox" id="nxAuto" checked>Show the intro on startup</label>
+<h4 id="rainLabel">Hieroglyph rain</h4>
+<div id="rainOptions" class="switch" role="group" aria-labelledby="rainLabel">
+<button data-rain="off">Off</button><button data-rain="subtle">Subtle</button><button data-rain="darkwatch">Darkwatch</button>
+</div>
+<p id="motionNote" hidden>Your device requests reduced motion. The intro and rain are paused.</p>
+<button class="primary" id="themeDone">Done</button>
+</dialog>
 <dialog id="support"><h3 id="browserTitle">Browser support</h3><p id="reason"></p><p>Use desktop Chrome or Edge, open the site in its own tab and connect one device with a USB data cable.</p><button class="primary" id="gotit">Got it</button></dialog>
 </body></html>
