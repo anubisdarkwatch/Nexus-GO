@@ -11,8 +11,13 @@ import hashlib, json, struct, sys, zlib
 from pathlib import Path
 
 build, boot_app0, out, version = Path(sys.argv[1]), Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
+# Meshtastic names the app firmware-<env>-<version>.bin next to its .factory.bin.
+apps = [build / "firmware.bin"] if (build / "firmware.bin").exists() else sorted(
+    p for p in build.glob("firmware-*.bin") if not p.name.endswith((".factory.bin", ".ota.bin")))
+assert len(apps) == 1, apps
+app = apps[0]
 parts = [(0x0, build / "bootloader.bin"), (0x8000, build / "partitions.bin"),
-         (0xE000, boot_app0), (0x10000, build / "firmware.bin")]
+         (0xE000, boot_app0), (0x10000, app)]
 end = max(off + p.stat().st_size for off, p in parts)
 image = bytearray(b"\xff" * end)
 for off, path in parts:
@@ -42,4 +47,5 @@ packed = zlib.compress(bytes(image), 9)
 entry = {"sha": hashlib.sha256(packed).hexdigest(), "len": len(image), "slots": [], "version": version,
          "merged_sha256": hashlib.sha256(image).hexdigest()}
 (out / "catalog-entry.json").write_text(json.dumps(entry, indent=1) + "\n")
+(out / f"Mesh-Nexus-L2-Pro-v{version}-app-0x10000.bin").write_bytes(app.read_bytes())
 print(json.dumps(entry, indent=1))

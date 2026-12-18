@@ -42,7 +42,6 @@ jobs:
         run: |
           BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32*/tools/partitions -name boot_app0.bin | head -1)
           python l2-pro/package.py l2src/firmware/.pio/build/mesh_nexus_l2_pro "$BOOT_APP0" out "$VERSION"
-          cp l2src/firmware/.pio/build/mesh_nexus_l2_pro/firmware.bin "out/Mesh-Nexus-L2-Pro-v$VERSION-app-0x10000.bin"
           (cd out && sha256sum *.bin L2.nx > SHA256SUMS.txt && cat SHA256SUMS.txt)
       - uses: actions/upload-artifact@v4
         with:
