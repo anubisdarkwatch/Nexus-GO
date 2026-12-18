@@ -1,4 +1,6 @@
-# Mesh Nexus + Nexus GO · USB Web Flasher v1.2.0
+# Mesh Nexus + Nexus GO · USB Web Flasher v1.3.0
+
+[Search the Field Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html) · [Download the illustrated PDF](./Mesh-Nexus-Field-Guide-v1.3.0.pdf)
 
 [Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. The combined USB workflow has passed simulated tests. Physical flashing still needs verification.
 
@@ -9,7 +11,7 @@
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
 | M5Stack Tab5 Atlas | 0.2.0 | Early P4 v0.1–1.x, 16 MB |
-| Seeed reTerminal D1001 | 0.1.1 | Offline demo, P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
+| Seeed reTerminal D1001 | 0.2.0 Nano Live beta or 0.1.1 tested offline demo | P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
 | Seeed XIAO ESP32-S3 + Wio SX1262 B2B | 0.2.3-dev | Separate serial receiver, 8 MB |
 
 Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
@@ -30,13 +32,15 @@ After restart, verify the Meshtastic region, then open Link → BLE nodes and pa
 
 [Apps](https://anubisdarkwatch.github.io/Nexus-GO/#apps) includes Mesh Nexus USB v0.6.0, the Pi 5 Whisplay Plus preview and the legacy Windows USB Relay. Extract the chosen archive first. Follow its included setup instructions. The L2 Pro [v0.4.0 source](./apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip) includes build notes. The firmware incorporates Meshtastic under GPLv3. See [licenses](./licenses/).
 
-### D1001 orientation
+### D1001 dashboard
 
-The [D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) starts rotated 180° relative to v0.1.0. Tap **System → Flip screen** below Brightness to change it. The screen and touch rotate together. The device remembers your choice on restart. Hold a blank area for four seconds to recalibrate if needed. Hardware confirmation is pending.
+[Connect the Nano Live beta](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#d-live) to Nano Vision v0.7.0 with the original .nxkey. Turn the Tab5 off first because Nano supports a single Wi-Fi display. Check for NANO LIVE and compare Links and reception counts. Both P4 targets compiled. Live Wi-Fi and screen behavior still need hardware verification.
+
+The [D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) starts rotated 180° relative to v0.1.0. Tap **System → Flip screen** below Brightness to change it. The screen and touch rotate together. The device remembers your choice on restart. Hold a blank area for four seconds to recalibrate if needed. The offline demo was verified on hardware.
 
 ### First group
 
-Create a new .nxkey once. Load that same file for Deck, W10, Nano Vision and Tab5. Keep it private. Each group is independent of the desktop lab and test kits. Changing the key replaces wireless pairing, including on app-only updates. Keep your original installer to maintain an existing pairing. The L2 Pro, D1001 and XIAO + Wio do not need this file.
+Create a new .nxkey once. Load that same file for Deck, W10, Nano Vision and Tab5 or D1001 Nano Live. Keep it private. Each group is independent of the desktop lab and test kits. Changing the key replaces wireless pairing, including on app-only updates. Keep your original installer to maintain an existing pairing. The L2 Pro, D1001 offline demo and XIAO + Wio do not need this file.
 
 ### Recovery
 

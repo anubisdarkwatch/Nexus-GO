@@ -9,12 +9,12 @@
 <link rel="preload" href="./logo.png" as="image" fetchpriority="high">
 <link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="./art/glyphs.png" as="image">
-<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=120"><link rel="stylesheet" href="./intro.css?v=120"><script type="module" src="./ui.js?v=120"></script>
+<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=130"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=130"></script>
 </head>
 <body>
 <dialog id="nxIntro" aria-label="Mesh Nexus startup">
   <canvas class="field" aria-hidden="true"></canvas>
-  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.2.0</span></div>
+  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.3.0</span></div>
   <div class="unit" aria-hidden="true">
     <div class="seal">
       <svg class="wires" viewBox="0 0 1600 300" preserveAspectRatio="none">
@@ -36,10 +36,10 @@
   </div>
   <button id="nxSkip" type="button">Skip intro ↵</button>
 </dialog>
-<script src="./intro.js?v=120"></script>
+<script src="./intro.js?v=130"></script>
 <header><div class="wrap top">
 <a href="#flasher" class="brand" aria-label="Mesh Nexus home"><img src="./logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
-<nav aria-label="Primary"><a href="#flasher" id="navflash" aria-current="page"><i data-i="chip"></i>Flasher</a><a href="#apps" id="navapps"><i data-i="apps"></i>Apps</a><a href="#guide" id="navguide"><i data-i="book"></i>Guide</a></nav>
+<nav aria-label="Primary"><a href="#flasher" id="navflash" aria-current="page"><i data-i="chip"></i>Flasher</a><a href="#apps" id="navapps"><i data-i="apps"></i>Apps</a><a href="#guide" id="navguide"><i data-i="book"></i>Guide</a><a href="./docs.html" class="docsLink">Docs</a></nav>
 <div class="tools"><button id="cap"><span class="led"></span><span id="captext">Checking browser</span></button><button id="appearance" title="Appearance" aria-label="Appearance" aria-haspopup="dialog"><i data-i="palette"></i></button><a href="https://github.com/anubisdarkwatch/Nexus-GO" title="Nexus GO on GitHub" aria-label="Nexus GO on GitHub" target="_blank" rel="noopener"><i data-i="git"></i></a></div>
 </div></header>
 <div class="hero"><canvas id="headerRain" aria-hidden="true"></canvas><div class="wrap">
@@ -55,15 +55,16 @@
 <div id="filters" class="switch" aria-label="Device family"><button data-f="All" aria-pressed="true">All</button><button data-f="Mesh Nexus" aria-pressed="false">Mesh Nexus</button><button data-f="Nexus GO" aria-pressed="false">Nexus GO</button></div>
 </div>
 <div id="grid"></div>
-<div class="tip"><i data-i="shield"></i><div><b>Private by design</b><p>Pairing keys, backups, and device data stay on this computer.</p><a href="#guide">Read the flashing guide</a></div></div>
+<div class="tip"><i data-i="shield"></i><div><b>Private by design</b><p>Pairing keys, backups, and device data stay on this computer.</p><a href="#guide">Read the flashing guide</a> <a href="./docs.html">Full documentation</a></div></div>
 </section>
 <aside id="summary">
 <div class="row panelhead"><h2><i data-i="sliders"></i>Flash setup</h2><span id="modeBadge">USB</span></div>
 <div id="setup">
 <div class="switch" id="switch"><button id="install" aria-pressed="true"><i data-i="download"></i>Install / Update</button><button id="restore" aria-pressed="false"><i data-i="restore"></i>Restore</button></div>
-<div class="model"><h3 id="title"></h3><p id="spec"></p></div>
+<div class="model"><h3 id="title"></h3><p id="spec"></p><a id="manual" href="./docs.html">Device guide ↗</a></div>
 <div id="installOptions">
 <div id="l2version"><label for="release">Firmware version</label><div class="select"><select id="release"><option value="L2">v0.4.0 · Latest beta</option><option value="L2stable">v0.3.9 · Field tested</option></select><i data-i="chevron"></i></div></div>
+<div id="dversion" hidden><label for="drelease">Firmware version</label><div class="select"><select id="drelease"><option value="live">v0.2.0 · Nano Live beta</option><option value="demo">v0.1.1 · Tested offline demo</option></select><i data-i="chevron"></i></div></div>
 <p id="fixedversion" hidden></p></div>
 <div id="pair" hidden><div class="row"><h4>Wireless group</h4><a href="#keys">Pairing help</a></div><p id="pairtext"></p>
 <div class="dual"><button id="create"><i data-i="plus"></i>New key</button><button id="open"><i data-i="folder"></i>Load key</button></div></div>
@@ -92,17 +93,17 @@
 <div class="tip"><i data-i="chip"></i><div><b>Setting up the gateways</b><p>The desktop and Pi bridges use one Meshtastic serial radio and one MeshCore USB Companion. Keep their native firmware. The XIAO receiver on this site monitors radio activity and cannot act as a gateway.</p><a href="https://flasher.meshtastic.org/" rel="noopener" target="_blank">Meshtastic flasher</a> <a href="https://flasher.meshcore.co.uk/" rel="noopener" target="_blank">MeshCore flasher</a></div></div>
 </section>
 <section id="guide" hidden>
-<h2>Setup and recovery</h2>
-<details open><summary>Which firmware should I choose?</summary><p>Pick the exact board you have. The Wio Tracker L2 Pro runs a Meshtastic radio and bridges messages to a separate MeshCore BLE companion. The reTerminal D1001 runs a simulated demo. The Nexus GO family monitors, records and displays activity. Its receivers use US 915 MHz profiles.</p><p>For a computer or Raspberry Pi bridge, use <a href="#apps">Apps</a>. Keep other bridges paused while testing a channel pair.</p></details>
+<h2>Setup and recovery</h2><div class="tip"><i data-i="book"></i><div><b>Mesh Nexus Field Guide</b><p>Explore the system map, device manuals, first tests and field procedures.</p><a href="./docs.html">Browse documentation</a><a download href="./Mesh-Nexus-Field-Guide-v1.3.0.pdf">Download PDF</a></div></div>
+<details open><summary>Which firmware should I choose?</summary><p>Pick the exact board you have. The Wio Tracker L2 Pro runs a Meshtastic radio and bridges messages to a separate MeshCore BLE companion. The reTerminal D1001 offers the Nano Live beta and a tested offline demo. The Nexus GO family monitors, records and displays activity. Its receivers use US 915 MHz profiles.</p><p>For a computer or Raspberry Pi bridge, use <a href="#apps">Apps</a>. Keep other bridges paused while testing a channel pair.</p></details>
 <details id="compat"><summary>Browser and USB requirements</summary><p>Open this page directly in desktop Chrome or Edge over HTTPS or localhost. It needs Web Serial and local file access. Phones and tablets can browse the catalog. For USB work, close serial monitors, use a data cable, and unplug any other radios. Back up SD cards separately.</p><p>Follow the selected board’s boot instructions. If the serial port changes, choose the bootloader port. Flash size and chip checks cannot identify the exact physical board.</p></details>
 <details><summary>How does installation work?</summary><p>Select the model and version, confirm your board, then connect. The flasher checks the chip, revision, flash size, security settings and image integrity. It reads the entire chip before writing. This can take several minutes. Keep this tab active and save the .nxb backup to a new local file.</p><p>When the bootloader, active layout and model match, only the app is updated. Otherwise the review tells you which data will be replaced. Full installs reset settings and pairing. Confirm only when the model and operation are correct. Leave USB attached until verification completes.</p></details>
-<details id="keys"><summary>Pairing Nexus GO devices</summary><p>Create one private .nxkey and load it on every T-Deck Plus, W10 LAB, Nano Vision and Tab5 Atlas in the same group. Existing web keys still work. Changing the key replaces wireless pairing, even for an app update. Private lab and tester kits have separate credentials. Use their original installer to keep those links.</p><p>The XIAO + Wio receiver, L2 Pro and D1001 do not need a group file. Keep backups and keys private. This site cannot recover lost keys.</p></details>
+<details id="keys"><summary>Pairing Nexus GO devices</summary><p>Create one private .nxkey and load it on every T-Deck Plus, W10 LAB, Nano Vision and your Tab5 Atlas or D1001 Nano Live display in the same group. Nano supports one display at a time. Existing web keys still work. Changing the key replaces wireless pairing, even for an app update. Private lab and tester kits have separate credentials. Use their original installer to keep those links.</p><p>The XIAO + Wio receiver, L2 Pro and D1001 offline demo do not need a group file. Keep backups and keys private. This site cannot recover lost keys.</p></details>
 <details><summary>Start the L2 Pro bridge</summary><p>After boot, complete Meshtastic setup and set your region if prompted. Allow about 30 seconds. Use Link, then BLE nodes, to pair your MeshCore companion. Verify both channels before choosing Enable bridge and Confirm. Channel 0 can be public. Check delivery on a separate receiving node.</p><p>v0.4.0 adds reconnect, longer history, chimes, battery status and statistics. Forwarding pauses on disconnect. Select v0.3.9 for the earlier field-tested build. <a download href="./apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip">Download v0.4.0 source</a></p></details>
 <details><summary>Restore a backup or recover a failed write</summary><p>Re-enter boot mode on the original board, choose Restore and load its .nxb file. The serial number, model, chip revision, file size and checksum must match. Save the current state to a different file before confirming the full restore. Never replace a working backup with a failed installation.</p><p>After an interrupted write keep your original backup. If the flasher refuses a protected chip, unknown revision or different model, stop and check the hardware.</p></details>
-<details><summary>Supported hardware and releases</summary><div id="versions"></div><p>Browser flashing is in beta. The L2 v0.3.9 bridge was confirmed on hardware. New firmware and the combined USB workflow still need physical testing. No C6 companion firmware is written.</p><a href="./checksums.txt">File checksums</a> · <a href="https://github.com/anubisdarkwatch/Nexus-GO/tree/gh-pages/licenses">Licenses</a></details>
+<details><summary>Supported hardware and releases</summary><div id="versions"></div><p>Browser flashing is in beta. The L2 v0.3.9 bridge was confirmed on hardware. The D1001 offline demo was tested on hardware. D1001 Nano Live, L2 v0.4.0 and this USB workflow still need field verification. No C6 companion firmware is written.</p><a href="./checksums.txt">File checksums</a> · <a href="https://github.com/anubisdarkwatch/Nexus-GO/tree/gh-pages/licenses">Licenses</a></details>
 </section>
 </main>
-<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.2.0</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
+<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.3.0</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
 <dialog id="theme" aria-labelledby="themeTitle">
 <div class="row"><h2 id="themeTitle"><i data-i="palette"></i>Appearance</h2><button id="themeClose" aria-label="Close appearance"><i data-i="close"></i></button></div>
 <label class="checkline"><input type="checkbox" id="nxAuto" checked>Show the intro on startup</label>

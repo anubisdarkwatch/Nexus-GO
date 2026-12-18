@@ -65,7 +65,7 @@ export const boards={
  ],
  "D1001": [
   "reTerminal D1001",
-  "0.1.1 demo",
+  "0.2.0 beta",
   "ESP32-P4",
   [
    16,
@@ -185,5 +185,37 @@ export const images={
   "sha": "56beb8515cb386e1e68dca9603d408c4886ba0e2a5948387b32c7ea770dd91f4",
   "len": 3538944,
   "slots": []
+ },
+ "D1001-live-prev3": {
+  "sha": "76cbe4bb1a309dbce4d3612800e5b0235a9aafe00100c0db2e01a50d28fafaad",
+  "len": 1238624,
+  "slots": [
+   [
+    2,
+    369848,
+    11
+   ],
+   [
+    3,
+    369812,
+    32
+   ]
+  ]
+ },
+ "D1001-live-postv3": {
+  "sha": "2da3c65927970b643d92ae8dc56bcfd651df991d483271dbfc6b8e9f31909653",
+  "len": 1239728,
+  "slots": [
+   [
+    2,
+    369844,
+    11
+   ],
+   [
+    3,
+    369808,
+    32
+   ]
+  ]
  }
 };

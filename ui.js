@@ -1,40 +1,44 @@
-import {boards} from './catalog.js?v=110';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=110';
+import {boards} from './catalog.js?v=130';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=130';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
-import {decorate} from './graphics.js?v=120';
+import {decorate} from './graphics.js?v=130';
 const info={
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
  Tab:['DASHBOARD','M5Stack Tab5 • early P4 only (v0.1–v1.x). Leaves the C6 unchanged.','Connect USB-C. Hold power until the green LED blinks, then release.','Tap Preview simulated data or connect your paired Nano Vision. Check Atlas.'],
- D1001:['OFFLINE DEMO','Seeed reTerminal D1001 • simulated traffic only. Rotated 180° from v0.1.0. Use System → Flip screen to switch back.','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
+ D1001:['DASHBOARD','Seeed reTerminal D1001 • simulated traffic only. Rotated 180° from v0.1.0. Use System → Flip screen to switch back.','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
  Xiao:['RECEIVER','Seeed XIAO ESP32-S3 + Wio SX1262 B2B • US 915 MHz. Standalone serial receiver.','Use a spare unit only. Fit the antenna. Hold BOOT, tap RESET and release BOOT.','Open serial at 115200. Send lowercase d for adaptive CAD and s for statistics.']
 };
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
 const visible=(id,on)=>$(id).hidden=!on;
 let board='L2',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
-const paired=()=>!recover&&['Deck','Lab','Nano','Tab'].includes(board);
+const dLive=()=>board==='D1001'&&$('drelease').value==='live';
+const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
+const chapters={L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function ready(){
  $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||(recover&&!source)));
 }
 function busy(value){
  pending=value;
  document.dispatchEvent(new CustomEvent('nexus-busy',{detail:value}));
- for(const b of document.querySelectorAll('#switch button,#filters button,#release,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
+ for(const b of document.querySelectorAll('#switch button,#filters button,#release,#drelease,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
  $('grid').classList.toggle('busy',value);ready();
 }
 function pairInfo(){
- txt('pairtext',group?'Group '+group.id+' selected. Use this key for all four devices.':'Create one private key file for the four linked devices or open your existing key.');
+ txt('pairtext',group?'Group '+group.id+' selected. Use this key on every linked device.':'Load the recorder’s .nxkey or create one key for a new group.');
  $('pairtext').classList.toggle('ok',!!group);
 }
 function choose(k,scroll=false){
  board=k;source=null;
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
- txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?'Offline demo':role[0]+role.slice(1).toLowerCase()));
- visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2');
+ txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
+ visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
+ $('manual').href='./docs.html#'+(dLive()&&!recover?'d-live':chapters[k]);
  txt('fixedversion','Firmware v'+v+(k==='D1001'?' · Auto-select P4 revision':''));
- txt('boot',(k==='L2'?'':what+' ')+boot);
+ const lead=k==='D1001'?(recover?'':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?'':what+' ';
+ txt('boot',lead+boot);
  txt('error','');txt('load','Choose backup');
  txt('physical','I verified the '+name+' model and unplugged other radios.');
  for(const b of $('grid').children)b.setAttribute('aria-pressed',b.dataset.k===k);
@@ -94,7 +98,7 @@ async function start(){
  if(!supported)return support();
  busy(true);txt('error','');txt('device','');txt('saved','');
  visible('setup',false);visible('job',true);
- txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'&&$('release').value==='L2stable'?'0.3.9':boards[board][1])));
+ txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'&&$('release').value==='L2stable'?'0.3.9':board==='D1001'&&!dLive()?'0.1.1 demo':boards[board][1])));
  show('Connect USB','Choose the boot port for the selected device.',[],true);
  try{
   const port=await navigator.serial.requestPort();
@@ -104,7 +108,7 @@ async function start(){
   if(recover){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
   }else{
-   const key=board==='L2'?$('release').value:dev.key;
+   const key=board==='L2'?$('release').value:dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
    target=await assemble(board,dev.rev,await packed(key),group,key);
   }
   show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
@@ -139,7 +143,7 @@ async function commit(){
  show('Writing and verifying','Keep power connected. Leave this tab open until verification completes.',[],true);
  try{
   await write(dev,action,rate);
-  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':info[board][3]));
+  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
  }catch(e){await finish('Verification incomplete','Keep your original backup. Re-enter boot mode to retry or restore.');error(e)}
 }
 function back(){
@@ -149,7 +153,7 @@ const order=['L2','Deck','Lab','Nano','Tab','Xiao','D1001'];
 const family=k=>['L2','D1001'].includes(k)?'Mesh Nexus':'Nexus GO';
 const hash=()=>location.hash.slice(1);
 function selectFilter(f,key){
- const keys=order.filter(k=>f==='All'||family(k)===f);
+ const keys=order.filter(k=>f==='All'||family(k)===f||k==='D1001');
  for(const b of $('filters').children)b.setAttribute('aria-pressed',b.dataset.f===f);
  for(const b of $('grid').children)b.hidden=!keys.includes(b.dataset.k);
  txt('tally',keys.length);choose(keys.includes(key)?key:keys[0]);
@@ -161,11 +165,11 @@ for(const b of $('filters').children)b.onclick=()=>{
 for(const k of order){
  const [name,v,chip]=boards[k];
  const b=document.createElement('button');b.className='card';b.dataset.k=k;
- b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+k+'.svg" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+'</span>';
+ b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+(k==='D1001'?'DLive':k)+'.svg" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+'</span>';
  b.onclick=()=>{choose(k,true);history.replaceState(null,'','#'+k)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9':k==='D1001'?' / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);
@@ -184,6 +188,7 @@ txt('reason',supported?'Web Serial and local file access are available. The boar
  window.top!==window?'Embedded previews cannot access this flasher. Open the standalone page.':
  !isSecureContext?'This connection needs HTTPS or localhost.':'This browser lacks Web Serial or the required local file pickers. You can still explore devices and download apps.');
 if(!supported)txt('starttext','USB requirements');
+$('drelease').onchange=()=>choose('D1001');
 $('release').onchange=()=>{$('confirm').checked=false;ready()};
 let last='';
 function route(){

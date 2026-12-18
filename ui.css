@@ -114,3 +114,8 @@ article img,.tip{background:radial-gradient(ellipse at 40% 0%,#351524,#140f16 75
 }
 @media(max-width:370px){.brand{font-size:.86rem}.brand img{width:32px;height:32px}.tools{gap:8px}.hero p{max-width:82%}}
 @media(forced-colors:active){.hero h1 em{color:CanvasText}}
+#manual{display:inline-block;margin-top:6px;color:var(--soft);font-size:.875rem;font-weight:700}
+#manual:hover{text-decoration:underline}
+.docsLink{color:#ffb2bd}nav{gap:clamp(15px,2.15vw,34px)}
+@media(max-width:1020px) and (min-width:761px){nav{gap:16px}nav i{display:none}.brand{font-size:.95rem}#captext{display:none}#cap:after{content:'USB'}}
+@media(max-width:465px){nav{gap:18px}nav i{display:none}}
