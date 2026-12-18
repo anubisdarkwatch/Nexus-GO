@@ -1,4 +1,18 @@
 export const boards={
+ "L2": [
+  "Wio Tracker L2 Pro",
+  "0.4.0",
+  "ESP32-S3",
+  [
+   16
+  ],
+  [
+   "[NEXUS MT]",
+   "[NEXUS MC]",
+   "BLE pairing",
+   "MeshCore v%u"
+  ]
+ ],
  "Deck": [
   "T-Deck Plus",
   "0.7.0-dev",
@@ -153,6 +167,23 @@ export const images={
  "Xiao": {
   "sha": "1027625af5f24f8f1c021590c45d0a304a41953c00d849b1c6605471fc281937",
   "len": 843408,
+  "slots": []
+ },
+ "L2": {
+  "sha": "2162022148c768e4a51c1fbb189585ea44c940eb82a658af5624da5c4e028b88",
+  "len": 2562368,
+  "slots": [],
+  "version": "0.4.0"
+ },
+ "L2stable": {
+  "sha": "e3b50f033602f10a51c17e3cf71fa0d01830aff52bf3d00377724ab398c63baa",
+  "len": 2551216,
+  "slots": [],
+  "version": "0.3.9"
+ },
+ "L2fs": {
+  "sha": "56beb8515cb386e1e68dca9603d408c4886ba0e2a5948387b32c7ea770dd91f4",
+  "len": 3538944,
   "slots": []
  }
 };

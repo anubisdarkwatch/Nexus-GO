@@ -1,5 +1,5 @@
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js';
+import {boards,images} from './catalog.js?v=110';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -57,8 +57,11 @@ export function identify(d){
  const matches=Object.keys(boards).filter(k=>boards[k][4].every(m=>text.includes(m)));
  check(matches.length<2,'Conflicting Nexus model identifiers.');return matches[0];
 }
-export async function assemble(board,rev,packed,g){
- const chip=boards[board][2],spec=images[variant(board,chip,rev)],p4=chip==='ESP32-P4';
+export async function assemble(board,rev,packed,g,key){
+ const expected=variant(board,boards[board][2],rev);
+ key??=expected;
+ check(key===expected||(board==='L2'&&key==='L2stable'),'Wrong firmware variant.');
+ const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
  const d=unzlibSync(packed);
  check(d.length===spec.len&&identify(d)===board&&d[32768]===170&&d[32769]===80,'Unexpected firmware layout.');
@@ -88,6 +91,16 @@ export function plan(board,old,target){
  if(match&&equal(old.subarray(APP,target.length),target.subarray(APP)))return {mode:'current'};
  const address=match?APP:0;
  return {mode:match?'update':'install',address,data:target.slice(address)};
+}
+// A full L2 install initializes LittleFS. App updates never write this range.
+export async function fullL2(action,packed){
+ check(action.mode==='install'&&action.address===0&&action.data.length<=0x650000&&identify(action.data)==='L2','Invalid L2 installation.');
+ check(await sha(packed)===images.L2fs.sha,'L2 filesystem checksum failed.');
+ const fs=unzlibSync(packed);
+ check(fs.length===0x360000,'Unexpected L2 filesystem size.');
+ const data=new Uint8Array(0xff0000).fill(255);
+ data.set(action.data);data.set(fs,0xc90000);
+ return {...action,data};
 }
 // One local snapshot, bound to the selected model and the chip's factory ID.
 export async function snapshot(dev,bytes){

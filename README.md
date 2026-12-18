@@ -1,9 +1,10 @@
-# Mesh Nexus · USB Web Flasher
+# Mesh Nexus + Nexus GO · USB Web Flasher v1.1.0
 
-[Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. First hardware trials are pending.
+[Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. The combined USB workflow has passed simulated tests. Physical flashing still needs verification.
 
 | Device | Build | Notes |
 | --- | --- | --- |
+| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.0 beta or 0.3.9 field tested | 16 MB, Meshtastic ↔ MeshCore BLE |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
@@ -13,13 +14,23 @@
 
 Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
 
+### Wio Tracker L2 Pro
+
+Use v0.3.9 to stay with the field-tested firmware or select v0.4.0 beta for the new features. On a matching Mesh Nexus layout with a known primary app, the browser writes only the app at 0x10000. A fresh install starts at 0x0, initializes the filesystem and resets local preferences and pairings. Check the review carefully. Cancel if you expected an update and see a full installation.
+
+After restart, verify the Meshtastic region, then open Link → BLE nodes and pair a MeshCore companion. Confirm the intended channels before enabling forwarding. Keep other bridges on that channel pair paused. Verify delivery on both receiving devices.
+
+### Software
+
+[Apps](https://anubisdarkwatch.github.io/Nexus-GO/#apps) includes Mesh Nexus USB v0.6.0, the Pi 5 Whisplay Plus preview and the legacy Windows USB Relay. Extract the chosen archive first. Follow its included setup instructions. The L2 Pro [v0.4.0 source](./apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip) includes build notes. The firmware incorporates Meshtastic under GPLv3. See [licenses](./licenses/).
+
 ### D1001 orientation
 
 The [D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) starts rotated 180° relative to v0.1.0. Tap **System → Flip screen** below Brightness to change it. The screen and touch rotate together. The device remembers your choice on restart. Hold a blank area for four seconds to recalibrate if needed. Hardware confirmation is pending.
 
 ### First group
 
-Create a new .nxkey once. Load that same file for Deck, W10, Nano Vision and Tab5. Keep it private. Each group is independent of the desktop lab and test kits. Changing the key replaces wireless pairing, including on app-only updates. Keep your original installer to maintain an existing pairing. The D1001 and XIAO + Wio do not need this file.
+Create a new .nxkey once. Load that same file for Deck, W10, Nano Vision and Tab5. Keep it private. Each group is independent of the desktop lab and test kits. Changing the key replaces wireless pairing, including on app-only updates. Keep your original installer to maintain an existing pairing. The L2 Pro, D1001 and XIAO + Wio do not need this file.
 
 ### Recovery
 
@@ -31,4 +42,11 @@ This branch contains a static GitHub Pages site. Serve its root over HTTPS, or u
 
 The compressed .nx assets are templates for this site only. **Do not flash them directly.** Linked templates contain empty credential slots and an invalid trailer. The browser validates each asset against catalog.js, derives separate credentials from a random local seed, populates fixed-length fields, then rebuilds the ESP application checksum and SHA-256 trailer. ESP flash writes require a valid chip, supported layout and user confirmation. Chip detection alone cannot prove the exact board model.
 
-The bundled vendor module uses esptool-js 0.7.1, fflate 0.8.2 and @noble/hashes 1.8.0. See licenses for notices. The public project source and desktop kits are separate from this web branch.
+The bundled vendor module uses esptool-js 0.7.1, fflate 0.8.2 and @noble/hashes 1.8.0. See licenses for notices. The existing device links #Deck, #Lab, #Tab, #Nano, #D1001 and #Xiao still work. Use #L2 for the portable bridge.
+
+### Self-hosting
+
+Extract the site archive to an empty folder. Serve the folder containing index.html unchanged from an HTTPS static server with JavaScript module MIME types enabled. To use your own PC, open a terminal in the extracted folder and run `py -m http.server 8000 --bind 127.0.0.1` on Windows or `python3 -m http.server 8000 --bind 127.0.0.1` on macOS or Linux. Open http://127.0.0.1:8000/ in desktop Chrome or Edge. Double-clicking index.html cannot load the modules. Keep personal keys and backups outside the served folder.
+
+Use `sha256sum -c checksums.txt` from the root on Linux to check the included files. Keep catalog.js and firmware in sync. For a new release, update the asset query versions in index.html, ui.js and engine.js and regenerate checksums before deployment.
+

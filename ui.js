@@ -1,24 +1,26 @@
-import {boards} from './catalog.js';
-import {connect,readAll,write,close,snapshot,restore,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js';
+import {boards} from './catalog.js?v=110';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=110';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
+import {decorate,landscape} from './graphics.js?v=110';
 const info={
+ L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
  Tab:['DASHBOARD','M5Stack Tab5 • early P4 only (v0.1–v1.x). Leaves the C6 unchanged.','Connect USB-C. Hold power until the green LED blinks, then release.','Tap Preview simulated data or connect your paired Nano Vision. Check Atlas.'],
  D1001:['OFFLINE DEMO','Seeed reTerminal D1001 • simulated traffic only. Rotated 180° from v0.1.0. Use System → Flip screen to switch back.','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
- Xiao:['RECEIVER','Seeed XIAO ESP32-S3 + Wio SX1262 B2B • US 915 MHz. Separate serial receiver. Rebuilt for this kit.','Use a spare unit only. Fit the antenna. Hold BOOT, tap RESET and release BOOT.','Open serial at 115200. Send lowercase d for adaptive CAD and s for statistics.']
+ Xiao:['RECEIVER','Seeed XIAO ESP32-S3 + Wio SX1262 B2B • US 915 MHz. Standalone serial receiver.','Use a spare unit only. Fit the antenna. Hold BOOT, tap RESET and release BOOT.','Open serial at 115200. Send lowercase d for adaptive CAD and s for statistics.']
 };
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
 const visible=(id,on)=>$(id).hidden=!on;
-let board='Deck',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
+let board='L2',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
 const paired=()=>!recover&&['Deck','Lab','Nano','Tab'].includes(board);
 function ready(){
- $('start').disabled=!supported||pending||!$('confirm').checked||(paired()&&!group)||(recover&&!source);
+ $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||(recover&&!source)));
 }
 function busy(value){
  pending=value;
- for(const b of document.querySelectorAll('#switch button,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
+ for(const b of document.querySelectorAll('#switch button,#filters button,#release,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
  $('grid').classList.toggle('busy',value);ready();
 }
 function pairInfo(){
@@ -28,9 +30,12 @@ function pairInfo(){
 function choose(k,scroll=false){
  board=k;source=null;
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
- txt('role',role+'  /  '+v);txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB');
- txt('what',what);txt('boot',boot);txt('error','');txt('load','Choose backup');
- txt('physical','I checked the '+name+' model. Both gateway radios are unplugged.');
+ txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?'Offline demo':role[0]+role.slice(1).toLowerCase()));
+ visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2');
+ txt('fixedversion','Firmware v'+v+(k==='D1001'?' · Auto-select P4 revision':''));
+ txt('boot',(k==='L2'?'':what+' ')+boot);
+ txt('error','');txt('load','Choose backup');
+ txt('physical','I verified the '+name+' model and unplugged other radios.');
  for(const b of $('grid').children)b.setAttribute('aria-pressed',b.dataset.k===k);
  $('confirm').checked=false;
  visible('pair',paired());visible('restorefile',recover);pairInfo();ready();
@@ -42,7 +47,13 @@ function mode(value){
  $('install').setAttribute('aria-pressed',!value);choose(board);
 }
 function error(e){txt('error',e.name==='AbortError'||e.name==='NotFoundError'?'Selection cancelled.':e.message||String(e))}
+async function packed(key){
+ const r=await fetch('./firmware/'+key+'.nx',{credentials:'same-origin',cache:'no-store'});
+ check(r.ok,'Firmware download failed. Reload and retry.');
+ return new Uint8Array(await r.arrayBuffer());
+}
 async function fileTask(kind){
+ if(!supported)return support();
  busy(true);txt('error','');$('confirm').checked=false;
  try{
   if(kind==='new'){
@@ -79,9 +90,10 @@ async function finish(title,message){
 }
 async function start(){
  if($('start').disabled)return;
+ if(!supported)return support();
  busy(true);txt('error','');txt('device','');txt('saved','');
  visible('setup',false);visible('job',true);
- txt('step',recover?'RESTORE':paired()?'GROUP '+group.id:'STANDALONE');
+ txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'&&$('release').value==='L2stable'?'0.3.9':boards[board][1])));
  show('Connect USB','Choose the boot port for the selected device.',[],true);
  try{
   const port=await navigator.serial.requestPort();
@@ -91,13 +103,13 @@ async function start(){
   if(recover){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
   }else{
-   const r=await fetch('./firmware/'+dev.key+'.nx',{credentials:'omit',cache:'no-store'});
-   check(r.ok,'Firmware download failed. Reload and retry.');
-   target=await assemble(board,dev.rev,new Uint8Array(await r.arrayBuffer()),group);
+   const key=board==='L2'?$('release').value:dev.key;
+   target=await assemble(board,dev.rev,await packed(key),group,key);
   }
   show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
   if(!recover)action=plan(board,old,target);
+  if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
   if(action.mode==='current')return await finish('Already installed','The app and group match. No changes made. Reset if needed.');
   backup=await snapshot(dev,old);
   show('Save the current firmware','Choose a new private .nxb file. This includes the current settings and may contain credentials. The saved file is checked before you can write.',['save','cancel']);
@@ -112,7 +124,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   txt('saved','Backup verified · '+file.name);
   const m=action.mode;
-  const notice={install:'Full installation replaces firmware, partitions and settings.',update:'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
+  const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
   phrase=m.toUpperCase()+' '+board.toUpperCase();
   show('Review '+m,notice[m]+(paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
   $('phrase').value='';$('write').disabled=true;txt('prompt','Type '+phrase+' to proceed.');
@@ -121,7 +133,7 @@ async function save(){
  finally{$('save').disabled=$('cancel').disabled=false}
 }
 async function commit(){
- if($('phrase').value!==phrase||!action||backup||!dev)return;
+ if($('review').hidden||$('write').disabled||$('phrase').value!==phrase||!action||backup||!dev)return;
  clearTimeout(timer);
  show('Writing and verifying','Keep power connected. Leave this tab open until verification completes.',[],true);
  try{
@@ -132,12 +144,28 @@ async function commit(){
 function back(){
  txt('error','');visible('setup',true);visible('job',false);busy(false);choose(board);
 }
-for(const [k,[name,v]] of Object.entries(boards)){
+const order=['L2','Deck','Lab','Nano','Tab','Xiao','D1001'];
+const family=k=>['L2','D1001'].includes(k)?'Mesh Nexus':'Nexus GO';
+const hash=()=>location.hash.slice(1);
+function selectFilter(f,key){
+ const keys=order.filter(k=>f==='All'||family(k)===f);
+ for(const b of $('filters').children)b.setAttribute('aria-pressed',b.dataset.f===f);
+ for(const b of $('grid').children)b.hidden=!keys.includes(b.dataset.k);
+ txt('tally',keys.length);choose(keys.includes(key)?key:keys[0]);
+}
+for(const b of $('filters').children)b.onclick=()=>{
+ selectFilter(b.dataset.f,board);
+ history.replaceState(null,'','#'+board);
+};
+for(const k of order){
+ const [name,v,chip]=boards[k];
  const b=document.createElement('button');b.className='card';b.dataset.k=k;
- b.innerHTML='<span class="tag"></span><span class="art"><span class="unit '+k.toLowerCase()+'"></span></span><b></b><em></em>';
- if(k!=='Xiao'){let p=new Image();p.src='./'+k.toLowerCase()+'.png';p.alt='';b.querySelector('.unit').append(p)}
- b.querySelector('.tag').textContent=info[k][0];b.querySelector('b').textContent=name;b.querySelector('em').textContent='v'+v;
- b.onclick=()=>choose(k,true);$('grid').append(b);
+ b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+k+'.svg" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+'</span>';
+ b.onclick=()=>{choose(k,true);history.replaceState(null,'','#'+k)};
+ $('grid').append(b);
+ const row=document.createElement('div');row.className='row';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9':'')+'</span>';
+ $('versions').append(row);
 }
 $('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);
 $('confirm').onchange=ready;$('start').onclick=start;
@@ -145,6 +173,37 @@ $('create').onclick=()=>fileTask('new');$('open').onclick=()=>fileTask('key');$(
 $('save').onclick=save;$('cancel').onclick=()=>finish('Cancelled','No write was made. Release boot controls and reset if needed.');
 $('again').onclick=back;$('phrase').oninput=()=>$('write').disabled=$('phrase').value!==phrase;$('write').onclick=commit;
 window.addEventListener('beforeunload',e=>{if(pending){e.preventDefault();e.returnValue=''}});
-visible('support',!supported);
-if(Object.hasOwn(boards,location.hash.slice(1)))board=location.hash.slice(1);
-back();
+
+function support(){$('support').showModal()}
+$('cap').onclick=support;$('gotit').onclick=()=>$('support').close();
+$('cap').classList.toggle('no',!supported);
+txt('captext',supported?'Web Serial ready':'Browser check');
+txt('browserTitle',supported?'Browser ready':'USB flashing unavailable');
+txt('reason',supported?'Web Serial and local file access are available. The board will be checked after you select a USB port.':
+ window.top!==window?'Embedded previews cannot access this flasher. Open the standalone page.':
+ !isSecureContext?'This connection needs HTTPS or localhost.':'This browser lacks Web Serial or the required local file pickers. You can still explore devices and download apps.');
+if(!supported)txt('starttext','USB requirements');
+$('release').onchange=()=>{$('confirm').checked=false;ready()};
+let last='';
+function route(){
+ if(pending){history.replaceState(null,'','#'+last);return}
+ const h=hash(),apps=h==='apps',guide=['guide','keys','compat'].includes(h),flash=!apps&&!guide;
+ last=h;visible('apps',apps);visible('guide',guide);visible('station',flash);
+ for(const [id,active] of [['navflash',flash],['navapps',apps],['navguide',guide]]){
+  if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
+ }
+ $('heroTitle').innerHTML=apps?'Bridge <em>Apps</em>':guide?'Flashing <em>Guide</em>':'Firmware <em>Flasher</em>';
+ txt('subtitle',apps?'Download the Mesh Nexus bridge or connect legacy Nexus GO devices.':guide?'Choose compatible hardware, pair your devices, and recover a backup.':'Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.');
+ if(flash){
+  back();selectFilter('All',order.includes(h)?h:board);
+ }
+ requestAnimationFrame(()=>{
+  if(guide&&h!=='guide'){$(h).open=true;$(h).scrollIntoView()}
+  else if(flash&&order.includes(h)&&innerWidth<=760)$('summary').scrollIntoView();
+  else scrollTo(0,0);
+ });
+}
+document.addEventListener('click',e=>{if(pending&&e.target.closest('a'))e.preventDefault()});
+window.addEventListener('hashchange',route);
+decorate();route();landscape($('mesh'));
+
