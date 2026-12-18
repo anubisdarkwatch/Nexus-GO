@@ -11,7 +11,9 @@
  function paint(t){
   if(t-last<48){raf=requestAnimationFrame(paint);return}
   last=t;
-  const intro=modal.open, c=intro?layer:header,ctx=c.getContext('2d');
+  const intro=modal.open, c=intro?layer:header;
+  if(!c)return;
+  const ctx=c.getContext('2d');
   if(!ctx)return;
   const w=c.clientWidth,h=c.clientHeight;
   if(w!==c.width||h!==c.height){c.width=w;c.height=h}

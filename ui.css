@@ -48,8 +48,8 @@ header{background:#0e0b10;border-color:#4a1c27}
 #appearance svg{width:23px;height:23px}
 .hero{border-bottom:1px solid #8f2638;background:linear-gradient(105deg,#09080c,#240910 80%)}
 .hero:before,.hero:after{content:'';inset:0;position:absolute;z-index:-2;pointer-events:none}
-.hero:before{background:url('./art/header-art.jpg') 50% 0%/cover no-repeat;left:6%;right:-17%;mask-image:linear-gradient(90deg,transparent 0,#000 44%)}
-.hero:after{background:linear-gradient(90deg,#0c090ded 4%,#10090dd4 25%,#12090c85 42%,transparent 61%,transparent 89%,#0e060942),linear-gradient(0deg,#13050b77,transparent 24%);z-index:-1}
+.hero:before{background:url('./art/header-art.jpg') right 34%/cover no-repeat;left:0;right:0;mask-image:linear-gradient(90deg,transparent 0,#000 42%)}
+.hero:after{background:linear-gradient(90deg,#0c090df5 4%,#10090dd8 28%,#12090c68 48%,transparent 68%,rgba(14,6,9,.22) 100%),linear-gradient(0deg,#13050b88,transparent 26%);z-index:-1}
 .hero .wrap{position:relative;padding:39px 0 40px}
 #headerRain{mask-image:linear-gradient(90deg,#0007,transparent 12% 33%,#000 47%,#0005 80%,#000)}
 .kicker{font:750 .69rem Orbitron,Orbit,sans-serif;color:#ffc3cb;letter-spacing:.19em}

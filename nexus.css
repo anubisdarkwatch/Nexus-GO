@@ -13,7 +13,7 @@ header{background:#090a0ef7;border-bottom:1px solid #28262c;position:sticky;top:
 .bar nav{gap:clamp(19px,2.8vw,46px);font-size:14px;color:#d1d0d9}.tools{gap:22px}.tools>*{display:grid;place-items:center;min-height:38px;min-width:30px}.tools svg{width:22px;height:22px}.tools .git{border-left:1px solid var(--line);padding-left:21px}#menu{display:none}
 .hero{position:relative;isolation:isolate;overflow:hidden;background:radial-gradient(ellipse at 77% 58%,#55091977,transparent 54%),#0b080f;border-bottom:1px solid #46202b}
 .hero:before,.hero:after,#headerRain{content:"";position:absolute;inset:0;width:100%;height:100%;pointer-events:none;z-index:-1}
-.hero:before{background:linear-gradient(90deg,#08080dfc 3%,#0b090fc9 37%,transparent 72%),linear-gradient(#0d090ed9,transparent 60%,#090a0eca),url(art/header-art.jpg) 66% 98%/auto 100% no-repeat;opacity:.6}
+.hero:before{background:linear-gradient(90deg,#08080dfc 4%,#0b090fd6 36%,rgba(11,9,15,.35) 68%,rgba(8,8,13,.15) 100%),linear-gradient(#0d090ec0,transparent 55%,#090a0ed8),url(art/header-art.jpg) right 34%/cover no-repeat;opacity:.86}
 .hero:after{background-image:linear-gradient(#ff617509 1px,transparent 1px),linear-gradient(90deg,#ff617509 1px,transparent 1px);background-size:50px 50px;mask-image:linear-gradient(90deg,transparent,#000)}
 #headerRain{opacity:.54;mask-image:linear-gradient(90deg,#0003 35%,#000)}
 .heroGrid{display:grid;grid-template-columns:55% 45%;align-items:center;min-height:clamp(455px,39vw,560px)}
@@ -36,7 +36,7 @@ h2{font:750 clamp(23px,2.15vw,32px)/1.3 Orbitron,sans-serif;letter-spacing:-.03e
 .pair{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:23px}
 .feature,article,#diagram{position:relative;overflow:hidden;border:1px solid #35343e;border-radius:17px;background:#14151c}
 .feature{padding:clamp(22px,2.3vw,33px);isolation:isolate;background:radial-gradient(ellipse at 95% 85%,#68172677,transparent 60%),linear-gradient(120deg,#15151c,#1b1119);border-color:#4c2934}
-.feature.go{background:radial-gradient(ellipse at 95% 85%,#175c5d70,transparent 60%),linear-gradient(120deg,#12151c,#0d1b22);border-color:#244042}
+.feature.go{background:linear-gradient(110deg,rgba(12,17,22,.92) 38%,rgba(10,16,22,.56) 76%,rgba(10,14,18,.35) 100%),url(art/nexus-go-hero.jpg) center 48%/cover no-repeat;border-color:#2c5658}
 .feature:hover,article:hover{border-color:var(--glow);color:white}.go:hover{border-color:#58decc}
 .feature>div:first-child{width:56%;position:relative;z-index:1}.feature h3{font:800 clamp(21px,2vw,30px)/1.25 Orbitron;margin:11px 0}
 .feature p{font-size:15px;min-height:74px}.feature b{display:block;color:var(--glow);font-size:14px;margin-top:24px}.go b,.go small{color:#6ce5cf}
@@ -47,7 +47,7 @@ h2{font:750 clamp(23px,2.15vw,32px)/1.3 Orbitron,sans-serif;letter-spacing:-.03e
 button[aria-pressed=true]{background:#360f1b;border-color:#bc394d;color:#ffafb7}
 #map{display:grid;grid-template-columns:43% 1fr;gap:6%;padding-top:10px;scroll-margin-top:130px}
 h3{font-size:20px;letter-spacing:-.025em;line-height:1.35}#steps p,#updates p,details p{margin:12px 0 15px;font-size:15px}
-#diagram{display:grid;align-content:center;padding:28px 20px;text-align:center;background:radial-gradient(ellipse at 50% 42%,#351623,#0c0c12 76%)}
+#diagram{display:grid;align-content:center;padding:28px 20px;text-align:center;background:radial-gradient(ellipse at 50% 42%,rgba(30,12,22,.55),rgba(10,10,16,.86) 78%),url(art/network-art.jpg) center center/cover no-repeat;border-color:#5b2d3b}
 #diagram div{display:flex;align-items:center;justify-content:center;gap:12px}#diagram a{padding:17px 10px;border:1px solid #43404b;background:#14151b;border-radius:9px;font-weight:bold;font-size:14px;flex:1}
 #diagram a:first-child{border-color:#317a65;color:#61e8bd}#diagram a:last-child{border-color:#674f98;color:#c5a5ff}#diagram span{font-size:22px;color:var(--glow)}#diagram p,.hint{font-size:14px;margin-top:20px}
 #hardware{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:16px}article{padding:18px;display:flex;flex-direction:column}article>a{flex:1}.device{display:grid;place-items:center;background:radial-gradient(#30232e,#0c0e13 75%);border-radius:10px;height:170px;margin-bottom:16px}
