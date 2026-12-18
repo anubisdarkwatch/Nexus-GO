@@ -5,6 +5,7 @@
 #include <WebServer.h>
 #include <Preferences.h>
 #include <esp_system.h>
+#include <cmath>
 #include "rx_scheduler.h"
 
 #ifdef NEXUS_TDECK
@@ -49,19 +50,23 @@ void startPortal(){
   }
   WiFi.mode(WIFI_AP);
   if(!WiFi.softAP("NEXUS-GO",pass.c_str(),1,0,2)){WiFi.mode(WIFI_OFF);Serial.println("AP failed");return;}
-  server.on("/",HTTP_GET,[]{
-    server.sendHeader("Cache-Control","no-store");
-    server.send(200,"text/html",R"HTML(<!doctype html><html><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexus GO</title><style>body{background:#080608;color:#eee;font:16px system-ui;margin:20px}main{max-width:650px;margin:auto}h1,h2{color:#ff5267}section{background:#180d13;border:1px solid #742635;border-radius:12px;padding:18px;margin:12px 0}pre{white-space:pre-wrap;overflow-wrap:anywhere}small{color:#bcaeb5}</style><main><small>ANUBIS DARKWATCH</small><h1>NEXUS GO</h1><section><h2>RX ONLY</h2>Live radio diagnostics. No transmission or bridging.</section><section><h2>RADIO STATUS</h2><pre id="status">Connecting...</pre></section></main><script>async function poll(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();document.getElementById('status').textContent=JSON.stringify(d,null,2)}catch{document.getElementById('status').textContent='Telemetry unavailable'}finally{setTimeout(poll,2000)}}poll()</script></html>)HTML");
-  });
-  server.on("/api/status",HTTP_GET,[]{
-    char body[512];
-    char mt[64]="null",mc[64]="null";
-    if(count[0])snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
-    if(count[1])snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
-    snprintf(body,sizeof(body),"{\"version\":\"0.2.3-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
-    server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
-  });
-  server.onNotFound([]{server.send(404,"text/plain","Not found");});
+  static bool routesRegistered=false;
+  if(!routesRegistered){
+    server.on("/",HTTP_GET,[]{
+      server.sendHeader("Cache-Control","no-store");
+      server.send(200,"text/html",R"HTML(<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Nexus GO</title><style>:root{color-scheme:dark;--bg:#08060a;--card:#130b11;--line:#5b2230;--red:#ff4c60;--gold:#e6be78;--mt:#62f5a4;--mc:#c4a0ff;--muted:#b7a5ad}*{box-sizing:border-box}body{margin:0;padding:18px;background:radial-gradient(ellipse at 50% -10%,#2b0914 0%,var(--bg) 55%);color:#f2ecef;font:15px/1.5 system-ui,-apple-system,sans-serif}main{max-width:680px;margin:auto;display:grid;gap:14px}header,section{background:linear-gradient(155deg,#1a0d14,#0f0a0e);border:1px solid var(--line);border-radius:16px;padding:18px;box-shadow:0 10px 28px #0008}header{text-align:center;border-top:2px solid var(--red)}header small{letter-spacing:.18em;color:var(--gold);font-weight:700;font-size:11px}h1{margin:6px 0 4px;font-size:32px;letter-spacing:.12em;color:#fff}h1 span{color:var(--red)}h2{margin:0 0 10px;font-size:12px;letter-spacing:.14em;color:var(--red)}.pill{display:inline-flex;align-items:center;gap:8px;margin-top:8px;padding:6px 12px;border-radius:999px;border:1px solid #7d2c3d;background:#220d15;font-size:12px;font-weight:700;color:#ffd4da}.dot{width:8px;height:8px;border-radius:50%;background:#62f5a4;box-shadow:0 0 10px #62f5a4}.dot.off{background:#ff5267;box-shadow:0 0 10px #ff5267}.grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}.card{border-top:2px solid var(--line)}.card.mt{border-top-color:var(--mt)}.card.mc{border-top-color:var(--mc)}.card h2{color:inherit}.mt{color:var(--mt)}.mc{color:var(--mc)}.big{display:block;font-size:34px;font-weight:800;margin:4px 0;color:#fff}.bar{height:5px;border-radius:99px;background:#2b1c23;overflow:hidden;margin:6px 0 8px}.bar i{display:block;height:100%;width:0;background:currentColor;transition:width .35s}.meta{display:flex;justify-content:space-between;gap:8px;flex-wrap:wrap;font-size:13px;color:var(--muted)}details{margin-top:10px}summary{cursor:pointer;color:var(--gold);font-size:13px;font-weight:600}pre{margin:10px 0 0;padding:12px;border-radius:10px;background:#090609;border:1px solid #351b22;font:12px/1.45 ui-monospace,monospace;white-space:pre-wrap;overflow-wrap:anywhere;color:#d6c7ce}@media(max-width:480px){.grid{grid-template-columns:1fr}}</style></head><body><main><header><small>ANUBIS DARKWATCH // PORTABLE RF</small><h1>NEXUS <span>GO</span></h1><div class="pill"><span id="dot" class="dot off"></span><span id="state">Connecting…</span></div></header><div class="grid"><section class="card mt"><h2>MESHTASTIC · 906.875 MHz</h2><b id="mt" class="big">—</b><div class="meta"><span id="mtrf">RSSI — · SNR —</span></div><div class="bar"><i id="mtbar"></i></div></section><section class="card mc"><h2>MESHCORE · 910.525 MHz</h2><b id="mc" class="big">—</b><div class="meta"><span id="mcrf">RSSI — · SNR —</span></div><div class="bar"><i id="mcbar"></i></div></section></div><section><h2>LIVE TELEMETRY // RX ONLY</h2><div class="meta"><span id="prof">Profile: —</span><span id="up">Uptime: —</span></div><details><summary>Raw JSON telemetry</summary><pre id="raw">Connecting…</pre></details></section></main><script>const $=id=>document.getElementById(id),fmt=ms=>{const s=Math.floor(ms/1000),h=Math.floor(s/3600),m=Math.floor(s%3600/60);return(h?h+'h ':'')+(m?m+'m ':'')+(s%60)+'s'},pct=r=>Math.max(0,Math.min(100,(r+130)/100*100))+'%';async function poll(){try{const r=await fetch('/api/status',{cache:'no-store'});if(!r.ok)throw Error();const d=await r.json();$('dot').className='dot'+(d.rx_ready?'':' off');$('state').textContent=(d.rx_ready?'RX READY':'RADIO OFFLINE')+' · '+d.profile;$('mt').textContent=d.mt_packets;$('mc').textContent=d.mc_packets;$('mtrf').textContent=d.mt_rf?'RSSI '+d.mt_rf.rssi+' dBm · SNR '+d.mt_rf.snr+' dB':'No signal sample yet';$('mcrf').textContent=d.mc_rf?'RSSI '+d.mc_rf.rssi+' dBm · SNR '+d.mc_rf.snr+' dB':'No signal sample yet';$('mtbar').style.width=d.mt_rf?pct(d.mt_rf.rssi):'0%';$('mcbar').style.width=d.mc_rf?pct(d.mc_rf.rssi):'0%';$('prof').textContent='Profile: '+d.profile+(d.slow_alternate?' (Slow Alternate)':'');$('up').textContent='Uptime: '+fmt(d.uptime_ms);$('raw').textContent=JSON.stringify(d,null,2)}catch{$('dot').className='dot off';$('state').textContent='Telemetry unavailable';$('raw').textContent='Telemetry unavailable'}finally{setTimeout(poll,2000)}}poll()</script></body></html>)HTML");
+    });
+    server.on("/api/status",HTTP_GET,[]{
+      char body[512];
+      char mt[64]="null",mc[64]="null";
+      if(count[0]&&std::isfinite(lastRssi[0])&&std::isfinite(lastSnr[0]))snprintf(mt,sizeof(mt),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[0],lastSnr[0]);
+      if(count[1]&&std::isfinite(lastRssi[1])&&std::isfinite(lastSnr[1]))snprintf(mc,sizeof(mc),"{\"rssi\":%.1f,\"snr\":%.1f}",lastRssi[1],lastSnr[1]);
+      snprintf(body,sizeof(body),"{\"version\":\"0.2.3-dev\",\"rx_ready\":%s,\"tx_enabled\":false,\"bridge_enabled\":false,\"profile\":\"%s\",\"slow_alternate\":%s,\"mt_packets\":%lu,\"mc_packets\":%lu,\"mt_rf\":%s,\"mc_rf\":%s,\"uptime_ms\":%lu}",ready?"true":"false",profiles[active].name,alternate?"true":"false",(unsigned long)count[0],(unsigned long)count[1],mt,mc,(unsigned long)millis());
+      server.sendHeader("Cache-Control","no-store");server.send(200,"application/json",body);
+    });
+    server.onNotFound([]{server.send(404,"text/plain","Not found");});
+    routesRegistered=true;
+  }
   server.begin();apOn=true;
   Serial.printf("AP NEXUS-GO password=%s URL=http://%s/\n",pass.c_str(),WiFi.softAPIP().toString().c_str());
 }
@@ -94,7 +99,8 @@ void stats(){
 }
 void home(){
  ready=tune(1);scheduler.reset(millis());
- if(!ready){++errors;retryAt=millis();}
+ if(ready){consecutiveRecovery=0;}
+ else{++errors;retryAt=millis();}
 }
 void peek(){
  int16_t s=configure(0);
@@ -185,7 +191,7 @@ void loop(){
   while(Serial.available()){
     char c=Serial.read();
     if(c=='s')stats();
-    if(c=='r'){adaptive=false;alternate=false;ready=false;int16_t st=radio.begin(906.875,250,11,5,0x2B,10,16,1.8);Serial.printf("RESET SX1262 begin=%d\n",st);initialized=st==0;if(initialized){radio.setPacketReceivedAction(onPacket);ready=tune(0);}}
+    if(c=='r'){adaptive=false;alternate=false;ready=false;irq=false;consecutiveRecovery=0;int16_t st=radio.begin(906.875,250,11,5,0x2B,10,16,1.8);Serial.printf("RESET SX1262 begin=%d\n",st);initialized=st==0;if(initialized){radio.setPacketReceivedAction(onPacket);ready=tune(0);}}
     if(c=='w'){if(adaptive)Serial.println("Exit CAD with m/c/a before Wi-Fi");else startPortal();}
     if(initialized&&c=='d'){if(apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}alternate=false;adaptive=true;scans=hits=misses=timeouts=errors=recoveries=0;consecutiveRecovery=0;lockHeaders=lockPreambles=0;count[0]=count[1]=0;home();Serial.println("ADAPTIVE CAD RX ONLY / MC home / MT peek");}
     if(c=='x'&&apOn){server.stop();WiFi.softAPdisconnect(true);WiFi.mode(WIFI_OFF);apOn=false;}
@@ -196,12 +202,10 @@ void loop(){
   if(!ready){delay(10);return;}
   if(irq){
     irq=false;
-    uint8_t data[255];
-    size_t len=radio.getPacketLength();
-    int16_t s=len&&len<=sizeof(data)?radio.readData(data,len):-1;
-    if(!s){++count[active];lastRssi[active]=radio.getRSSI();lastSnr[active]=radio.getSNR();Serial.printf("RX %s bytes=%u RSSI=%.1f SNR=%.1f total=%lu\n",profiles[active].name,(unsigned)len,radio.getRSSI(),radio.getSNR(),(unsigned long)count[active]);}
-    else Serial.printf("RX error=%d\n",s);
-    ready=radio.startReceive()==0;
+    packet();
+    int16_t rxSt=radio.startReceive();
+    ready=rxSt==0;
+    if(!ready){++errors;Serial.printf("RX restart failed status=%d\n",rxSt);}
     since=millis();
   }
   // Slow alternation is a bring-up test, NOT the adaptive CAD scheduler.

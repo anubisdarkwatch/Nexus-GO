@@ -2,7 +2,6 @@
 #include <stdint.h>
 #include <string>
 #include <deque>
-#include <algorithm>
 namespace nexus {
 enum class Net { MT, MC };
 struct Message { Net net; std::string channel, id, sender, text; };

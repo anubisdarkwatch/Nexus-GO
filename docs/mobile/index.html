@@ -1,10 +1,121 @@
 <!doctype html>
-<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#0a0608"><title>Nexus GO | Anubis Darkwatch</title><link rel="stylesheet" href="style.css"></head>
-<body><canvas id="rain" aria-hidden="true"></canvas><main>
-<header><small>ANUBIS DARKWATCH // FIELD SYSTEMS</small><h1>NEXUS <span>GO</span></h1><p>PORTABLE MESH COMMAND</p><strong id="mode">OFFLINE DEMO · NO RADIO CONTROL</strong></header>
-<section class="status"><h2>GATEWAY STATUS</h2><b id="state">Not connected</b><p>Single-radio architecture · US 915 MHz</p></section>
-<div class="grid"><section><h2 class="mt">MESHTASTIC</h2><p>906.875 MHz</p><b id="mt">—</b><small>Received packets</small></section><section><h2 class="mc">MESHCORE</h2><p>910.525 MHz</p><b id="mc">—</b><small>Received packets</small></section></div>
-<section><h2>RADIO INTELLIGENCE</h2><p id="rf">No live telemetry available.</p><p id="scheduler">Scheduler: not connected</p></section>
-<section><h2>APPEARANCE</h2><label for="preset">Egyptian glyph rain</label><select id="preset"><option value="off">Off</option><option value="subtle">Subtle</option><option value="standard">Standard</option><option value="darkwatch">Darkwatch</option></select><label for="gold"><input id="gold" type="checkbox"> Occasional gold highlights</label><p class="muted">Appearance settings are stored on this device. Reduced-motion preferences are respected.</p></section>
-<section><h2>DIAGNOSTICS</h2><p id="detail">This preview does not transmit, decode or bridge radio packets.</p><button id="demo">Load sample telemetry</button><button id="clear">Clear sample telemetry</button></section>
-<footer>ANCIENT SYMBOLS. MODERN SIGNALS. BEYOND THE GRID.</footer></main><script src="app.js"></script></body></html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#08050a">
+<title>Nexus GO | Anubis Darkwatch</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="rain" aria-hidden="true"></canvas>
+<main>
+  <header class="hero">
+    <div class="hero-top">
+      <img class="emblem" src="nexus-go-emblem.jpg" alt="Nexus GO tactical emblem">
+      <div class="hero-copy">
+        <small>ANUBIS DARKWATCH // FIELD SYSTEMS</small>
+        <h1>NEXUS <span>GO</span></h1>
+        <p class="tagline">PORTABLE DUAL-BAND RF MONITOR</p>
+      </div>
+    </div>
+    <div class="badge-row">
+      <strong id="mode" class="mode-badge"><span id="modeDot" class="dot"></span>OFFLINE DEMO · NO RADIO CONTROL</strong>
+      <span class="chip">US 915 MHz · RX ONLY</span>
+    </div>
+  </header>
+
+  <section class="panel status-panel">
+    <div class="section-head">
+      <h2>GATEWAY STATUS</h2>
+      <span id="bandPill" class="pill">STANDBY</span>
+    </div>
+    <b id="state" class="state-readout">Not connected</b>
+    <p class="subcopy">Single SX1262 LoRa radio · Adaptive CAD receiver architecture (Meshtastic LongFast &amp; MeshCore US).</p>
+  </section>
+
+  <div class="grid">
+    <section class="panel radio-card mt-card">
+      <div class="radio-head">
+        <h2 class="mt">MESHTASTIC</h2>
+        <span class="freq mt">906.875 MHz</span>
+      </div>
+      <div class="metric-row">
+        <b id="mt" class="big-count">—</b>
+        <small>Received packets</small>
+      </div>
+      <div class="rf-meters">
+        <div class="meter-label"><span>RSSI</span><span id="mtRssiVal">—</span></div>
+        <div class="track"><i id="mtRssiBar" class="mt-fill"></i></div>
+        <div class="meter-label"><span>SNR</span><span id="mtSnrVal">—</span></div>
+        <div class="track"><i id="mtSnrBar" class="mt-fill"></i></div>
+      </div>
+    </section>
+
+    <section class="panel radio-card mc-card">
+      <div class="radio-head">
+        <h2 class="mc">MESHCORE</h2>
+        <span class="freq mc">910.525 MHz</span>
+      </div>
+      <div class="metric-row">
+        <b id="mc" class="big-count">—</b>
+        <small>Received packets</small>
+      </div>
+      <div class="rf-meters">
+        <div class="meter-label"><span>RSSI</span><span id="mcRssiVal">—</span></div>
+        <div class="track"><i id="mcRssiBar" class="mc-fill"></i></div>
+        <div class="meter-label"><span>SNR</span><span id="mcSnrVal">—</span></div>
+        <div class="track"><i id="mcSnrBar" class="mc-fill"></i></div>
+      </div>
+    </section>
+  </div>
+
+  <section class="panel">
+    <div class="section-head">
+      <h2>RADIO INTELLIGENCE</h2>
+      <span id="cadState" class="pill">IDLE</span>
+    </div>
+    <p id="rf" class="intel-line">No live telemetry available.</p>
+    <p id="scheduler" class="intel-sub">Scheduler: not connected</p>
+    <div class="cad-grid" aria-label="Adaptive CAD counters">
+      <div class="cad-stat"><small>CAD SCANS</small><strong id="cadScans">—</strong></div>
+      <div class="cad-stat"><small>CAD HITS</small><strong id="cadHits">—</strong></div>
+      <div class="cad-stat"><small>LOCK HEADERS</small><strong id="cadHeaders">—</strong></div>
+      <div class="cad-stat"><small>RADIO ERRORS</small><strong id="cadErrors">—</strong></div>
+    </div>
+  </section>
+
+  <section class="panel">
+    <h2>DARKWATCH APPEARANCE</h2>
+    <div class="controls-row">
+      <div class="field">
+        <label for="preset">Egyptian glyph rain</label>
+        <select id="preset">
+          <option value="off">Off · Clean obsidian</option>
+          <option value="subtle">Subtle · Crimson mist</option>
+          <option value="standard">Standard · Field drift</option>
+          <option value="darkwatch">Darkwatch · Scarlet cascade</option>
+        </select>
+      </div>
+      <label class="toggle-field" for="gold">
+        <input id="gold" type="checkbox">
+        <span>Occasional gold highlights</span>
+      </label>
+    </div>
+    <p class="muted">Appearance settings are stored locally on this device. Reduced-motion preferences are respected automatically.</p>
+  </section>
+
+  <section class="panel">
+    <h2>DIAGNOSTICS &amp; SIMULATION</h2>
+    <p id="detail" class="subcopy">This static field preview does not transmit, decode, or bridge radio packets.</p>
+    <div class="btn-row">
+      <button type="button" id="demo" class="primary">Load sample telemetry</button>
+      <button type="button" id="clear">Clear sample telemetry</button>
+    </div>
+  </section>
+
+  <footer>ANCIENT SYMBOLS. MODERN SIGNALS. BEYOND THE GRID.</footer>
+</main>
+<script src="app.js"></script>
+</body>
+</html>
