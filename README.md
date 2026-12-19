@@ -4,6 +4,14 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
+## reTerminal D1001 Command Center v0.3.0
+
+[Flash the release](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) · [Source and release notes](devices/reterminal-d1001/) · [Setup kit](https://anubisdarkwatch.github.io/Nexus-GO/apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip)
+
+Use two Wi-Fi gateways for standalone bridging, a Pi or computer for remote operation, or Nano Vision for the Atlas display. Live hardware verification is pending. L2 Remote requires a separate compatible L2 build.
+
+## USB installation
+
 **[Open the USB Web Flasher](https://anubisdarkwatch.github.io/Nexus-GO/)** · [Supported models and recovery](https://github.com/anubisdarkwatch/Nexus-GO/blob/gh-pages/README.md)
 
 Use desktop Chrome or Edge with a USB data cable. The [hardware directory](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) includes T-Deck Plus, W10 LAB, Nano Vision, early Tab5, reTerminal D1001, Wio Tracker L2 Pro and XIAO ESP32-S3 + Wio SX1262 B2B. Unplug gateway radios and save the backup before confirming a write. Physical flashing tests are pending.

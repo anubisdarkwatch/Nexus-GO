@@ -1,0 +1,11 @@
+/private*/
+/backups/
+/.venv/
+**/RemoteKeys.h
+**/.pio/
+*.nxkey
+__pycache__/
+
+*.nxprofile
+*.nxb
+host.json
