@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=140';
+import {validateProfile} from './profile.js?v=141';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=140';
+import {boards,images} from './catalog.js?v=141';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -62,12 +62,20 @@ export function identify(d){
 export async function assemble(board,rev,packed,g,key){
  const expected=variant(board,boards[board][2],rev);
  key??=expected;
- check(key===expected||(board==='L2'&&key==='L2stable')||
+ check(key===expected||(board==='L2'&&['L2stable','L2channels','L2remote'].includes(key))||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
  const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
  const d=unzlibSync(packed);
  check(d.length===spec.len&&identify(d)===board&&d[32768]===170&&d[32769]===80,'Unexpected firmware layout.');
+ if(spec.pairOffset){
+  const off=spec.pairOffset,marker=encoder.encode('NXL2REMOTE-1');
+  check(key==='L2remote'&&off>APP+32&&off+182<=APP+32+dv(d).getUint32(APP+28,true)&&
+    equal(d.subarray(off,off+marker.length),marker)&&d.subarray(off+marker.length,off+182).every(v=>!v),'Expected an unpaired L2 template.');
+  validateProfile(g?.profile);
+  // The L2 uses the D1001 hotspot name, passphrase and shared remote key only.
+  d.set(g.profile.subarray(20,182),off+20);
+ }
  if(spec.profile){
   const off=spec.profile;
   check(board==='D1001'&&off>APP+32&&off+388<d.length-33&&
@@ -85,7 +93,7 @@ export async function assemble(board,rev,packed,g,key){
   check(d[start+23]===1&&view.getUint16(start+12,true)===(p4?18:9)&&rev>=lo&&(!hi||rev<=hi),'Unsupported image or chip revision.');
   const [pos,crc]=crcPosition(d,start);
   check(start===APP?pos+33===d.length:pos+33<=32768,'Unexpected image length.');
-  const personalize=start===APP&&(spec.slots.length||spec.profile);
+  const personalize=start===APP&&(spec.slots.length||spec.profile||spec.pairOffset);
   if(personalize)d[pos]=crc;
   const hash=await digest(d.subarray(start,pos+1));
   if(personalize)d.set(hash,pos+1);
@@ -101,6 +109,22 @@ export function plan(board,old,target){
  if(match&&equal(old.subarray(APP,target.length),target.subarray(APP)))return {mode:'current'};
  const address=match?APP:0;
  return {mode:match?'update':'install',address,data:target.slice(address)};
+}
+// These tester builds are app-only updates. Never initialize a fresh filesystem for them.
+export async function planL2Beta(old,target){
+ const action=plan('L2',old,target);
+ check(action.mode!=='install','The beta needs a matching L2 Pro installation. Keep your backup and check the device guide.');
+ if(action.mode==='current')return action;
+ for(const key of ['L2stable','L2','L2channels']){
+  const spec=images[key];
+  if(await sha(old.subarray(APP,spec.len))===spec.appSHA)return action;
+ }
+ // A personalized remote image differs only inside its pairing record and checksum trailer.
+ const spec=images.L2remote,off=spec.pairOffset;
+ const fixed=new Uint8Array(spec.len-APP-162-33);
+ fixed.set(old.subarray(APP,off+20));fixed.set(old.subarray(off+182,spec.len-33),off+20-APP);
+ check(await sha(fixed)===spec.staticSHA,'Unknown L2 application. Start from the published v0.3.9 or v0.4.0 before trying this beta.');
+ return action;
 }
 // A full L2 install initializes LittleFS. App updates never write this range.
 export async function fullL2(action,packed){

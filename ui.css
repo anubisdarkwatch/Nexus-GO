@@ -127,3 +127,12 @@ article img,.tip{background:radial-gradient(ellipse at 40% 0%,#351524,#140f16 75
 #provision a{color:var(--soft);font-size:.94rem}
 #profileLoad{width:100%;justify-content:center}
 #provision p:last-child{font-size:.84rem;margin-bottom:0}
+
+#betaHelp{margin:12px 0;padding:12px 14px;background:rgba(255,90,110,.06);border:1px solid var(--edge);border-radius:12px;font-size:.86rem;line-height:1.55}
+#betaHelp p{margin:0 0 6px}
+#betaHelp a{color:var(--soft);text-decoration:underline;text-underline-offset:3px}
+#betaHelp a:hover,#betaHelp a:focus{color:inherit}
+
+#profileLoad{display:flex;align-items:center;gap:9px;min-height:44px;padding:9px 12px;background:#301821;color:#fff4f6;border:1px solid #914053;border-radius:10px;line-height:1.35}
+#profileLoad:hover:not(:disabled),#profileLoad:focus-visible{background:#49202c;border-color:var(--soft)}
+#profileLoad svg{color:var(--soft);flex:none}

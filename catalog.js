@@ -173,13 +173,15 @@ export const images={
   "sha": "2162022148c768e4a51c1fbb189585ea44c940eb82a658af5624da5c4e028b88",
   "len": 2562368,
   "slots": [],
-  "version": "0.4.0"
+  "version": "0.4.0",
+  "appSHA": "778149dc118e58a16e334fc7206ae2eb9128912ab148794799a93b3058ed65a8"
  },
  "L2stable": {
   "sha": "e3b50f033602f10a51c17e3cf71fa0d01830aff52bf3d00377724ab398c63baa",
   "len": 2551216,
   "slots": [],
-  "version": "0.3.9"
+  "version": "0.3.9",
+  "appSHA": "1c12221155f87f068d7499427a5127d9b23de10670f757304315afa34f8a88e5"
  },
  "L2fs": {
   "sha": "56beb8515cb386e1e68dca9603d408c4886ba0e2a5948387b32c7ea770dd91f4",
@@ -231,5 +233,21 @@ export const images={
   "version": "0.3.0",
   "profile": 199248,
   "slots": []
+ },
+ "L2channels": {
+  "appSHA": "9b492c5120812befb52071fdfd52618555302c30941df8800c82aa1d4a278cfd",
+  "sha": "a9559d2389efa76ede0c0f28b1d8b46f22c18b27f1d113b29a46ea84cf7ad4cd",
+  "len": 2562832,
+  "version": "0.4.1",
+  "slots": []
+ },
+ "L2remote": {
+  "appSHA": "8fbc1013099fe401430531f0bc69db79df12d7498fb07d360980b774a1f2bcbe",
+  "sha": "2732257c61d4753b60d1f190850f1110548a630c62ad1121b5d62b8e4623c7c7",
+  "len": 2568512,
+  "version": "0.4.2R",
+  "slots": [],
+  "pairOffset": 225880,
+  "staticSHA": "f258b359547e1eb1d5555892dfe9aa39f11b25c3946464ef17175f88fc9683cd"
  }
 };
