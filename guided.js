@@ -1,0 +1,313 @@
+import {boards,images} from './catalog.js?v=141';
+import {decorate} from './graphics.js?v=130';
+import {validateProfile,atlasProfile} from './profile.js?v=141';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2Beta,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=141';
+const $=id=>document.getElementById(id);
+const text=(id,t)=>$(id).textContent=t;
+const show=(id,yes)=>$(id).hidden=!yes;
+const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
+const devices={
+ L2:['Wio Tracker L2 Pro','Bridge Meshtastic and MeshCore','Seeed Studio · L2 Pro with a MeshCore Bluetooth companion','l2',
+ 'Attach the antenna. Plug the L2 Pro into your computer. Leave the MeshCore companion unplugged from USB.',
+ 'Hold USER/BOOT, tap RST, then release USER/BOOT.'],
+ D1001:['reTerminal D1001','Use a touchscreen dashboard','Seeed Studio · Command Center display','d-live',
+ 'Power on the D1001. Connect its P4 programming port to your computer.',
+ 'Check that the cable is plugged into the P4 programming port. Leave the C6 alone.'],
+ Deck:['T-Deck Plus','Receive mesh traffic','LILYGO · SX1262 · US 915 MHz · Plus model only','deck',
+ 'Fit the antenna and plug in the T-Deck Plus. Hold the center trackball, tap RST, then release the trackball.',
+ 'Repeat the trackball and RST sequence. Check that this is the Plus model, not the T-Deck Pro.'],
+ Lab:['W10 LAB','Receive mesh traffic','Meshnology · 1.54″ · E22-900MM22S · US 915 MHz','w10',
+ 'Fit both antennas and plug in the W10. Hold BOOT, tap RESET, then release BOOT.',
+ 'Check the antenna connections and repeat the BOOT and RESET sequence.'],
+ Nano:['Nano Vision','Record field activity','Seeed · 1.47″ display with XIAO ESP32-S3 Plus','nano',
+ 'Stop recording. Plug in Nano Vision. Hold B near USB-C, tap R, then release B.',
+ 'Use the two buttons on the back of the recorder.'],
+ Tab:['Tab5 Atlas','Display Nano Vision data','M5Stack Tab5 · Early P4 v0.1 to v1.x only','tab5',
+ 'Connect the Tab5 by USB-C. Hold power until the green LED blinks, then release it.',
+ 'Check the power button and the green LED. The flasher checks the P4 revision.'],
+ Xiao:['XIAO + Wio','Receive over USB','Seeed XIAO ESP32-S3 + Wio SX1262 B2B · US 915 MHz','xiao',
+ 'Use a spare receiver. This replaces the existing radio firmware. Keep your MeshCore and Meshtastic gateways unplugged. Fit the antenna, connect USB, hold BOOT, tap RESET and release BOOT.',
+ 'Repeat BOOT and RESET with a data cable connected to the XIAO.']
+};
+const routes={'L2-remote':'remote','L2-channels':'channels','D1001-remote':'display','D1001-atlas':'atlas'};
+const options={
+ L2:[
+  ['bridge','Bridge two radios','Use the L2 Pro with your MeshCore companion.','v0.4.0 beta'],
+  ['remote','Connect to a D1001','Control the bridge from your reTerminal.','v0.4.2R beta'],
+  ['channels','Try the new Channels screen','Use the new layout without a remote display.','v0.4.1 beta']
+ ],
+ D1001:[
+  ['display','Control an L2 Pro','Pair the display and L2 using one file.','Remote beta'],
+  ['atlas','Display Nano Vision data','Use your recorder’s existing pairing key.','Atlas'],
+  ['profile','Connect to a computer, Pi or two radios','Use a Command Center setup profile.','v0.3.0'],
+  ['demo','Try the offline demo','Explore the screen without connecting radios.','v0.1.1']
+ ]
+};
+const complete={
+ bridge:'Check the region in MT UI. Open Link → BLE nodes and select your MeshCore companion. Verify both channels before enabling the bridge.',
+ remote:'On the D1001, open Connections → L2 Remote. On the L2, verify Channels → BLE nodes and both channels. Then tap Channels → D1001 → Allow remote controls.',
+ channels:'Tap Channels on the home screen. Select your companion in BLE nodes. Use − and + to match both radios before enabling the bridge.',
+ display:'Choose Connections → L2 Remote on the D1001. On the paired L2, open Channels → D1001 and allow controls when ready.',
+ profile:'On the D1001, select the connection you configured in the setup kit. Verify both channels before enabling the bridge.',
+ atlas:'Turn off the Tab5 if it is connected to the same Nano. Start Nano Vision and tap Nexus GO Atlas on the D1001. Look for NANO LIVE.',
+ demo:'The demo shows simulated traffic. It works without radios.',
+ Deck:'Check for Nexus GO. Press M for LongFast or D for adaptive CAD.',
+ Lab:'Look for Nexus LAB in MC FIXED. Allow time for a GPS fix outdoors.',
+ Nano:'Open AIR RX and select SPLIT. Check Links for the paired receivers.',
+ Tab:'Start the paired Nano Vision and check Atlas on your Tab5.',
+ Xiao:'Open a serial terminal at 115200 baud. Send lowercase d for adaptive CAD or s for statistics.'
+};
+const fileTypes={
+ group:['Pair your field devices','Already have a Nexus GO device? Load its group key. For a new group, create one key and reuse it on every device.','Load group key','Create group key'],
+ remote:['Pair your L2 and D1001','Load the same profile on both devices. If your D1001 is already set up, use its original profile.','Load D1001 profile','Create a new pair'],
+ atlas:['Load the Nano Vision key','Choose the .nxkey file you used to set up the recorder. This installs Atlas only and replaces any other display profile.','Load Nano key'],
+ profile:['Load your connection settings','Choose private/D1001.nxprofile from the Command Center setup kit.','Load D1001 profile']
+};
+let board='',goal='',profile=null,group=null,fileName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
+const remote=()=>['remote','display'].includes(goal);
+const beta=()=>['remote','channels'].includes(goal);
+const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:['Deck','Lab','Nano','Tab'].includes(board)?'group':'';
+const key=()=>board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2remote':goal==='channels'?'L2channels':board;
+const version=()=>goal==='demo'?'0.1.1':board==='D1001'?'0.3.0':images[key()]?.version||boards[board][1];
+const routeName=()=>Object.keys(routes).find(k=>routes[k]===goal)||board||'flasher';
+const offline='<a href="./apps/Mesh-Nexus-L2-Pro-D1001-v0.4.2R-Offline.zip" download>Offline updater &amp; recovery</a>';
+function setBusy(v){
+ busy=v;
+ document.dispatchEvent(new CustomEvent('nexus-busy',{detail:v}));
+ for(const b of document.querySelectorAll('#setupStage button'))b.disabled=v;
+ for(const link of document.querySelectorAll('a'))link.toggleAttribute('inert',v);
+}
+function phase(num){
+ for(const [i,li] of [...$('steps').children].entries()){
+  li.classList.toggle('past',i+1<num);
+  if(i+1===num)li.setAttribute('aria-current','step');else li.removeAttribute('aria-current');
+  li.firstElementChild.textContent=i+1<num?'✓':String(i+1);
+ }
+ show('devices',num===1);show('flow',num!==1);show('setupStage',num===2);show('installStage',num===3);
+ text('problem','');
+}
+function focus(id){
+ if(!$('nxIntro').open)$(id).focus({preventScroll:true});
+ window.scrollTo(0,0);
+}
+function showHelp(){
+ text('browserTitle',supported?'Ready to connect':'Use a desktop browser');
+ text('reason',supported?'Your browser supports the USB connection and local file saving.':'You can browse on this device. You need a computer with USB access to install firmware.');
+ $('support').showModal();
+}
+function resetFile(){group=profile=null;fileName=''}
+function pairing(){
+ const kind=fileKind(),loaded=!!fileName;
+ show('pairStep',!!kind);show('prepare',!kind||loaded);
+ if(!kind)return;
+ const [title,copy,load,create]=fileTypes[kind];
+ text('pairHeading',title);text('pairCopy',copy);
+ show('pairCopy',!loaded);show('fileActions',!loaded);show('pairDone',loaded);
+ text('pairStatus',fileName+(group?' · Group '+group.id:''));
+ $('existing').querySelector('span').textContent=load;
+ show('fresh',!!create);$('fresh').querySelector('span').textContent=create||'';
+ const help={remote:'A new pair is for L2 Remote only. It replaces the display’s previous pairing. To keep other modes, use the <a href="./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip" download>full setup kit</a>.',
+  group:'Keep your .nxkey file private. Changing it disconnects devices using the old key.',
+  profile:'Need a profile? <a href="./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip" download>Download the setup kit</a> and run Setup-Windows.cmd or setup.py.',
+  atlas:'To keep other display modes, load a full D1001 profile that includes your Nano key instead.'};
+ $('pairTip').innerHTML=loaded?(kind==='remote'?'Keep this file private. Use it on both devices.':''):help[kind];
+}
+function drawSetup(){
+ const d=devices[board];
+ phase(2);
+ $('product').src='./art/'+board+'.svg';
+ text('model',d[0]);text('variant',d[2]+(goal?' · v'+version():''));
+ $('advanced').href='./advanced.html#'+(board==='L2'?routeName():board);
+ $('manual').href='./docs.html#'+d[3];$('manual').querySelector('span').textContent='Device guide';
+ show('options',!!options[board]);
+ const list=$('choices');list.replaceChildren();
+ const opt=options[board]?.find(o=>o[0]===goal);
+ if(options[board]){
+  text('goal',opt?'Your setup':board==='D1001'?'How will you use the display?':'What do you want to do?');
+  for(const [id,label,hint,badge] of options[board]){
+   if(opt&&id!==goal)continue;
+   const button=document.createElement('button');button.className='option';button.dataset.id=id;
+   button.innerHTML='<span><b>'+label+'</b><small>'+hint+'</small></span><span class="badge">'+badge+'</span><span class="go">'+(opt?'Change':'→')+'</span>';
+   if(opt)button.setAttribute('aria-label','Change setup. Currently '+label);
+   button.onclick=()=>{
+    if(busy)return;
+    goal=opt?'':id;resetFile();
+    last=routeName();history.replaceState(null,'','#'+last);drawSetup();
+   };
+   list.append(button);
+  }
+ }
+ show('prepare',false);show('pairStep',false);
+ if(goal){
+  text('plug',d[4]);text('bootCopy','Use a USB data cable, close other serial programs and unplug other boards. '+d[5]);
+  $('boot').open=false;
+  text('connectTitle','Connect your '+d[0]);
+  pairing();
+  show('prepNote',beta()||goal==='display'||goal==='bridge');
+  $('prepNote').innerHTML=beta()?'Update only. Start with Mesh Nexus v0.3.9 or v0.4.0 on the L2.'+(goal==='remote'?' Keep Meshtastic Wi-Fi off.':'')+' '+offline:goal==='display'?'Requires the L2 Pro remote beta. Only the display is flashed in this step.':goal==='bridge'?'This version uses Link. If you already use Channels or D1001 Remote, choose that setup to keep those features.':'';
+  if(!supported){show('prepare',false);show('fileActions',false)}
+ }else show('prepNote',false);
+ focus('model');
+}
+function route(){
+ if(busy){history.replaceState(null,'','#'+last);return}
+ const h=location.hash.slice(1);
+ if(['apps','keys','guide','compat'].includes(h)){location.replace('./advanced.html#'+h);return}
+ board=Object.hasOwn(devices,h)?h:Object.hasOwn(routes,h)?h.split('-')[0]:'';
+ goal=board?(Object.hasOwn(routes,h)?routes[h]:options[board]?'':board):'';
+ last=h;resetFile();
+ if(nextPair&&h===nextPair.hash){profile=nextPair.profile;fileName=nextPair.name}
+ nextPair=null;
+ if(board)drawSetup();
+ else{
+  phase(1);$('advanced').href='./advanced.html';$('manual').href='./docs.html#inventory';$('manual').querySelector('span').textContent='Help me identify my device';focus('pickTitle');
+ }
+}
+function remoteProfile(){
+ // An L2-only profile uses the same record layout as the D1001 setup kit.
+ const p=new Uint8Array(388),enc=new TextEncoder();
+ const random=n=>Array.from(crypto.getRandomValues(new Uint8Array(n)),x=>x.toString(16).padStart(2,'0')).join('');
+ p.set(enc.encode('NX3CONFIG-D1001'));p.set(enc.encode('NX-L2-'+random(4)),20);
+ p.set(enc.encode(random(14)),53);p.set(enc.encode(random(32)),117);validateProfile(p);return p;
+}
+async function chooseFile(create){
+ if(busy||!supported)return;
+ const kind=fileKind();setBusy(true);text('problem','');
+ try{
+  if(create){
+   const isGroup=kind==='group';
+   check(isGroup||kind==='remote','Choose an existing file for this device.');
+   const file=await showSaveFilePicker({suggestedName:isGroup?'Nexus-GO.nxkey':'D1001.nxprofile'});
+   check(!(await file.getFile()).size,'Save under a new name. Your existing file was left untouched.');
+   check(file.name.toLowerCase().endsWith(isGroup?'.nxkey':'.nxprofile'),'Keep the suggested file extension.');
+   if(isGroup){
+    const {g,bytes}=await newGroup();await saveLocal(file,bytes);group=g;
+   }else{
+    const p=remoteProfile();await saveLocal(file,p);profile=p;
+   }
+   fileName=file.name;
+  }else{
+   const isGroup=kind==='group'||kind==='atlas';
+   const [file]=await showOpenFilePicker({multiple:false,types:[{
+    description:isGroup?'Nexus GO group key':'D1001 profile',
+    accept:{'application/octet-stream':[isGroup?'.nxkey':'.nxprofile']}
+   }]});
+   const f=await file.getFile();
+   if(isGroup){
+    check(f.size<=1024&&/\.nxkey$/i.test(f.name),'Choose the .nxkey you saved for your group.');
+    const g=await importGroup(new Uint8Array(await f.arrayBuffer())).catch(()=>{throw Error('This group key is invalid. Choose the original .nxkey file.')});
+    if(kind==='atlas')profile=atlasProfile(g);else group=g;
+   }else{
+    check(f.size===388&&/\.nxprofile$/i.test(f.name),'Choose the D1001.nxprofile from your setup folder.');
+    const p=new Uint8Array(await f.arrayBuffer());validateProfile(p);profile=p;
+   }
+   fileName=f.name;
+  }
+  pairing();
+ }catch(e){resetFile();pairing();text('problem',e.name==='AbortError'?'File selection cancelled. Choose a file when ready.':e.message)}
+ finally{setBusy(false)}
+ if(fileName)$('connect').focus();
+}
+function update(title,message,controls=[]){
+ text('task',title);text('message',message);
+ for(const id of ['meter','backup','review','write','cancel','retry','nextDevice','done'])show(id,controls.includes(id));
+ $('meter').removeAttribute('value');text('readout','');text('problem','');
+}
+function rate(f){$('meter').value=f*100;text('readout',Math.floor(f*100)+'%')}
+async function firmware(k){
+ const r=await fetch('./firmware/'+k+'.nx',{cache:'no-store'});
+ check(r.ok,'Could not download the firmware. Check your connection and retry.');
+ return new Uint8Array(await r.arrayBuffer());
+}
+async function finish(title,msg,completeOK=false){
+ clearTimeout(timer);action=null;backup=null;
+ const active=device;device=null;
+ update('Disconnecting…','Release any boot buttons.');
+ await close(active);setBusy(false);
+ if(completeOK&&remote()){
+  text('nextDevice',goal==='remote'?'Set up the D1001 next':'Set up the L2 Pro next');
+  $('nextDevice').onclick=()=>{
+   const hash=goal==='remote'?'D1001-remote':'L2-remote';
+   nextPair={hash,profile,name:fileName};
+   location.hash=hash;
+  };
+  msg+=' If the other device already uses this profile, you’re done. Otherwise, switch USB cables and continue here to reuse the same file.';
+ }
+ update(title,msg,completeOK?(remote()?['nextDevice','done']:['done']):['retry','done']);
+ if(completeOK){text('done','Choose another device →')}else text('done','Choose a different device');
+ $('task').focus();
+}
+async function start(){
+ if(busy||!supported||!board||!goal||(fileKind()&&!fileName))return;
+ setBusy(true);phase(3);show('saved',false);text('variant',(options[board]?.find(o=>o[0]===goal)?.[1]||'Firmware')+' · v'+version()+(fileName?' · '+fileName:''));
+ update('Choose the USB port','Select the port for your '+devices[board][0]+' in the browser window.',['meter']);focus('task');
+ try{
+  const port=await navigator.serial.requestPort();
+  update('Checking your device','Checking the chip and flash size before reading the firmware.',['meter']);
+  device=await connect(port,board);
+  const k=key();
+  text('variant',$('variant').textContent+' · '+device.description);
+  const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k);
+  update('Reading your device','Keep USB connected and this tab open. This can take a few minutes.',['meter']);
+  const old=await readAll(device,rate);
+  action=beta()?await planL2Beta(old,target):plan(board,old,target);
+  if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);
+  if(action.mode==='install'&&board==='L2')action=await fullL2(action,await firmware('L2fs'));
+  backup=await snapshot(device,old);
+  update('Save a backup','Save your current firmware to a new file. Keep it private. You can restore it on this device if needed.',['backup','cancel']);
+ }catch(e){
+  const cancel=e.name==='NotFoundError'||e.name==='AbortError';
+  if(beta()&&e.message.startsWith('The beta needs a matching'))return await finish('Install the bridge first','Nothing was written. Choose Change, select Bridge two radios and install v0.4.0. Finish Meshtastic setup before returning to this update.');
+  await finish(cancel?'No port selected':'Couldn’t prepare the install',cancel?'Nothing was written. Connect the board and choose its USB port when ready.':e.message+' Nothing was written.');
+ }
+}
+async function save(){
+ if(!device||!action||!backup||$('backup').disabled||$('backup').hidden)return;
+ $('cancel').disabled=$('backup').disabled=true;text('problem','');
+ try{
+  const file=await showSaveFilePicker({suggestedName:board+'-'+device.uid.replace(/:/g,'').slice(-4)+'-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.nxb'});
+  check(!(await file.getFile()).size,'Choose a new name. Your existing file was left untouched.');
+  check(/\.nxb$/i.test(file.name),'Keep the .nxb extension so you can restore this backup.');
+  await saveLocal(file,backup);backup=null;
+  text('saved','✓ Backup verified · '+file.name);show('saved',true);
+  const full=action.mode==='install';
+  const notice=full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):'Only the application will be updated.';
+  const pairingInfo=remote()?' This pairs the device with your chosen profile. Remote controls start locked.':profile?' This replaces the current display profile with '+validateProfile(profile)+'.':group?' Wireless group '+group.id+' will be used.':'';
+  update(full?'Review full installation':'Review update',notice+pairingInfo,['review','write','cancel']);
+  phrase=full?'INSTALL '+board.toUpperCase():'';
+  $('check').checked=false;$('typed').value='';$('write').disabled=true;
+  text('checkCopy','I’ve checked that the connected device is the '+devices[board][0]+'.');
+  show('typeLabel',full);text('typeText',full?'Type '+phrase+' to confirm the reset.':'');
+  text('write',full?'Install firmware and reset settings':'Install update');
+  timer=setTimeout(()=>finish('Review timed out','No changes were made. Connect again when ready.'),300000);
+ }catch(e){text('problem',e.name==='AbortError'?'Backup cancelled. Save a backup to continue or cancel setup.':e.message)}
+ finally{$('cancel').disabled=$('backup').disabled=false}
+}
+function ready(){return !$('review').hidden&&!!device&&!!action&&!backup&&$('check').checked&&(!phrase||$('typed').value.trim().toUpperCase()===phrase)}
+async function commit(){
+ if(!ready())return;
+ clearTimeout(timer);update('Installing firmware','Leave USB connected until verification finishes.',['meter']);
+ try{
+  await write(device,action,rate);
+  await finish('Installation verified','Release any boot buttons. Restart if needed. '+complete[goal],true);
+ }catch(e){await finish('Couldn’t verify the installation',e.message+' Keep your backup. Reconnect in boot mode to retry or restore it under Advanced & restore.')}
+}
+for(const [id,[name,role]] of Object.entries(devices)){
+ const link=document.createElement('a');link.href='#'+id;link.dataset.board=id;
+ link.innerHTML='<span class="photo"><img src="./art/'+id+'.svg" alt=""></span><span class="name"><b>'+name+'</b><span>'+role+'</span></span><span class="go" aria-hidden="true">→</span>';
+ $('models').append(link);
+}
+$('existing').onclick=()=>chooseFile(false);$('fresh').onclick=()=>chooseFile(true);
+$('replace').onclick=()=>{resetFile();pairing();$('existing').focus()};
+$('connect').onclick=start;$('backup').onclick=save;
+$('check').onchange=$('typed').oninput=()=>{$('write').disabled=!ready()};
+$('write').onclick=commit;
+$('cancel').onclick=()=>finish('Cancelled','Nothing was written. You can disconnect now.');
+$('retry').onclick=()=>{drawSetup();if(fileName)pairing()};
+$('cap').onclick=showHelp;$('gotit').onclick=()=>$('support').close();
+text('captext',supported?'USB supported':'Browser help');$('cap').classList.toggle('no',!supported);
+show('unsupported',!supported);
+window.addEventListener('beforeunload',e=>{if(busy){e.preventDefault();e.returnValue=true}});
+window.addEventListener('hashchange',route);
+document.addEventListener('click',e=>{if(busy&&e.target.closest('a'))e.preventDefault()});
+decorate();route();

@@ -4,7 +4,11 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 24 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.4.1
+## USB Web Flasher v1.5.0
+
+Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
+
+For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.github.io/Nexus-GO/#L2-remote) and **Create a new pair**. Save one private .nxprofile, then use it on both devices. The second device can reuse it in the same tab. Load your existing profile to preserve pairing. For Atlas and LAN modes together, use the full D1001 setup kit.
 
 [Search the Field Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html) · [Download the illustrated PDF](./Mesh-Nexus-Field-Guide-v1.4.0.pdf)
 
@@ -12,7 +16,7 @@ The ecosystem homepage lives at nexus.html. The root and all previous board link
 
 | Device | Build | Notes |
 | --- | --- | --- |
-| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.0 default, 0.3.9 field tested, 0.4.1 and 0.4.2R beta | 16 MB, Meshtastic ↔ MeshCore BLE |
+| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.0 bridge, 0.3.9 field tested, 0.4.1 and 0.4.2R beta | 16 MB, Meshtastic ↔ MeshCore BLE |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |

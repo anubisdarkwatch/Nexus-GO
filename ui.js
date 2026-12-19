@@ -38,6 +38,7 @@ function pairInfo(){
 }
 function choose(k,scroll=false){
  board=k;source=null;
+ if($('simpleLink'))$('simpleLink').href='./#'+(l2remote()?'L2-remote':l2beta()?'L2-channels':k);
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
  txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
  if((!command()&&!l2remote())||profileFor!==k){profile=null;profileFor=''}
@@ -225,7 +226,7 @@ function route(){
  for(const [id,active] of [['navflash',flash],['navapps',apps],['navguide',guide]]){
   if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
  }
- $('heroTitle').innerHTML=apps?'Bridge <em>Apps</em>':guide?'Flashing <em>Guide</em>':'Firmware <em>Flasher</em>';
+ $('heroTitle').innerHTML=apps?'Bridge <em>Apps</em>':guide?'Flashing <em>Guide</em>':'Advanced <em>Flasher</em>';
  txt('subtitle',apps?'Download the Mesh Nexus bridge or connect legacy Nexus GO devices.':guide?'Choose compatible hardware, pair your devices, and recover a backup.':'Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.');
  if(flash){
   if(h==='L2'){
