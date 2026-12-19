@@ -4,9 +4,9 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 24 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.3.0
+## USB Web Flasher v1.4.0
 
-[Search the Field Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html) · [Download the illustrated PDF](./Mesh-Nexus-Field-Guide-v1.3.0.pdf)
+[Search the Field Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html) · [Download the illustrated PDF](./Mesh-Nexus-Field-Guide-v1.4.0.pdf)
 
 [Open the flasher](https://anubisdarkwatch.github.io/Nexus-GO/) in desktop Chrome or Edge. Use a USB data cable and one supported device. Unplug both gateway radios. Follow the model-specific boot instructions. Save the full flash backup under a new name before confirming any write. The combined USB workflow has passed simulated tests. Physical flashing still needs verification.
 
@@ -17,7 +17,7 @@ The ecosystem homepage lives at nexus.html. The root and all previous board link
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
 | M5Stack Tab5 Atlas | 0.2.0 | Early P4 v0.1–1.x, 16 MB |
-| Seeed reTerminal D1001 | 0.2.0 Nano Live beta or 0.1.1 tested offline demo | P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
+| Seeed reTerminal D1001 | 0.3.0 Command Center, 0.2.0 Nano Live or 0.1.1 demo | P4 v0.1–1.x or v3.1–3.x, 16 or 32 MB |
 | Seeed XIAO ESP32-S3 + Wio SX1262 B2B | 0.2.3-dev | Separate serial receiver, 8 MB |
 
 Use the US 915 MHz receiver builds with the correct hardware and antennas. The flasher does not install the desktop bridge, gateway radio firmware or C6 companion firmware.
@@ -38,9 +38,13 @@ After restart, verify the Meshtastic region, then open Link → BLE nodes and pa
 
 [Apps](https://anubisdarkwatch.github.io/Nexus-GO/#apps) includes Mesh Nexus USB v0.6.0, the Pi 5 Whisplay Plus preview and the legacy Windows USB Relay. Extract the chosen archive first. Follow its included setup instructions. The L2 Pro [v0.4.0 source](./apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip) includes build notes. The firmware incorporates Meshtastic under GPLv3. See [licenses](./licenses/).
 
-### D1001 dashboard
+### D1001 Command Center v0.3.0
 
-[Connect the Nano Live beta](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#d-live) to Nano Vision v0.7.0 with the original .nxkey. Turn the Tab5 off first because Nano supports a single Wi-Fi display. Check for NANO LIVE and compare Links and reception counts. Both P4 targets compiled. Live Wi-Fi and screen behavior still need hardware verification.
+[Release source](https://github.com/anubisdarkwatch/Nexus-GO/tree/main/devices/reterminal-d1001) · [Setup kit](./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip) · [Printable Pi setup](./Mesh-Nexus-Pi5-Whisplay-Plus-Setup.pdf)
+
+For a standalone two-radio Wi-Fi bridge or a remote screen, run the setup kit and load private/D1001.nxprofile. Include your original Nano key during setup if also using Atlas. Keep all private outputs offline. L2 Remote needs a separate L2 build. The previous Nano Live v0.2.0 is a legacy option.
+
+[Connect Atlas](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#d-live) to Nano Vision v0.7.0 with the original .nxkey. Turn the Tab5 off first because Nano supports a single Wi-Fi display. Check for NANO LIVE and compare Links and reception counts. Both P4 targets compiled. Live Wi-Fi and screen behavior still need hardware verification.
 
 The [D1001 demo](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) starts rotated 180° relative to v0.1.0. Tap **System → Flip screen** below Brightness to change it. The screen and touch rotate together. The device remembers your choice on restart. Hold a blank area for four seconds to recalibrate if needed. The offline demo was verified on hardware.
 

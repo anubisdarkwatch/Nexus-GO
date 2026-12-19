@@ -1,5 +1,6 @@
-import {boards} from './catalog.js?v=130';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=130';
+import {atlasProfile,validateProfile} from './profile.js?v=140';
+import {boards} from './catalog.js?v=140';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=140';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -8,22 +9,24 @@ const info={
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
  Tab:['DASHBOARD','M5Stack Tab5 • early P4 only (v0.1–v1.x). Leaves the C6 unchanged.','Connect USB-C. Hold power until the green LED blinks, then release.','Tap Preview simulated data or connect your paired Nano Vision. Check Atlas.'],
- D1001:['DASHBOARD','Seeed reTerminal D1001 • simulated traffic only. Rotated 180° from v0.1.0. Use System → Flip screen to switch back.','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
+ D1001:['COMMAND','Seeed reTerminal D1001 • Command Center','Power on and connect a USB-C data cable. Use the P4 programming port.','Calibrate if prompted. To turn the display 180°, tap System → Flip screen. Hold a blank area for 4 seconds to recalibrate.'],
  Xiao:['RECEIVER','Seeed XIAO ESP32-S3 + Wio SX1262 B2B • US 915 MHz. Standalone serial receiver.','Use a spare unit only. Fit the antenna. Hold BOOT, tap RESET and release BOOT.','Open serial at 115200. Send lowercase d for adaptive CAD and s for statistics.']
 };
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
 const visible=(id,on)=>$(id).hidden=!on;
 let board='L2',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
 const dLive=()=>board==='D1001'&&$('drelease').value==='live';
+let profile=null;
+const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function ready(){
- $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||(recover&&!source)));
+ $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||(command()&&!profile)||(recover&&!source)));
 }
 function busy(value){
  pending=value;
  document.dispatchEvent(new CustomEvent('nexus-busy',{detail:value}));
- for(const b of document.querySelectorAll('#switch button,#filters button,#release,#drelease,#grid button,#confirm,#create,#open,#load'))b.disabled=value;
+ for(const b of document.querySelectorAll('#switch button,#filters button,#release,#drelease,#grid button,#confirm,#profileLoad,#create,#open,#load'))b.disabled=value;
  $('grid').classList.toggle('busy',value);ready();
 }
 function pairInfo(){
@@ -33,11 +36,14 @@ function pairInfo(){
 function choose(k,scroll=false){
  board=k;source=null;
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
- txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
+ txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
+ if(!command())profile=null;
+ visible('provision',command());
+ txt('profileState',profile?validateProfile(profile):'Choose your Nano .nxkey for Atlas only, or a D1001.nxprofile from the setup kit for other connections.');
  visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
- $('manual').href='./docs.html#'+(dLive()&&!recover?'d-live':chapters[k]);
+ $('manual').href='./docs.html#'+((command()||dLive())&&!recover?'d-live':chapters[k]);
  txt('fixedversion','Firmware v'+v+(k==='D1001'?' · Auto-select P4 revision':''));
- const lead=k==='D1001'?(recover?'':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?'':what+' ';
+ const lead=k==='D1001'?(recover?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?'':what+' ';
  txt('boot',lead+boot);
  txt('error','');txt('load','Choose backup');
  txt('physical','I verified the '+name+' model and unplugged other radios.');
@@ -61,6 +67,7 @@ async function fileTask(kind){
  if(!supported)return support();
  busy(true);txt('error','');$('confirm').checked=false;
  try{
+  if(kind==='profile'){profile=null;txt('profileState','Select a pairing file to continue.')}
   if(kind==='new'){
    const file=await showSaveFilePicker({suggestedName:'Nexus-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.nxkey'});
    check(!(await file.getFile()).size,'Choose a new filename. Existing keys cannot be overwritten.');
@@ -68,7 +75,12 @@ async function fileTask(kind){
   }else{
    const [file]=await showOpenFilePicker({multiple:false});
    const f=await file.getFile();
-   if(kind==='key'){
+   if(kind==='profile'){
+    check(f.size<=1024,'Choose a .nxkey or D1001.nxprofile file.');
+    const data=new Uint8Array(await f.arrayBuffer());
+    const candidate=/\.nxkey$/i.test(f.name)?atlasProfile(await importGroup(data)):data;
+    txt('profileState',validateProfile(candidate));profile=candidate;
+   }else if(kind==='key'){
     check(f.size<1024,'Choose the .nxkey file.');
     group=await importGroup(new Uint8Array(await f.arrayBuffer()));
    }else{
@@ -98,7 +110,7 @@ async function start(){
  if(!supported)return support();
  busy(true);txt('error','');txt('device','');txt('saved','');
  visible('setup',false);visible('job',true);
- txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'&&$('release').value==='L2stable'?'0.3.9':board==='D1001'&&!dLive()?'0.1.1 demo':boards[board][1])));
+ txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'&&$('release').value==='L2stable'?'0.3.9':command()?'0.3.0 Command Center':dLive()?'0.2.0 Nano Live':board==='D1001'?'0.1.1 demo':boards[board][1])));
  show('Connect USB','Choose the boot port for the selected device.',[],true);
  try{
   const port=await navigator.serial.requestPort();
@@ -108,8 +120,8 @@ async function start(){
   if(recover){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
   }else{
-   const key=board==='L2'?$('release').value:dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
-   target=await assemble(board,dev.rev,await packed(key),group,key);
+   const key=board==='L2'?$('release').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
+   target=await assemble(board,dev.rev,await packed(key),command()?{profile}:group,key);
   }
   show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
@@ -131,7 +143,7 @@ async function save(){
   const m=action.mode;
   const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
   phrase=m.toUpperCase()+' '+board.toUpperCase();
-  show('Review '+m,notice[m]+(paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
+  show('Review '+m,notice[m]+(command()?' This replaces your profile with '+validateProfile(profile)+'.':paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
   $('phrase').value='';$('write').disabled=true;txt('prompt','Type '+phrase+' to proceed.');
   timer=setTimeout(()=>finish('Review expired','No write was made.'),300000);
  }catch(e){error(e)}
@@ -143,7 +155,7 @@ async function commit(){
  show('Writing and verifying','Keep power connected. Leave this tab open until verification completes.',[],true);
  try{
   await write(dev,action,rate);
-  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
+  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':command()?'Choose a connection. For Nano, switch off the Tab5, tap Nexus GO Atlas and check for NANO LIVE.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
  }catch(e){await finish('Verification incomplete','Keep your original backup. Re-enter boot mode to retry or restore.');error(e)}
 }
 function back(){
@@ -165,15 +177,16 @@ for(const b of $('filters').children)b.onclick=()=>{
 for(const k of order){
  const [name,v,chip]=boards[k];
  const b=document.createElement('button');b.className='card';b.dataset.k=k;
- b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+(k==='D1001'?'DLive':k)+'.svg" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+'</span>';
+ b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+(k==='D1001'?'command.png':k+'.svg')+'" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+'</span>';
  b.onclick=()=>{choose(k,true);history.replaceState(null,'','#'+k)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9':k==='D1001'?' / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);
 $('confirm').onchange=ready;$('start').onclick=start;
+$('profileLoad').onclick=()=>fileTask('profile');
 $('create').onclick=()=>fileTask('new');$('open').onclick=()=>fileTask('key');$('load').onclick=()=>fileTask('restore');
 $('save').onclick=save;$('cancel').onclick=()=>finish('Cancelled','No write was made. Release boot controls and reset if needed.');
 $('again').onclick=back;$('phrase').oninput=()=>$('write').disabled=$('phrase').value!==phrase;$('write').onclick=commit;

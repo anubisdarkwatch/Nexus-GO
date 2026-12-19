@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=130';
+import { boards } from './catalog.js?v=140';
 
 const byId = id => document.getElementById(id);
 decorate();
@@ -39,12 +39,12 @@ const devices = [
  ['Xiao',2,'xiao','XIAO S3 + Wio SX1262','Serial receiver','0.2.3-dev','B2B kit · Standalone USB counters.'],
  ['Nano',3,'nano','Nano Vision','Recorder','0.7.0','1.47″ display · Record sessions to SD.'],
  ['Tab',4,'tab5','M5Stack Tab5 Atlas','Display','0.2.0','Early P4 · View Nano sessions and maps.'],
- ['D1001',4,'d-live','reTerminal D1001','Display','0.2.0 beta · 0.1.1 demo','Nano Live or a standalone offline demo.']
+ ['D1001',4,'d-live','reTerminal D1001','Command Center','0.3.0','Wi-Fi bridge, desktop and Pi remotes, Nano Atlas and demo.']
 ];
 select('filters', filter => {
   byId('hardware').innerHTML = devices.filter(d=>!filter||d[1]===filter).map(([id,group,chapter,name,role,version,desc])=>{
     const pi=id==='Pi';
-    const image=pi?'pi.webp':id+'.svg';
+    const image=pi?'pi.webp':id==='D1001'?'command.png':id+'.svg';
     const spec=pi?'64-bit Desktop':boards[id][3].join(' / ')+' MB';
     return '<article><a href="docs.html#'+chapter+'"><div class="device"><img loading="lazy" src="art/'+image+'" alt=""></div><small>'+role+' · '+spec+'</small><h3>'+name+'</h3><p>'+desc+'</p><p class="version">v'+version+'</p></a><div class="actions"><a href="docs.html#'+chapter+'">Guide →</a><a href="'+(pi?'#downloads':'./#'+id)+'">'+(pi?'Pi download':'Flasher')+' ↗</a></div></article>';
   }).join('');

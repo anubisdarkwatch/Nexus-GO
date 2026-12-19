@@ -2,3 +2,7 @@
 *.nxkey
 *.bin
 *.zip
+
+*.nxprofile
+private/
+**/host.json

@@ -121,3 +121,9 @@ article img,.tip{background:radial-gradient(ellipse at 40% 0%,#351524,#140f16 75
 @media(max-width:465px){nav{gap:18px}nav i{display:none}}
 
 .backHub{display:inline-block;font-size:.86rem;margin-top:16px;text-decoration:underline;text-underline-offset:4px;color:#ffe1e4}
+
+#provision{border-top:1px solid var(--edge);padding:15px 0;margin-top:15px}
+#provision p{margin:7px 0 10px;overflow-wrap:anywhere}
+#provision a{color:var(--soft);font-size:.94rem}
+#profileLoad{width:100%;justify-content:center}
+#provision p:last-child{font-size:.84rem;margin-bottom:0}
