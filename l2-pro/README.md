@@ -6,7 +6,7 @@ Patches on top of the published [Mesh Nexus L2 Pro v0.4.0 source](https://anubis
 
 Testers pairing the L2 with a **XIAO ESP32-S3 + Wio SX1262** MeshCore BLE companion hit a link that never came back:
 
-- **Stale bond.** The L2 keeps a Bluetooth bond after the first pairing. Reflashing, erasing or resetting the companion wipes its copy of that bond. Every later attempt failed encryption, showed *Check PIN, tap node* and turned off auto-reconnect. Entering the PIN again could not help, because a bonded link never asks for it. ESP32 (Bluedroid) companions such as the XIAO also drop the link instead of reporting the missing key, so the L2 cycled through *BLE disconnected* with no explanation. The only way out on v0.4.0 is to reinstall the L2, which wipes its NVS.
+- **Stale bond.** The L2 keeps a Bluetooth bond after the first pairing. Reflashing, erasing or resetting the companion wipes its copy of that bond. Every later attempt failed encryption, showed *Check PIN, tap node* and turned off auto-reconnect. Entering the PIN again could not help, because a bonded link never asks for it. ESP32 (Bluedroid) companions such as the XIAO also drop the link instead of reporting the missing key, so the L2 cycled through *BLE disconnected* with no explanation. On v0.4.0 the only way out is a full device factory reset of the L2.
 - **Repeat pairing ignored.** When the companion asked to pair again, NimBLE refused because the L2's GAP handler never answered `BLE_GAP_EVENT_REPEAT_PAIRING`.
 - **Every XIAO listed as "MeshCore".** ESP32 companions advertise the UART UUID in the advertisement and their name only in the scan response, which the scanner discarded. Several kits on one bench were hard to tell apart.
 - **Silent when MT Bluetooth is off.** Meshtastic starts NimBLE only with Bluetooth on and Wi-Fi off. The link screen stayed on *Waiting for BLE*.
@@ -28,4 +28,4 @@ Host-tested only. The CI build and the physical XIAO S3 ↔ L2 Pro pairing still
 
 ## Workaround on v0.4.0
 
-If the L2 keeps showing *Check PIN, tap node* or *BLE disconnected* after the companion was reflashed or reset, reinstall v0.4.0 on the L2 from the web flasher. That resets the L2's Bluetooth bonds. Then select the companion again under **Link > BLE nodes** and enter its PIN. A XIAO with an OLED shows a new random PIN at each boot unless a fixed PIN is set in the MeshCore app.
+If the L2 keeps showing *Check PIN, tap node* or *BLE disconnected* after the companion was reflashed or reset, the L2 still holds the old bond. A web flasher update writes only the app and keeps it. Clear it with a full device factory reset over USB, for example `meshtastic --factory-reset-device`. That also clears the region, channels and saved peer, so set them again. Then select the companion under **Link > BLE nodes** and enter its PIN. A XIAO with an OLED shows a new random PIN at each boot unless a fixed PIN is set in the MeshCore app.
