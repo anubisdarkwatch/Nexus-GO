@@ -12,7 +12,7 @@ The ecosystem homepage lives at nexus.html. The root and all previous board link
 
 | Device | Build | Notes |
 | --- | --- | --- |
-| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.0 beta or 0.3.9 field tested | 16 MB, Meshtastic ↔ MeshCore BLE |
+| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.1 beta or 0.3.9 field tested | 16 MB, Meshtastic ↔ MeshCore BLE |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
@@ -30,7 +30,7 @@ Select the palette icon in the header to turn the startup intro on or off or cho
 
 ### Wio Tracker L2 Pro
 
-Use v0.3.9 to stay with the field-tested firmware or select v0.4.0 beta for the new features. On a matching Mesh Nexus layout with a known primary app, the browser writes only the app at 0x10000. A fresh install starts at 0x0, initializes the filesystem and resets local preferences and pairings. Check the review carefully. Cancel if you expected an update and see a full installation.
+Use v0.3.9 to stay with the field-tested firmware or select v0.4.1 beta for the new features and the BLE companion reconnect fix. On a matching Mesh Nexus layout with a known primary app, the browser writes only the app at 0x10000. A fresh install starts at 0x0, initializes the filesystem and resets local preferences and pairings. Check the review carefully. Cancel if you expected an update and see a full installation.
 
 After restart, verify the Meshtastic region, then open Link → BLE nodes and pair a MeshCore companion. Confirm the intended channels before enabling forwarding. Keep other bridges on that channel pair paused. Verify delivery on both receiving devices.
 

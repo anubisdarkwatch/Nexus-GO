@@ -1,5 +1,5 @@
-import {boards} from './catalog.js?v=130';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=130';
+import {boards} from './catalog.js?v=131';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,newGroup,importGroup,saveLocal,check} from './engine.js?v=131';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={

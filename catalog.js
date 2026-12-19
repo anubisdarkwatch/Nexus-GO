@@ -1,7 +1,7 @@
 export const boards={
  "L2": [
   "Wio Tracker L2 Pro",
-  "0.4.0",
+  "0.4.1",
   "ESP32-S3",
   [
    16
@@ -170,10 +170,10 @@ export const images={
   "slots": []
  },
  "L2": {
-  "sha": "2162022148c768e4a51c1fbb189585ea44c940eb82a658af5624da5c4e028b88",
-  "len": 2562368,
+  "sha": "f0324f430676edd7271d9ff332530d21db04597a1873282cade8886f37b7e95c",
+  "len": 2561888,
   "slots": [],
-  "version": "0.4.0"
+  "version": "0.4.1"
  },
  "L2stable": {
   "sha": "e3b50f033602f10a51c17e3cf71fa0d01830aff52bf3d00377724ab398c63baa",
