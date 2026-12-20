@@ -4,6 +4,12 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
+## Tanmatsu v0.1.0-beta.1
+
+[Choose an install method](https://anubisdarkwatch.github.io/Nexus-GO/#Tanmatsu) · [Firmware and checksums](devices/tanmatsu/release/) · [Source and controls](devices/tanmatsu/) · [Field guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#tanmatsu)
+
+Use the keyboard with the onboard Meshtastic C6 or add a wired MeshCore serial companion for two-way text bridging. Requires a 16 MB Tanmatsu P4 v0.1–1.x. Choose AppFS to keep the launcher or standalone to replace the P4 interface after backup. Hardware tests are pending.
+
 ## ESP32-S3 Universal Bridge v0.1.0-beta.1
 
 [Flash a generic board](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/universal.html) · [Requirements, source and tests](devices/micro-bridge/UNIVERSAL.md) · [Field guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#universal)
@@ -14,7 +20,7 @@ The flasher detects 4, 8 or 16 MB standard SPI flash and selects the matching im
 
 [Install beta](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/micro.html) · [Source and tests](devices/micro-bridge/) · [Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#micro)
 
-Use a spare bare 8 MB XIAO ESP32-S3 with an external Meshtastic TCP gateway and a dedicated MeshCore BLE companion. It reads the companion queue even while paused. Tanmatsu use requires its firmware to expose TCP 4403. Hardware tests are pending. The separate XIAO + Wio receiver stays receive-only.
+Use a spare bare 8 MB XIAO ESP32-S3 with an external Meshtastic TCP gateway and a dedicated MeshCore BLE companion. It reads the companion queue even while paused. Using Tanmatsu as a TCP gateway for Micro Bridge requires port 4403. The native Tanmatsu app above uses the onboard serial link. Hardware tests are pending. The separate XIAO + Wio receiver stays receive-only.
 
 ## reTerminal D1001 Command Center v0.3.0
 
