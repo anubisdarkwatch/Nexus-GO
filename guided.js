@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=170';
+import {boards,images} from './catalog.js?v=180';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=170';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=170';
+import {validateProfile,atlasProfile} from './profile.js?v=180';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=180';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -16,6 +16,9 @@ const devices={
  Universal:['ESP32-S3 Universal Bridge','Auto-detect 4, 8 or 16 MB · Beta','Generic ESP32-S3 · Standard SPI flash · No PSRAM required','universal',
  'Connect only the spare S3 board. Use native USB or USB-to-UART. Leave both radios on their own firmware. The flasher selects the image after checking your board.',
  'Hold BOOT, tap RESET or EN, then release BOOT. Disconnect accessories from GPIO0, 19, 20, 43 and 44 before flashing.'],
+ Tanmatsu:['Tanmatsu','Keyboard messenger + wired bridge · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
+ 'Standalone replaces the P4 interface, launcher and app partitions. Keep your backup. Leave the C6 on Meshtastic. Fit the antenna and unplug CATT accessories.',
+ 'Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.'],
  D1001:['reTerminal D1001','Use a touchscreen dashboard','Seeed Studio · Command Center display','d-live',
  'Power on the D1001. Connect its P4 programming port to your computer.',
  'Check that the cable is plugged into the P4 programming port. Leave the C6 alone.'],
@@ -35,8 +38,12 @@ const devices={
  'Use a spare receiver. This replaces the existing radio firmware. Keep your MeshCore and Meshtastic gateways unplugged. Fit the antenna, connect USB, hold BOOT, tap RESET and release BOOT.',
  'Repeat BOOT and RESET with a data cable connected to the XIAO.']
 };
-const routes={'L2-remote':'remote','L2-channels':'bridge','D1001-remote':'display','D1001-atlas':'atlas'};
+const routes={'Tanmatsu-app':'appfs','Tanmatsu-usb':'standalone','L2-remote':'remote','L2-channels':'bridge','D1001-remote':'display','D1001-atlas':'atlas'};
 const options={
+ Tanmatsu:[
+  ['appfs','I use the Tanmatsu launcher','Add Mesh Nexus alongside your apps with BadgeLink.','Keep apps'],
+  ['standalone','I boot directly into Meshtastic','Back up and replace the P4 interface over USB. The C6 radio stays on Meshtastic.','Full install']
+ ],
  L2:[
   ['bridge','Bridge two radios','Use the L2 Pro with a MeshCore companion. Includes Channels and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the same bridge and add remote controls on your reTerminal.','v0.4.3R']
@@ -49,6 +56,7 @@ const options={
  ]
 };
 const complete={
+ standalone:'Power cycle normally. Wait for Meshtastic, then press C for channels or M to write. W requires a serial MeshCore node. Bridging starts paused.',
  Universal:'Use USB setup below to pair both radios. Check the detected flash size there. Forwarding starts paused.',
  Micro:'Open USB setup below to pair both radios. Forwarding starts paused.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
@@ -128,7 +136,7 @@ function drawSetup(){
  const list=$('choices');list.replaceChildren();
  const opt=options[board]?.find(o=>o[0]===goal);
  if(options[board]){
-  text('goal',opt?'Your setup':board==='D1001'?'How will you use the display?':'What do you want to do?');
+  text('goal',opt?'Your setup':board==='Tanmatsu'?'What appears at startup?':board==='D1001'?'How will you use the display?':'What do you want to do?');
   for(const [id,label,hint,badge] of options[board]){
    if(opt&&id!==goal)continue;
    const button=document.createElement('button');button.className='option';button.dataset.id=id;
@@ -143,13 +151,16 @@ function drawSetup(){
   }
  }
  show('prepare',false);show('pairStep',false);
- if(goal){
+ if(goal==='appfs'){
+  show('prepNote',true);
+  $('prepNote').innerHTML='<strong>Launcher app · Hardware testing pending</strong><br>Download this application and use BadgeLink in USB device mode. Never write this file at a flash address.<br><br><a href="./firmware/Mesh-Nexus-Tanmatsu-v0.1.0-beta.1-AppFS.bin" download>Download AppFS BIN</a> &nbsp; · &nbsp; <a href="./docs.html#tanmatsu">Installation steps →</a>';
+ }else if(goal){
   text('plug',d[4]);text('bootCopy','Use a USB data cable, close other serial programs and unplug other boards. '+d[5]);
   $('boot').open=false;
   text('connectTitle','Connect your '+d[0]);
   pairing();
-  show('prepNote',board==='Universal'||board==='Micro'||board==='L2'||goal==='display');
-  $('prepNote').innerHTML=board==='Universal'?'Beta · Check the <a href="./docs.html#universal">pin and flash requirements</a>. Use a dedicated MeshCore companion. Already installed? <a href="./universal.html">Open USB setup →</a>':board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
+  show('prepNote',board==='Tanmatsu'||board==='Universal'||board==='Micro'||board==='L2'||goal==='display');
+  $('prepNote').innerHTML=board==='Tanmatsu'?'Beta · Hardware testing pending. <a href="./docs.html#tanmatsu">Check requirements and recovery</a>.':board==='Universal'?'Beta · Check the <a href="./docs.html#universal">pin and flash requirements</a>. Use a dedicated MeshCore companion. Already installed? <a href="./universal.html">Open USB setup →</a>':board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
   if(!supported){show('prepare',false);show('fileActions',false)}
  }else show('prepNote',false);
  focus('model');
@@ -243,7 +254,7 @@ async function finish(title,msg,completeOK=false){
  $('task').focus();
 }
 async function start(){
- if(busy||!supported||!board||!goal||(fileKind()&&!fileName))return;
+ if(busy||!supported||!board||!goal||goal==='appfs'||(fileKind()&&!fileName))return;
  setBusy(true);phase(3);show('saved',false);text('variant',(options[board]?.find(o=>o[0]===goal)?.[1]||'Firmware')+' · v'+version()+(fileName?' · '+fileName:''));
  update('Choose the USB port','Select the port for your '+devices[board][0]+' in the browser window.',['meter']);focus('task');
  try{
@@ -276,7 +287,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   text('saved','✓ Backup verified · '+file.name);show('saved',true);
   const full=action.mode==='install';
-  const notice=full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
+  const notice=full&&board==='Tanmatsu'?'Replaces the P4 interface, launcher, app partitions and settings. Keep the verified backup to restore your old setup. The C6 radio stays unchanged.':full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
   const pairingInfo=remote()?' This pairs the device with your chosen profile. Remote controls start locked.':profile?' This replaces the current display profile with '+validateProfile(profile)+'.':group?' Wireless group '+group.id+' will be used.':'';
   update(full?'Review full installation':'Review update',notice+pairingInfo,['review','write','cancel']);
   phrase=full?'INSTALL '+board.toUpperCase():'';

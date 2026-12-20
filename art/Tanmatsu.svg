@@ -1,0 +1,19 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 230" role="img" aria-label="Tanmatsu keyboard terminal with Mesh Nexus">
+ <defs>
+  <linearGradient id="body" x2=".6" y2="1"><stop stop-color="#515467"/><stop offset=".45" stop-color="#222634"/><stop offset="1" stop-color="#13161f"/></linearGradient>
+  <pattern id="keys" width="16" height="14" patternUnits="userSpaceOnUse"><rect x="1" y="1" width="14" height="12" rx="3" fill="#323644" stroke="#636775"/><path d="M6 6h4" stroke="#eef2ff" stroke-width="2"/></pattern>
+ </defs>
+ <rect x="210" y="1" width="10" height="41" rx="4" fill="#23252f" stroke="#777989" stroke-width="2"/>
+ <rect x="13" y="25" width="230" height="197" rx="15" fill="url(#body)" stroke="#868997" stroke-width="3"/>
+ <rect x="38" y="33" width="180" height="107" rx="5" fill="#080b15" stroke="#020208" stroke-width="4"/>
+ <g fill="#ff4056"><rect x="44" y="54" width="166" height="2"/><path d="M45 50v-4h3v4zm5 0v-7h3v7zm5 0V40h3v10z"/></g>
+ <g font-family="sans-serif" font-weight="bold"><text x="65" y="50" fill="#fff" font-size="12">MESH NEXUS</text><text x="174" y="50" fill="#44efe2" font-size="9">LIVE</text></g>
+ <rect x="45" y="62" width="78" height="30" rx="4" fill="#092630" stroke="#2ce5d9"/><rect x="133" y="62" width="77" height="30" rx="4" fill="#111d39" stroke="#539bff"/>
+ <path stroke-width="5" stroke="#39dfd8" d="M54 74h45"/><path stroke-width="5" stroke="#66a0f3" d="M142 74h41"/>
+ <path stroke-width="3" stroke="#c3d3e6" d="M54 83h26m62 0h26M46 102h145m-145 9h112m-112 9h130"/>
+ <path d="M45 131h165" stroke="#fb365b" stroke-width="4"/>
+ <path d="M27 49v11m0 7v11m0 7v11" stroke="#49decd" stroke-width="5"/>
+ <path d="M230 44v13m0 8v13m0 8v13m0 8v13" stroke="#a994ce" stroke-width="8"/>
+ <rect x="24" y="146" width="208" height="67" rx="6" fill="#090c12"/><path fill="url(#keys)" d="M32 154h192v56H32z"/>
+ <rect x="80" y="197" width="77" height="12" rx="3" fill="#696d86"/><rect x="192" y="183" width="30" height="12" rx="3" fill="#da3d61"/>
+</svg>

@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=170';
+import { boards } from './catalog.js?v=180';
 
 const byId = id => document.getElementById(id);
 decorate();
@@ -32,6 +32,7 @@ select('purpose', i => {
   byId('diagram').innerHTML = '<div>'+nodes.map(([name, id]) => '<a href="docs.html#'+id+'">'+name+'</a>').join('<span>'+(i===1?'↔':'→')+'</span>')+'</div><p>'+caption+'</p>';
 });
 const devices = [
+ ['Tanmatsu',1,'tanmatsu','Tanmatsu','Keyboard console · Beta','0.1.0-beta.1','Write on the onboard Meshtastic radio. Add a wired MeshCore serial companion for two-way bridging.'],
  ['Universal',1,'universal','ESP32-S3 Universal Bridge','Radio bridge · Beta','0.1.0-beta.1','Generic boards with two external radios. The flasher detects the capacity.'],
  ['Micro',1,'micro','XIAO S3 Micro Bridge','Radio bridge · Beta','0.1.0-beta.1','Bare XIAO with two external radios. Meshtastic over Wi-Fi and MeshCore over Bluetooth.'],
  ['L2',1,'l2','Wio Tracker L2 Pro','Portable bridge','0.4.3 Standalone · v0.4.3R Remote','Pair with a MeshCore BLE companion.'],

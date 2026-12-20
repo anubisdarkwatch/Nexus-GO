@@ -1,9 +1,10 @@
-import {atlasProfile,validateProfile} from './profile.js?v=170';
-import {boards} from './catalog.js?v=170';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=170';
+import {atlasProfile,validateProfile} from './profile.js?v=180';
+import {boards} from './catalog.js?v=180';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=180';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
+ Tanmatsu:['CONSOLE · BETA','16 MB P4 v0.1–1.x with Meshtastic C6. Standalone replaces the launcher and apps.','For the launcher app use the device guide. Standalone only. Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.','Restart normally. Use C for channels and M to write. W requires a wired MeshCore companion.'],
  Universal:['BRIDGE · BETA','Generic ESP32-S3 with standard SPI flash • Meshtastic TCP and MeshCore BLE','Plug in only the bridge board. Hold BOOT, tap RESET or EN, release BOOT.','Open Universal Bridge USB setup to pair the two radios.'],
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
@@ -24,7 +25,7 @@ const channelsBuild=()=>!recover&&board==='L2'&&['L2pin','L2channels'].includes(
 const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
 const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
-const chapters={Universal:'universal',Micro:'micro',L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
+const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function ready(){
  $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||((command()||l2remote())&&(!profile||profileFor!==board))||(recover&&!source)));
 }
@@ -155,6 +156,7 @@ async function save(){
   txt('saved','Backup verified · '+file.name);
   const m=action.mode;
   const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
+  if(m==='install'&&board==='Tanmatsu')notice.install='This replaces the P4 launcher, apps, partitions and settings. Keep the verified backup. The C6 radio stays unchanged.';
   phrase=m.toUpperCase()+' '+board.toUpperCase();
   show('Review '+m,notice[m]+(l2remote()?' This pairs the L2 to the selected D1001. Remote controls start locked.':command()?' This replaces your profile with '+validateProfile(profile)+'.':paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
   $('phrase').value='';$('write').disabled=true;txt('prompt','Type '+phrase+' to proceed.');
@@ -174,8 +176,8 @@ async function commit(){
 function back(){
  txt('error','');visible('setup',true);visible('job',false);busy(false);choose(board);
 }
-const order=['L2','Micro','Universal','Deck','Lab','Nano','Tab','Xiao','D1001'];
-const family=k=>['L2','D1001','Micro','Universal'].includes(k)?'Mesh Nexus':'Nexus GO';
+const order=['L2','Micro','Universal','Tanmatsu','Deck','Lab','Nano','Tab','Xiao','D1001'];
+const family=k=>['L2','D1001','Micro','Universal','Tanmatsu'].includes(k)?'Mesh Nexus':'Nexus GO';
 const hash=()=>location.hash.slice(1);
 function selectFilter(f,key){
  const keys=order.filter(k=>f==='All'||family(k)===f||k==='D1001');

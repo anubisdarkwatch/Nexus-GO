@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=170';
+import {validateProfile} from './profile.js?v=180';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=170';
+import {boards,images} from './catalog.js?v=180';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -19,6 +19,10 @@ export function variant(board,chip,rev,size){
  if(board==='Universal'){
   check(boards.Universal[3].includes(size/MB),'Universal Bridge requires 4, 8 or 16 MB of flash.');
   return 'Universal-'+size/MB+'MB';
+ }
+ if(board==='Tanmatsu'){
+  check(rev>=1&&rev<=199&&size===16*MB,'Tanmatsu beta requires a 16 MB P4 v0.1 through v1.x.');
+  return 'Tanmatsu';
  }
  if(chip==='ESP32-P4'){
   if(rev>=1&&rev<=199)return board==='Tab'?'Tab':'D1001-prev3';
@@ -125,6 +129,7 @@ function verifyUniversal(d,size){
  check(app&&end===size,'Partition layout does not match the detected flash.');
 }
 export function plan(board,old,target){
+ if(board==='Tanmatsu')check(old.length===16*MB&&identify(target)==='Tanmatsu','Check Tanmatsu firmware and flash size.');
  if(board==='Universal')verifyUniversal(target,old.length);
  const prior=identify(old);
  check(!prior||prior===board,'Existing Nexus firmware identifies a different model. Check your board.');
@@ -258,6 +263,11 @@ export async function connect(port,board){
 export async function write(dev,action,progress){
  const l=dev.loader,{address,data}=action;
  check(data?.length&&address+data.length<=dev.size&&[0,APP].includes(address),'Invalid flash range.');
+ if(dev.board==='Tanmatsu'&&action.mode!=='restore'){
+  check(dev.key===variant('Tanmatsu','ESP32-P4',dev.rev,dev.size),'Check the Tanmatsu board.');
+  check((address===APP&&action.mode==='update')||(address===0&&action.mode==='install'),'Invalid Tanmatsu operation.');
+  check(await sha(data)===(address===APP?images.Tanmatsu.appSHA:images.Tanmatsu.fullSHA),'Tanmatsu firmware checksum mismatch.');
+ }
  if(dev.board==='Universal'&&action.mode!=='restore'){
   const app=address===APP;
   check(dev.key===variant('Universal','ESP32-S3',dev.rev,dev.size),'Device capacity changed.');

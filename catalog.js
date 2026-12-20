@@ -113,6 +113,19 @@ export const boards={
    "NEXUS UNIVERSAL BRIDGE",
    "MeshCore BLE service unavailable"
   ]
+ ],
+ "Tanmatsu": [
+  "Tanmatsu",
+  "0.1.0-beta.1",
+  "ESP32-P4",
+  [
+   16
+  ],
+  [
+   "mesh_nexus_tanmatsu",
+   "MESH NEXUS",
+   "Meshtastic ready. M to write a channel message"
+  ]
  ]
 };
 export const images={
@@ -320,5 +333,12 @@ export const images={
   "mb": 16,
   "fullSHA": "9de6f35aa0b3d3b7b6e72b9aaa09eb3e962615f4b200d92463ca499317440f03",
   "appSHA": "e7fd2d602012ec88c9a771741ee99d98fae25e5bb85c7a5897201d7aa3742f6f"
+ },
+ "Tanmatsu": {
+  "sha": "93e831309bea889f51b24e0017c547abb7cd24141ee44b245b3fb214bd4fd291",
+  "len": 497808,
+  "slots": [],
+  "appSHA": "7746efacb95e9968a649a5276d81ab1d5f8ff351b7263387084e27371526b759",
+  "fullSHA": "38c4bf9145abfcc7fab5204aaf2b937543c4cc4d9dc95feeec84a166e4ba17c6"
  }
 };
