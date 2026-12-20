@@ -99,6 +99,20 @@ export const boards={
    "NEXUS MICRO BRIDGE",
    "MeshCore BLE service unavailable"
   ]
+ ],
+ "Universal": [
+  "Universal Bridge",
+  "0.1.0-beta.1",
+  "ESP32-S3",
+  [
+   4,
+   8,
+   16
+  ],
+  [
+   "NEXUS UNIVERSAL BRIDGE",
+   "MeshCore BLE service unavailable"
+  ]
  ]
 };
 export const images={
@@ -282,5 +296,29 @@ export const images={
   "sha": "85d00e310673f60708c1f1bc96f4ffb97322c9257cf78dc465e50cc2a450b8b4",
   "len": 1014944,
   "slots": []
+ },
+ "Universal-4MB": {
+  "sha": "b0d0b7f280e7f2b38fff72f891faeb4469ff62d5a72e6666e96a79111c981abf",
+  "len": 1040752,
+  "slots": [],
+  "mb": 4,
+  "fullSHA": "77b17bedead52ceacb7596e48f7e88760c2bc0ab8e509ee2399a72dfc2596b93",
+  "appSHA": "093a247defad5d5b9b58b5f9c4452fd3d65bd5ffbfb806eb94fc241c87787742"
+ },
+ "Universal-8MB": {
+  "sha": "78ede09ac265ab5258fa9d379d6d810c3804ca29cab3c03f7e540e6cd7d73a2a",
+  "len": 1040752,
+  "slots": [],
+  "mb": 8,
+  "fullSHA": "b868064690fa7c750d039a8fcf650b13c29e04ddb67d83746bc66a1812e433cc",
+  "appSHA": "07e1fe9e108402976332f2ae001e0762210f5c2a8a7129cb56e844319c06c756"
+ },
+ "Universal-16MB": {
+  "sha": "d243e811e54120a4eab71e26092b1884ee36c78d53b329af94651149c386e869",
+  "len": 1040752,
+  "slots": [],
+  "mb": 16,
+  "fullSHA": "9de6f35aa0b3d3b7b6e72b9aaa09eb3e962615f4b200d92463ca499317440f03",
+  "appSHA": "e7fd2d602012ec88c9a771741ee99d98fae25e5bb85c7a5897201d7aa3742f6f"
  }
 };

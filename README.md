@@ -2,9 +2,9 @@
 
 [Open Mesh Nexus](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html) · [Hardware](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) · [Software](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#downloads) · [Developer guide](https://anubisdarkwatch.github.io/Nexus-GO/developer.html)
 
-The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 25 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
+The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 26 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.6.0
+## USB Web Flasher v1.7.0
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
 
@@ -16,6 +16,7 @@ For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.gi
 
 | Device | Build | Notes |
 | --- | --- | --- |
+| [Universal Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) | 0.1.0-beta.1 | Generic ESP32-S3, standard SPI flash, automatic 4 / 8 / 16 MB selection |
 | [XIAO S3 Micro Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) | 0.1.0-beta.1 | Bare 8 MB board, external Meshtastic TCP and MeshCore BLE radios |
 | [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.3 Standalone or 0.4.3R D1001 Remote | 16 MB, Meshtastic ↔ MeshCore BLE |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
@@ -32,6 +33,12 @@ Use the US 915 MHz receiver builds with the correct hardware and antennas. The f
 The splash uses the Mesh Nexus Command Center logo, animation, Orbitron type, and hieroglyph artwork. Click the splash or press Escape to skip it. Use **Replay intro** on the banner to watch it again without losing your selection.
 
 Select the palette icon in the header to turn the startup intro on or off or choose a rain preset. Preferences stay in this browser. System reduced motion takes priority. USB work pauses the animated effects. The flasher version is separate from each firmware version.
+
+### ESP32-S3 Universal Bridge beta
+
+[Flash a generic ESP32-S3](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/universal.html) · [Requirements and recovery](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#universal) · [Manual factory ZIP](./apps/Mesh-Nexus-Universal-Bridge-v0.1.0-beta.1.zip)
+
+The flasher matches the image to the detected 4, 8 or 16 MB capacity. Use a standard SPI flash board with native USB or UART0 and free serial pins. Leave octal-flash boards and integrated devices with conflicting pins out of this beta. Physical tests are pending. Both radios stay on their existing firmware. The dedicated MeshCore BLE companion queue is consumed even while paused.
 
 ### XIAO S3 Micro Bridge beta
 

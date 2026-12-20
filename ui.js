@@ -1,9 +1,10 @@
-import {atlasProfile,validateProfile} from './profile.js?v=160';
-import {boards} from './catalog.js?v=160';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=160';
+import {atlasProfile,validateProfile} from './profile.js?v=170';
+import {boards} from './catalog.js?v=170';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=170';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
+ Universal:['BRIDGE · BETA','Generic ESP32-S3 with standard SPI flash • Meshtastic TCP and MeshCore BLE','Plug in only the bridge board. Hold BOOT, tap RESET or EN, release BOOT.','Open Universal Bridge USB setup to pair the two radios.'],
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
@@ -23,7 +24,7 @@ const channelsBuild=()=>!recover&&board==='L2'&&['L2pin','L2channels'].includes(
 const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
 const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
-const chapters={Micro:'micro',L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
+const chapters={Universal:'universal',Micro:'micro',L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function ready(){
  $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||((command()||l2remote())&&(!profile||profileFor!==board))||(recover&&!source)));
 }
@@ -38,7 +39,7 @@ function pairInfo(){
  $('pairtext').classList.toggle('ok',!!group);
 }
 function choose(k,scroll=false){
- board=k;source=null;visible('microHelp',k==='Micro'&&!recover);
+ board=k;source=null;visible('universalHelp',k==='Universal'&&!recover);visible('microHelp',k==='Micro'&&!recover);
  if($('simpleLink'))$('simpleLink').href='./#'+(l2remote()?'L2-remote':channelsBuild()?'L2-channels':k);
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
  txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
@@ -133,7 +134,7 @@ async function start(){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
   }else{
    const key=board==='L2'?$('release').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
-   target=await assemble(board,dev.rev,await packed(key),(command()||l2remote())?{profile}:group,key);
+   target=await assemble(board,dev.rev,await packed(key),(command()||l2remote())?{profile}:group,key,dev.size);
   }
   show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
@@ -173,8 +174,8 @@ async function commit(){
 function back(){
  txt('error','');visible('setup',true);visible('job',false);busy(false);choose(board);
 }
-const order=['L2','Micro','Deck','Lab','Nano','Tab','Xiao','D1001'];
-const family=k=>['L2','D1001','Micro'].includes(k)?'Mesh Nexus':'Nexus GO';
+const order=['L2','Micro','Universal','Deck','Lab','Nano','Tab','Xiao','D1001'];
+const family=k=>['L2','D1001','Micro','Universal'].includes(k)?'Mesh Nexus':'Nexus GO';
 const hash=()=>location.hash.slice(1);
 function selectFilter(f,key){
  const keys=order.filter(k=>f==='All'||family(k)===f||k==='D1001');

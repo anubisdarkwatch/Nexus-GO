@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 194 230">
+<defs>
+ <linearGradient id="metal" x2=".65" y2=".9"><stop stop-color="#f5f9fe"/><stop offset=".26" stop-color="#9fa9b2"/><stop offset=".54" stop-color="#e7edf2"/><stop offset="1" stop-color="#909ba8"/></linearGradient>
+ <linearGradient id="pcb" x2=".1" y2="1"><stop stop-color="#35404e"/><stop offset="1" stop-color="#151a24"/></linearGradient>
+ <pattern id="pins" width="13" height="10" patternUnits="userSpaceOnUse"><rect width="12" height="9.6" rx="1" fill="#06070a" stroke="#38414d"/><circle cx="6" cy="5" r="3" fill="#d6a557"/><circle cx="6" cy="5" r="1.6" fill="#402c21"/></pattern>
+ <g id="port"><rect x="-14" y="196" width="28" height="25" rx="3" fill="url(#metal)"/><rect x="-15" y="214" width="30" height="10" rx="5" fill="#090c11" stroke="#bcc7d1" stroke-width="2"/><path d="M-9 219H9" stroke="#8c95a0" stroke-width="2"/></g>
+ <g id="switch"><rect width="16" height="15" rx="2" fill="url(#metal)"/><circle cx="8" cy="7.5" r="5" fill="#191c20"/></g>
+</defs>
+<rect x="36" y="10" width="122" height="209" rx="6" fill="url(#pcb)" stroke="#687687"/>
+<rect x="39" y="17" width="12" height="195" fill="url(#pins)"/><rect x="143" y="17" width="12" height="195" fill="url(#pins)"/>
+<rect x="58" y="4" width="78" height="117" rx="2" fill="#10131a" stroke="#606772"/>
+<path fill="none" stroke="#d6ab63" stroke-width="2" d="M67 35V12H77V27H85V12H93V27H101V12H109V27H117V12H127V34"/>
+<rect x="61" y="36" width="72" height="82" rx="4" fill="url(#metal)" stroke="#fff"/>
+<g font-family="sans-serif" text-anchor="middle" font-weight="bold" fill="#323a46"><text x="97" y="58" font-size="15">ESP32</text><text x="97" y="90" font-size="32">S3</text><text x="97" y="107" font-size="10" letter-spacing="2">WROOM</text></g>
+<path d="M59 128H78V145L92 159V187M133 129H117V145L103 159V189M63 151H72L83 162V185M128 152H119L110 162V185" stroke="#5e6e82" stroke-width="1.5" fill="none"/>
+<g fill="#080910" stroke="#536070"><rect x="87" y="129" width="20" height="18"/><rect x="57" y="135" width="14" height="20"/><rect x="87" y="161" width="20" height="21" transform="rotate(45 97 171)"/></g>
+<rect x="119" y="137" width="12" height="6" fill="#ff2954"/><path d="M76 133V153M115 132V152" stroke="#ceb688" stroke-width="6" stroke-dasharray="4 3"/>
+<use href="#switch" x="55" y="169"/><use href="#switch" x="123" y="169"/>
+<g fill="#d3deeb" font-size="6.5" font-family="monospace" text-anchor="middle"><text x="63" y="192">BOOT</text><text x="131" y="192">EN</text></g>
+<use href="#port" x="78"/><use href="#port" x="116"/>
+</svg>

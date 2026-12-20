@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=160';
+import {validateProfile} from './profile.js?v=170';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=160';
+import {boards,images} from './catalog.js?v=170';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -14,8 +14,12 @@ function ints(...args){
  args.forEach((n,i)=>dv(out).setUint32(4*i,n,true));
  return out;
 }
-export function variant(board,chip,rev){
+export function variant(board,chip,rev,size){
  check(boards[board]?.[2]===chip,'Chip mismatch. Verify the board and USB port.');
+ if(board==='Universal'){
+  check(boards.Universal[3].includes(size/MB),'Universal Bridge requires 4, 8 or 16 MB of flash.');
+  return 'Universal-'+size/MB+'MB';
+ }
  if(chip==='ESP32-P4'){
   if(rev>=1&&rev<=199)return board==='Tab'?'Tab':'D1001-prev3';
   check(board==='D1001'&&rev>=301&&rev<=399,'Unsupported P4 revision. Tab5 requires an early P4.');
@@ -59,8 +63,8 @@ export function identify(d){
    (k==='D1001'&&['MESH-D1001 ATLAS','D1001 firmware','NANO LIVE'].every(m=>text.includes(m))));
  check(matches.length<2,'Conflicting Nexus model identifiers.');return matches[0];
 }
-export async function assemble(board,rev,packed,g,key){
- const expected=variant(board,boards[board][2],rev);
+export async function assemble(board,rev,packed,g,key,size){
+ const expected=variant(board,boards[board][2],rev,size);
  key??=expected;
  check(key===expected||(board==='L2'&&['L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
@@ -68,6 +72,10 @@ export async function assemble(board,rev,packed,g,key){
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
  const d=unzlibSync(packed);
  check(d.length===spec.len&&identify(d)===board&&d[32768]===170&&d[32769]===80,'Unexpected firmware layout.');
+ if(board==='Universal'){
+  check(spec.mb*MB===size,'Firmware and detected flash size differ.');
+  verifyUniversal(d,size);
+ }
  if(spec.pairOffset){
   const off=spec.pairOffset,marker=encoder.encode('NXL2REMOTE-1');
   check(['L2remote','L2pinRemote'].includes(key)&&off>APP+32&&off+182<=APP+32+dv(d).getUint32(APP+28,true)&&
@@ -101,7 +109,23 @@ export async function assemble(board,rev,packed,g,key){
  }
  return d;
 }
+function verifyUniversal(d,size){
+ const mb=size/MB, view=dv(d);
+ check(boards.Universal[3].includes(mb)&&identify(d)==='Universal','Choose an ESP32-S3 Universal image.');
+ for(const start of [0,APP]){
+  check(d[start]===233&&d[start+2]===2&&2**(d[start+3]>>4)===mb,'Wrong flash mode or capacity.');
+ }
+ let end=0,app=false;
+ for(let i=0x8000;i<0x8c00&&view.getUint16(i,true)===0x50aa;i+=32){
+  const addr=view.getUint32(i+4,true),len=view.getUint32(i+8,true);
+  check(addr>=end&&len>0&&addr+len<=size,'Invalid flash partitions.');
+  end=addr+len;
+  if(d[i+2]===0&&d[i+3]===16&&addr===APP&&d.length<=end)app=true;
+ }
+ check(app&&end===size,'Partition layout does not match the detected flash.');
+}
 export function plan(board,old,target){
+ if(board==='Universal')verifyUniversal(target,old.length);
  const prior=identify(old);
  check(!prior||prior===board,'Existing Nexus firmware identifies a different model. Check your board.');
  const match=prior===board&&equal(old.subarray(0,0x8c00),target.subarray(0,0x8c00))&&
@@ -205,7 +229,12 @@ export async function probe(l,board){
  const security=await l.getSecurityInfo();
  check(!l.secureDownloadMode&&!security.parsedFlags.SECURE_BOOT_EN&&!security.parsedFlags.SECURE_DOWNLOAD_ENABLE&&security.flashCryptCnt===0,'Protected chip or security state. Stopping without writing.');
  const rev=100*await c.getMajorChipVersion(l)+await c.getMinorChipVersion(l);
- const key=variant(board,c.CHIP_NAME,rev);
+ if(board==='Universal'){
+  // ESP32-S3 FLASH_TYPE in EFUSE_RD_REPEAT_DATA3, as in esptool 4.8.1. Read only.
+  const efuse=await l.readReg(0x6000703c);
+  check(Number.isInteger(efuse)&&efuse>=0&&efuse<=0xffffffff,'Could not verify the flash type.');
+  check(!(efuse&0x200),'Octal flash detected. Universal Bridge requires standard SPI flash.');
+ }
  const uid=await c.readMac(l);
  check(/^([0-9a-f]{2}:){5}[0-9a-f]{2}$/i.test(uid)&&!/^((00:){5}00|(ff:){5}ff)$/i.test(uid),'No reliable device ID.');
  if(c.postConnect)await c.postConnect(l);
@@ -215,7 +244,7 @@ export async function probe(l,board){
  const capacity=await l.detectFlashSize();
  const mb=boards[board][3].find(n=>capacity===n+'MB');
  check(mb,'Unexpected flash size. Confirm the exact board variant.');
- const size=mb*MB;
+ const size=mb*MB,key=variant(board,c.CHIP_NAME,rev,size);
  await l.checkCommand('set SPI parameters',0x0b,ints(0,size,65536,4096,256,65535));
  return {loader:l,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB · ID '+uid.slice(-5)};
 }
@@ -229,6 +258,14 @@ export async function connect(port,board){
 export async function write(dev,action,progress){
  const l=dev.loader,{address,data}=action;
  check(data?.length&&address+data.length<=dev.size&&[0,APP].includes(address),'Invalid flash range.');
+ if(dev.board==='Universal'&&action.mode!=='restore'){
+  const app=address===APP;
+  check(dev.key===variant('Universal','ESP32-S3',dev.rev,dev.size),'Device capacity changed.');
+  if(app){
+   check(action.mode==='update'&&data[0]===233&&data[2]===2&&2**(data[3]>>4)===dev.size/MB,'Wrong update image.');
+  }else verifyUniversal(data,dev.size);
+  check(await sha(data)===(app?images[dev.key].appSHA:images[dev.key].fullSHA),'Universal firmware checksum mismatch.');
+ }
  check(await l.chip.readMac(l)===dev.uid,'Device changed. Stopping.');
  await l.writeFlash({fileArray:[{address,data}],flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,
   reportProgress:(_,n,total)=>progress(n/total),calculateMD5Hash:bytes=>hex(md5(bytes))});

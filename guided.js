@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=160';
+import {boards,images} from './catalog.js?v=170';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=160';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=160';
+import {validateProfile,atlasProfile} from './profile.js?v=170';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=170';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -13,6 +13,9 @@ const devices={
  Micro:['XIAO S3 Micro Bridge','Bridge two existing radios · Beta','Bare Seeed XIAO ESP32-S3 · 8 MB · No Wio','micro',
  'Connect only a spare bare XIAO. Keep both radios on their own firmware. You need Meshtastic Wi-Fi on port 4403 and a dedicated MeshCore Bluetooth companion.',
  'Hold BOOT, tap RESET, then release BOOT.'],
+ Universal:['ESP32-S3 Universal Bridge','Auto-detect 4, 8 or 16 MB · Beta','Generic ESP32-S3 · Standard SPI flash · No PSRAM required','universal',
+ 'Connect only the spare S3 board. Use native USB or USB-to-UART. Leave both radios on their own firmware. The flasher selects the image after checking your board.',
+ 'Hold BOOT, tap RESET or EN, then release BOOT. Disconnect accessories from GPIO0, 19, 20, 43 and 44 before flashing.'],
  D1001:['reTerminal D1001','Use a touchscreen dashboard','Seeed Studio · Command Center display','d-live',
  'Power on the D1001. Connect its P4 programming port to your computer.',
  'Check that the cable is plugged into the P4 programming port. Leave the C6 alone.'],
@@ -46,6 +49,7 @@ const options={
  ]
 };
 const complete={
+ Universal:'Use USB setup below to pair both radios. Check the detected flash size there. Forwarding starts paused.',
  Micro:'Open USB setup below to pair both radios. Forwarding starts paused.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
  remote:'On the L2, pair your companion under Channels → BLE nodes → PIN. On the D1001, open Connections → L2 Remote. Check both channels, then tap Channels → D1001 → Allow remote controls on the L2.',
@@ -68,7 +72,7 @@ const fileTypes={
 let board='',goal='',profile=null,group=null,fileName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
 const remote=()=>['remote','display'].includes(goal);
 const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:['Deck','Lab','Nano','Tab'].includes(board)?'group':'';
-const key=()=>board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':board;
+const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':board;
 const version=()=>goal==='demo'?'0.1.1':board==='D1001'?'0.3.0':images[key()]?.version||boards[board][1];
 const routeName=()=>Object.keys(routes).find(k=>routes[k]===goal)||board||'flasher';
 const offline='<a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip" download>Offline updater</a>';
@@ -144,8 +148,8 @@ function drawSetup(){
   $('boot').open=false;
   text('connectTitle','Connect your '+d[0]);
   pairing();
-  show('prepNote',board==='Micro'||board==='L2'||goal==='display');
-  $('prepNote').innerHTML=board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
+  show('prepNote',board==='Universal'||board==='Micro'||board==='L2'||goal==='display');
+  $('prepNote').innerHTML=board==='Universal'?'Beta · Check the <a href="./docs.html#universal">pin and flash requirements</a>. Use a dedicated MeshCore companion. Already installed? <a href="./universal.html">Open USB setup →</a>':board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
   if(!supported){show('prepare',false);show('fileActions',false)}
  }else show('prepNote',false);
  focus('model');
@@ -211,7 +215,7 @@ async function chooseFile(create){
 }
 function update(title,message,controls=[]){
  text('task',title);text('message',message);
- for(const id of ['microSetup','meter','backup','review','write','cancel','retry','nextDevice','done'])show(id,controls.includes(id));
+ for(const id of ['universalSetup','microSetup','meter','backup','review','write','cancel','retry','nextDevice','done'])show(id,controls.includes(id));
  $('meter').removeAttribute('value');text('readout','');text('problem','');
 }
 function rate(f){$('meter').value=f*100;text('readout',Math.floor(f*100)+'%')}
@@ -234,7 +238,7 @@ async function finish(title,msg,completeOK=false){
   };
   msg+=' If the other device already uses this profile, you’re done. Otherwise, switch USB cables and continue here to reuse the same file.';
  }
- update(title,msg,completeOK?(board==='Micro'?['microSetup','done']:remote()?['nextDevice','done']:['done']):['retry','done']);
+ update(title,msg,completeOK?(board==='Universal'?['universalSetup','done']:board==='Micro'?['microSetup','done']:remote()?['nextDevice','done']:['done']):['retry','done']);
  if(completeOK){text('done','Choose another device →')}else text('done','Choose a different device');
  $('task').focus();
 }
@@ -248,7 +252,7 @@ async function start(){
   device=await connect(port,board);
   const k=key();
   text('variant',$('variant').textContent+' · '+device.description);
-  const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k);
+  const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k,device.size);
   update('Reading your device','Keep USB connected and this tab open. This can take a few minutes.',['meter']);
   const old=await readAll(device,rate);
   action=board==='L2'?await planL2(old,target,k):plan(board,old,target);

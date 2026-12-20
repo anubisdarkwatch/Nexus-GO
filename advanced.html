@@ -9,12 +9,12 @@
 <link rel="preload" href="./logo.png" as="image" fetchpriority="high">
 <link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="./art/glyphs.png" as="image">
-<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=141"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=160"></script>
+<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=141"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=170"></script>
 </head>
 <body>
 <dialog id="nxIntro" aria-label="Mesh Nexus startup">
   <canvas class="field" aria-hidden="true"></canvas>
-  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.6.0</span></div>
+  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.7.0</span></div>
   <div class="unit" aria-hidden="true">
     <div class="seal">
       <svg class="wires" viewBox="0 0 1600 300" preserveAspectRatio="none">
@@ -67,6 +67,7 @@
 <div id="dversion" hidden><label for="drelease">Firmware version</label><div class="select"><select id="drelease"><option value="command">v0.3.0 · Command Center</option><option value="live">v0.2.0 · Nano Live (legacy)</option><option value="demo">v0.1.1 · Tested offline demo</option></select><i data-i="chevron"></i></div></div>
 <p id="fixedversion" hidden></p></div>
 <div id="provision" hidden><div class="row"><h4 id="profileTitle">Connection profile</h4><a href="./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip" download>Setup kit ↓</a></div><p id="profileState"></p><button id="profileLoad"><i data-i="folder"></i><span id="profileLabel">Load profile or Nano key</span></button><p id="profileHint"></p></div>
+<div id="universalHelp" hidden><p>Beta · Auto-selects 4, 8 or 16 MB. Verify pin assignments and standard SPI flash in the <a href="./docs.html#universal">guide</a>.</p><a href="./universal.html">USB setup and controls →</a></div>
 <div id="microHelp" hidden><p>Beta · Use a spare bare 8 MB XIAO. Physical testing is pending.</p><a href="./micro.html">USB setup and controls →</a></div>
 <div id="betaHelp" hidden><p id="betaText"></p><a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip" download>Offline updater ↓</a> · <a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-source.zip" download>Source ↓</a></div>
 <div id="pair" hidden><div class="row"><h4>Wireless group</h4><a href="#keys">Pairing help</a></div><p id="pairtext"></p>
@@ -97,7 +98,7 @@
 </section>
 <section id="guide" hidden>
 <h2>Setup and recovery</h2><div class="tip"><i data-i="book"></i><div><b>Mesh Nexus Field Guide</b><p>Explore the system map, device manuals, first tests and field procedures.</p><a href="./docs.html">Browse documentation</a><a download href="./Mesh-Nexus-Field-Guide-v1.4.0.pdf">Download PDF</a></div></div>
-<details open><summary>Which firmware should I choose?</summary><p>Pick the exact board you have. The <a href="./docs.html#micro">bare XIAO S3 Micro Bridge beta</a> links a Meshtastic TCP radio to a MeshCore BLE companion. The Wio Tracker L2 Pro runs a Meshtastic radio and bridges messages to a separate MeshCore BLE companion. The reTerminal D1001 offers Command Center v0.3.0, legacy Nano Live and a tested offline demo. For Atlas load the original Nano key. For Wi-Fi gateways, desktop or Pi use the setup kit and load private/D1001.nxprofile. The Nexus GO family monitors, records and displays activity. Its receivers use US 915 MHz profiles.</p><p>For a computer or Raspberry Pi bridge, use <a href="#apps">Apps</a>. Keep other bridges paused while testing a channel pair.</p></details>
+<details open><summary>Which firmware should I choose?</summary><p>Pick the exact board you have. For a plain ESP32-S3 development board, see <a href="#Universal">Universal Bridge</a>. The <a href="./docs.html#micro">bare XIAO S3 Micro Bridge beta</a> links a Meshtastic TCP radio to a MeshCore BLE companion. The Wio Tracker L2 Pro runs a Meshtastic radio and bridges messages to a separate MeshCore BLE companion. The reTerminal D1001 offers Command Center v0.3.0, legacy Nano Live and a tested offline demo. For Atlas load the original Nano key. For Wi-Fi gateways, desktop or Pi use the setup kit and load private/D1001.nxprofile. The Nexus GO family monitors, records and displays activity. Its receivers use US 915 MHz profiles.</p><p>For a computer or Raspberry Pi bridge, use <a href="#apps">Apps</a>. Keep other bridges paused while testing a channel pair.</p></details>
 <details id="compat"><summary>Browser and USB requirements</summary><p>Open this page directly in desktop Chrome or Edge over HTTPS or localhost. It needs Web Serial and local file access. Phones and tablets can browse the catalog. For USB work, close serial monitors, use a data cable, and unplug any other radios. Back up SD cards separately.</p><p>Follow the selected board’s boot instructions. If the serial port changes, choose the bootloader port. Flash size and chip checks cannot identify the exact physical board.</p></details>
 <details><summary>How does installation work?</summary><p>Select the model and version, confirm your board, then connect. The flasher checks the chip, revision, flash size, security settings and image integrity. It reads the entire chip before writing. This can take several minutes. Keep this tab active and save the .nxb backup to a new local file.</p><p>When the bootloader, active layout and model match, only the app is updated. Otherwise the review tells you which data will be replaced. Full installs reset settings and pairing. Confirm only when the model and operation are correct. Leave USB attached until verification completes.</p></details>
 <details id="keys"><summary>Pairing Nexus GO devices</summary><p>Create one private .nxkey and load it on every T-Deck Plus, W10 LAB, Nano Vision and your Tab5 Atlas or D1001 Atlas display in the same group. Nano supports one display at a time. Existing web keys still work. Changing the key replaces wireless pairing, even for an app update. Private lab and tester kits have separate credentials. Use their original installer to keep those links.</p><p>The bare Micro Bridge, XIAO + Wio receiver, L2 Pro and D1001 offline demo do not need a group file. Keep backups and keys private. This site cannot recover lost keys.</p></details>
@@ -106,7 +107,7 @@
 <details><summary>Supported hardware and releases</summary><div id="versions"></div><p>Browser flashing is in beta. The L2 v0.3.9 bridge was confirmed on hardware. The D1001 offline demo was tested on hardware. The L2 PIN update passed field testing. Save a backup before using the browser flasher. No C6 companion firmware is written.</p><a href="./checksums.txt">File checksums</a> · <a href="https://github.com/anubisdarkwatch/Nexus-GO/tree/gh-pages/licenses">Licenses</a></details>
 </section>
 </main>
-<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.6.0</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
+<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.7.0</span><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
 <dialog id="theme" aria-labelledby="themeTitle">
 <div class="row"><h2 id="themeTitle"><i data-i="palette"></i>Appearance</h2><button id="themeClose" aria-label="Close appearance"><i data-i="close"></i></button></div>
 <label class="checkline"><input type="checkbox" id="nxAuto" checked>Show the intro on startup</label>
