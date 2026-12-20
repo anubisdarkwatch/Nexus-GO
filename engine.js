@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=151';
+import {validateProfile} from './profile.js?v=160';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=151';
+import {boards,images} from './catalog.js?v=160';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');

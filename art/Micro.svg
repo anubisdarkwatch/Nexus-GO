@@ -1,0 +1,20 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 194 230">
+<defs>
+<linearGradient id="can" x2=".75" y2=".95"><stop stop-color="#f5f7ff"/><stop offset=".28" stop-color="#9799a2"/><stop offset=".6" stop-color="#dedde3"/><stop offset="1" stop-color="#868794"/></linearGradient>
+<linearGradient id="board" x2=".3" y2="1"><stop stop-color="#40404a"/><stop offset="1" stop-color="#17171d"/></linearGradient>
+<g id="pad"><rect x="0" width="21" height="16" rx="3" fill="#dcac61"/><circle cx="12" cy="8" r="4" fill="#191319"/><circle cx="0" cy="8" r="5" fill="#100e17"/></g>
+<g id="row"><use href="#pad"/><use href="#pad" y="26"/><use href="#pad" y="52"/><use href="#pad" y="78"/><use href="#pad" y="104"/><use href="#pad" y="130"/><use href="#pad" y="156"/></g>
+<g id="btn"><rect width="22" height="26" rx="3" fill="url(#can)"/><circle cx="11" cy="13" r="8" fill="#16131c"/></g>
+</defs>
+<rect x="16" y="17" width="162" height="202" rx="10" fill="url(#board)" stroke="#76757a" stroke-width="2"/>
+<use href="#row" x="15" y="30"/><use href="#row" transform="translate(179 30) scale(-1 1)"/>
+<use href="#btn" x="43" y="33"/><use href="#btn" x="129" y="33"/>
+<path fill="url(#can)" stroke="#797986" d="M68 12H126V64H68Z"/>
+<rect x="65" y="5" width="64" height="22" rx="11" fill="#14121b" stroke="url(#can)" stroke-width="5"/>
+<path stroke="#9c9aa3" stroke-width="4" d="M77 16h40"/>
+<rect x="46" y="80" width="102" height="110" rx="7" fill="url(#can)" stroke="#e6e5e6" stroke-width="2"/>
+<g fill="#393942" font-family="sans-serif" text-anchor="middle" font-weight="bold"><text x="97" y="113" font-size="24">XIAO</text><text x="97" y="133" font-size="15">ESP32-S3</text></g>
+<g stroke="#363942" stroke-width="3" fill="none" stroke-linecap="round"><path d="M63 155q13-13 26 0m-21 5q8-8 16 0m-9 6h2m30-13 17 16-9 7v-29l9 7-17 15"/></g>
+<rect x="51" y="65" width="10" height="6" fill="#3bffce"/><rect x="132" y="65" width="10" height="6" fill="#fe3355"/>
+<circle cx="65" cy="204" r="11" fill="#d8b777"/><circle cx="65" cy="204" r="7" stroke="#6e572e" fill="#eee"/><circle cx="65" cy="204" r="3" fill="#bd8e3c"/>
+<path stroke="#cbced2" stroke-width="9" stroke-dasharray="5 5" d="M94 204h51"/></svg>

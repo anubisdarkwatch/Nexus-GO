@@ -87,6 +87,18 @@ export const boards={
    "XIAO B2B",
    "ADAPTIVE CAD RX ONLY"
   ]
+ ],
+ "Micro": [
+  "XIAO S3 Micro Bridge",
+  "0.1.0-beta.1",
+  "ESP32-S3",
+  [
+   8
+  ],
+  [
+   "NEXUS MICRO BRIDGE",
+   "MeshCore BLE service unavailable"
+  ]
  ]
 };
 export const images={
@@ -265,5 +277,10 @@ export const images={
   "slots": [],
   "pairOffset": 225880,
   "staticSHA": "f03c8d8dcfb0786954eeebcfd4bea6f88c70fb5e30b00d20552f353db6efe63f"
+ },
+ "Micro": {
+  "sha": "85d00e310673f60708c1f1bc96f4ffb97322c9257cf78dc465e50cc2a450b8b4",
+  "len": 1014944,
+  "slots": []
  }
 };

@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=151';
+import { boards } from './catalog.js?v=160';
 
 const byId = id => document.getElementById(id);
 decorate();
@@ -32,6 +32,7 @@ select('purpose', i => {
   byId('diagram').innerHTML = '<div>'+nodes.map(([name, id]) => '<a href="docs.html#'+id+'">'+name+'</a>').join('<span>'+(i===1?'↔':'→')+'</span>')+'</div><p>'+caption+'</p>';
 });
 const devices = [
+ ['Micro',1,'micro','XIAO S3 Micro Bridge','Radio bridge · Beta','0.1.0-beta.1','Bare XIAO with two external radios. Meshtastic over Wi-Fi and MeshCore over Bluetooth.'],
  ['L2',1,'l2','Wio Tracker L2 Pro','Portable bridge','0.4.3 Standalone · v0.4.3R Remote','Pair with a MeshCore BLE companion.'],
  ['Pi',1,'whisplay','Pi 5 + Whisplay Plus','USB bridge','0.6.0 preview 1','Touch display with two USB gateways.'],
  ['Deck',2,'deck','LILYGO T-Deck Plus','Receiver','0.7.0-dev','SX1262 · LongFast and adaptive modes.'],
