@@ -85,6 +85,122 @@ class Screen {
     right(x + 355, 154, "RX  " + std::to_string(total), c);
   }
 
+  static constexpr Color green = 0x67f3, deep = 0x0964;
+  void shortcut(bool mt) {
+    tile(337, 15, 231, 43, red, 0x2805);
+    // F1 is the red cross on the top row, distinct from the letter X.
+    for (int k = 0; k < 13; k++) {
+      box(354 + k, 29 + k, 4, 4, red);
+      box(354 + k, 41 - k, 4, 4, red);
+    }
+    text(382, 43, "F1", white, 1);
+    text(420, 42, mt ? "Back to Nexus" : "Meshtastic UI", white);
+  }
+  void meshtastic(const Console &s) {
+    text(22, 49, "MESHTASTIC", green, 2);
+
+    box(20, 68, 256, 2, green);
+    bool chat = s.view == View::Chat;
+    bool nodes = s.view == View::Nodes;
+    auto ch = "CH " + slot(s.mtCh);
+    auto name = s.mtName.empty() ? "Meshtastic" : s.mtName;
+    text(22, 103,
+         chat    ? ch + "   /   " + name
+         : nodes ? "Known nodes   /   " + std::to_string(s.peers.size())
+                 : "Choose Meshtastic channel",
+         white, 1, 485);
+    right(776, 102,
+          s.mt.ready ? "Connected   " + hexid(s.mt.own)
+                     : "Waiting for C6 radio",
+          s.mt.ready ? green : gold);
+    Bytes footer;
+    if (chat) {
+      // Long drafts expand upward. Leave room for the newest message.
+      int rows = 1, w = 0;
+      for (B c : s.mtDraft + "_") {
+        int advance = *font[1][idx(c)];
+        if (w + advance > 714) {
+          ++rows;
+          w = 0;
+        }
+        w += advance;
+      }
+      int top = 386 - rows * 29;
+      int count = rows > 1 ? 1 : 2;
+      if (!s.lineAt(s.history)) {
+        tile(20, 125, 760, top - 139, line);
+        text(42, 175, "No messages on this channel yet", white, 1);
+        text(42, 213,
+             "Type to start a conversation. F3 selects another channel.", gray);
+      }
+      for (int i = 0; i < count; i++) {
+        auto item = s.lineAt(s.history + i);
+        if (!item)
+          break;
+        int y = top - 119 - i * 116;
+        tile(20, y, 760, 108, item->mine ? green : line,
+             item->mine ? deep : card);
+        auto who = item->mine ? "You   /   submitted" : s.labelFor(item->from);
+        text(42, y + 25, who, item->mine ? white : green, 0, 545);
+        right(758, y + 25,
+              std::to_string((s.now - item->at) / 1000) + "s ago   /   " +
+                  std::to_string(s.history + i + 1) + " of " +
+                  std::to_string(s.chatCount()),
+              gray);
+        wrapText(item->body, y + 51, 3, 0);
+      }
+      tile(20, top, 760, 390 - top, green, 0x08e3);
+      if (s.mtDraft.empty())
+        text(42, top + 24, "Type a message to " + ch + " ...", gray, 1);
+      else
+        wrapText(s.mtDraft + "_", top + 24, 4);
+      right(779, 417, std::to_string(s.mtDraft.size()) + " / 96", green);
+      footer = "Enter  Send     Esc  Clear     Up / Down  History     F2  "
+               "Nodes     F3  Channels";
+    } else if (nodes) {
+      if (s.peers.empty())
+        text(22, 174, "Waiting for the radio to report its nodes", gray, 1);
+      for (size_t i = 0; i < 5 && s.nodeOffset + i < s.peers.size(); i++) {
+        const auto &peer = s.peers[s.nodeOffset + i];
+        int y = 122 + 54 * i;
+        tile(20, y, 760, 48, line);
+        text(41, y + 32, peer.name.empty() ? "Unnamed node" : peer.name, white,
+             1, 545);
+        right(755, y + 31,
+              (peer.id == hexid(s.mt.own) ? "You   " : "") + peer.id, green);
+      }
+      footer = "Up / Down  Browse nodes       F2  Messages       F3  Channels";
+    } else {
+      for (B i = 0; i < 8; i++) {
+        bool selected = s.candidate == i;
+        int x = 20 + int(i % 2) * 385, y = 122 + 68 * int(i / 2);
+        tile(x, y, 375, 60, selected ? green : line, selected ? deep : card);
+        text(x + 16, y + 38, slot(i), selected ? green : gray, 1);
+        auto name = s.channelNames[i];
+        if (name.empty())
+          name = s.configured[i] ? "Default"
+                 : s.mt.ready    ? "Unused"
+                                 : "Unknown";
+        text(x + 54, y + 38, name, white, 1, x + 282);
+        if (s.mtCh == i)
+          right(x + 360, y + 36, "Active", green);
+      }
+      footer =
+          "Arrows  Choose     Enter  Apply and pause bridge     Esc  Cancel";
+    }
+    // Keyboard letters are text here. Keep Nexus command hints off the chat
+    // screen.
+    const auto &hint =
+        s.nexusHint
+            ? (s.live ? "F1 returns to bridge controls. Forwarding is live."
+                      : "F1 returns to bridge controls.")
+            : s.notice;
+    text(22, 417, hint, gray, 0, chat ? 681 : 779);
+    box(0, 433, 800, 47, deep);
+    box(0, 433, 800, 2, green);
+    text(22, 463, footer, white);
+  }
+
 public:
   Screen(Color *pixels, const B *g) : fb(pixels) {
     for (auto &f : font)
@@ -95,16 +211,18 @@ public:
   }
   void draw(const Console &s) {
     box(0, 0, 800, 480, bg);
-    // Signal bars and angular header accent.
-    for (int i = 0; i < 4; i++)
-      box(22 + i * 10, 39 - i * 7, 7, 11 + i * 7, red, 2);
-    text(77, 49, "MESH NEXUS", white, 2);
-    text(327, 46, "TANMATSU   /   BETA 01", gray);
+    shortcut(s.view != View::Nexus);
     Color accent = s.live ? aqua : gold;
     tile(595, 15, 185, 43, accent, s.live ? 0x0124 : 0x20c2);
     text(614, 43, s.live ? "BRIDGE   /   LIVE" : "BRIDGE   /   PAUSED", accent);
     box(20, 68, 760, 2, line);
     box(20, 68, 208, 2, red);
+    if (s.view != View::Nexus)
+      return meshtastic(s);
+    // Signal bars and angular header accent.
+    for (int i = 0; i < 4; i++)
+      box(22 + i * 10, 39 - i * 7, 7, 11 + i * 7, red, 2);
+    text(77, 49, "MESH NEXUS", white, 2);
     radio(20, "Meshtastic", aqua, s.mt.ready,
           s.mt.ready ? (s.mtName.empty() ? hexid(s.mt.own) : s.mtName)
                      : "C6  /  connecting",
@@ -167,8 +285,8 @@ public:
              s.dest == Net::MT ? "Meshtastic   /   CH " + slot(s.mtCh)
                                : "MeshCore   /   CH " + slot(s.mcCh),
              s.dest == Net::MT ? aqua : blue, 1);
-        right(754, 234, std::to_string(s.draft.size()) + " / 96", gray);
-        wrapText(s.draft + "_", 278, 4);
+        right(754, 234, std::to_string(s.editor().size()) + " / 96", gray);
+        wrapText(s.editor() + "_", 278, 4);
         footer =
             "Enter  Send to channel       Backspace  Delete       Esc  Discard";
       } else if (s.page == Attach) {
@@ -200,7 +318,11 @@ public:
              gold);
       }
     }
-    text(22, 416, s.notice, gold);
+    if (s.page == Home && !s.mtDraft.empty())
+      text(22, 416, "F1   Resume your saved MT draft on CH " + slot(s.mtCh),
+           gold);
+    else
+      text(22, 416, s.notice, gold);
     box(0, 433, 800, 47, 0x1905);
     box(0, 433, 800, 2, red);
     text(22, 463, footer, white);

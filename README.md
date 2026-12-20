@@ -4,11 +4,11 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
-## Tanmatsu v0.1.0-beta.1
+## Tanmatsu v0.1.0-beta.2
 
 [Choose an install method](https://anubisdarkwatch.github.io/Nexus-GO/#Tanmatsu) · [Firmware and checksums](devices/tanmatsu/release/) · [Source and controls](devices/tanmatsu/) · [Field guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#tanmatsu)
 
-Use the keyboard with the onboard Meshtastic C6 or add a wired MeshCore serial companion for two-way text bridging. Requires a 16 MB Tanmatsu P4 v0.1–1.x. Choose AppFS to keep the launcher or standalone to replace the P4 interface after backup. Hardware tests are pending.
+Press the red × (F1) to switch between the Nexus dashboard and built-in Meshtastic chat without interrupting forwarding. Use the keyboard with the onboard Meshtastic C6 or add a wired MeshCore serial companion for two-way text bridging. Requires a 16 MB Tanmatsu P4 v0.1–1.x. Choose AppFS to keep the launcher or standalone to replace the P4 interface after backup. Hardware tests are pending.
 
 ## ESP32-S3 Universal Bridge v0.1.0-beta.1
 

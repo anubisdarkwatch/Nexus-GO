@@ -1,4 +1,4 @@
-# Mesh Nexus for Tanmatsu · v0.1.0-beta.1
+# Mesh Nexus for Tanmatsu · v0.1.0-beta.2
 
 [Choose an installation](https://anubisdarkwatch.github.io/Nexus-GO/#Tanmatsu) · [Field guide and recovery](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#tanmatsu) · [Binary files and SHA-256](release/)
 
@@ -6,7 +6,22 @@
 
 ![Simulated activity rendered by the firmware](preview.png)
 
+![Built-in Meshtastic chat with simulated traffic](meshtastic.png)
+
+## Switch views with the red × key
+
+Press **F1** on the top row for Meshtastic. Press it again for Nexus. Both views share one running radio session, so switching preserves the forwarding state, selected channels, message history and drafts. The red × is different from the **letter X**, which opens the exit prompt on the Nexus dashboard.
+
+Meshtastic mode is a native view inside Nexus. It supports channel chat, known nodes and slot selection. Opening the separate stock Meshtastic app requires exiting Nexus, which stops forwarding.
+
+- Type directly in chat. Enter submits to the selected MT channel. Esc clears the draft. Up and Down browse this channel’s messages from the last 32 MT entries.
+- **F2** (orange triangle) shows up to 64 nodes reported by the radio. Press F2 again for chat.
+- **F3** (yellow square) shows the eight MT slots. Use arrows and Enter to apply, or Esc to cancel. Changing slots pauses forwarding. Finish or clear your draft before switching channels.
+- Returning to Nexus cancels unconfirmed actions. The M editor and MT chat share one draft. The K editor keeps a separate MeshCore draft. All drafts are temporary and clear on exit or reboot.
+
 ## Choose exactly one file
+
+Select **v0.1.0-beta.2** for the F1 switch. Beta 1 remains available for rollback. Standalone beta 1 uses the same partition layout and supports an application-only update through the flasher.
 
 | What you see on startup | File | Installation |
 | --- | --- | --- |
@@ -17,12 +32,12 @@ Prefer AppFS when the launcher is available. Press the purple diamond at the lau
 
 ```sh
 python badgelink.py appfs list
-python badgelink.py appfs upload nxbridge "Mesh Nexus" 1 Mesh-Nexus-Tanmatsu-v0.1.0-beta.1-AppFS.bin
+python badgelink.py appfs upload nxbridge "Mesh Nexus" 2 Mesh-Nexus-Tanmatsu-v0.1.0-beta.2-AppFS.bin
 ```
 
 For standalone mode, hold minus during power-up to enter P4 bootloader mode. Use [the USB installer](https://anubisdarkwatch.github.io/Nexus-GO/#Tanmatsu-usb) in desktop Chrome or Edge. Keep the private .nxb file. For rollback use the same port and [Advanced and restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html#Tanmatsu) with the backup from that exact board. The full file includes the P4 bootloader at 0x2000, the partition table at 0x8000 and the application at 0x10000. Only the merged P4-FULL image starts at 0x0. Never flash either image to the C6, a XIAO or another P4 board.
 
-## Controls
+## Nexus dashboard controls
 
 | Key | Action |
 | --- | --- |
@@ -31,7 +46,7 @@ For standalone mode, hold minus during power-up to enter P4 bootloader mode. Use
 | Up / Down | Older / newer activity. Esc returns to the newest entries. |
 | W | Review the wired companion and press Enter to connect. Press W again to disconnect. |
 | B | Review both channels and press Enter to forward. B on the home screen pauses and clears pending relays. |
-| X | Enter returns to the launcher or restarts standalone. |
+| Letter X | Enter returns to the launcher or restarts standalone. |
 
 The onboard C6 uses UART1 TX16 / RX18 at 38400 8N1, following the [Tanmatsu Meshtastic client](https://github.com/Nicolai-Electronics/tanmatsu-meshtastic-ui). No L2 Pro, XIAO, phone or PC is needed for onboard messaging.
 

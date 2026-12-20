@@ -59,18 +59,30 @@ int main() {
   s.key(Enter);
   assert(!s.live);
   s.fromMT(hex("1a020864"));
-  s.fromMT(hex("52021801"));
+  s.fromMT(blob(10, blob(2, blob(3, "Field")) + hex("1801")));
+  s.fromMT(blob(10, hex("0801") + blob(2, blob(3, "Test")) + hex("1802")));
+  s.fromMT(blob(4, hex("08ab04") + blob(2, blob(2, "Field station"))));
+  assert(s.labelFor(hexid(555)) == "Field station   !0000022b");
   s.fromMT(hex("387b"));
   assert(s.mt.ready);
   s.key('m');
   for (char c : Bytes("Test!"))
     s.key(c);
+  s.key(SwitchUI);
+  assert(s.view == View::Chat && s.mtDraft == "Test!");
   s.key(8);
+  s.key(SwitchUI);
+  assert(s.view == View::Nexus && s.page == Write && s.editor() == "Test");
   s.key(Enter);
   assert(s.mtOut.find("Test") != Bytes::npos && s.submitted == 1);
   s.key('w');
   draw("attach");
   assert(!s.on);
+  s.key(SwitchUI);
+  s.key(SwitchUI);
+  s.key(Enter);
+  assert(!s.on && s.page == Home);
+  s.key('w');
   s.key(Enter);
   assert(s.on && s.mcOut == hex("3c02001603"));
   s.fromMC(hex("0d0e3208"));
@@ -95,6 +107,13 @@ int main() {
   assert(s.live);
   auto pkt = blob(2, hex("0d2b02000015ffffffff22090801120548656c6c6f35150300006"
                          "090ffffffffffffffff01"));
+  auto before = s.mtOut;
+  auto partner = s.mcOut;
+  s.key(SwitchUI);
+  assert(s.view == View::Chat && s.live && s.on && s.mt.ready && s.mc.ready);
+  assert(s.mtOut == before && s.mcOut == partner);
+  for (char ch : Bytes("Checking in"))
+    s.key(ch);
   s.fromMT(pkt);
   s.fromMT(pkt);
   assert(s.bridge.pending() == 1);
@@ -111,6 +130,34 @@ int main() {
   s.fromMC(hex("0a"));
   s.tick();
   assert(s.mtOut.find("[NEXUS MC] MeshCore: Field team: Copy") != Bytes::npos);
+  assert(s.live && s.view == View::Chat && s.mtDraft == "Checking in");
+  assert(s.chatCount() == 3 && s.lineAt(0)->body == "Hello" &&
+         s.lineAt(2)->mine);
+  s.key(Up);
+  assert(s.history == 1);
+  s.key(Down);
+  assert(!s.history);
+  s.key(NodeList);
+  draw("nodes");
+  s.key(ChannelList);
+  s.key(Right);
+  draw("channels");
+  s.key(Enter);
+  assert(s.mtCh == 0 && s.view == View::Channels && s.live);
+  s.key(Esc);
+  s.key(SwitchUI);
+  assert(s.live && s.page == Home && s.mtDraft == "Checking in");
+  s.key('c');
+  s.key(Right);
+  s.key(Enter);
+  assert(s.mtCh == 0 && s.live);
+  s.key(Esc);
+  s.key(SwitchUI);
+  s.key(Enter);
+  assert(s.mtOut.find("Checking in") != Bytes::npos && s.mtDraft.empty());
+  assert(s.live && s.chatCount() == 4);
+  draw("meshtastic");
+  s.key(SwitchUI);
   draw("live");
   s.key('c');
   s.key(Down);
@@ -122,6 +169,14 @@ int main() {
   for (int i = 0; i < 98; i++)
     s.key('W');
   assert(s.draft.size() == 96);
+  s.key(SwitchUI);
+  for (int i = 0; i < 105; i++)
+    s.key('W');
+  assert(s.mtDraft.size() == 96 && s.draft.size() == 96);
+  draw("maxdraft");
+  s.key(Esc);
+  s.key(SwitchUI);
+  assert(s.page == Write && s.dest == Net::MC && s.draft.size() == 96);
   draw("draft");
   s.key(Esc);
   s.key('b');
@@ -133,9 +188,20 @@ int main() {
   assert(!s.bridge.pending());
   s.fromMC(hex("0a"));
   assert(s.live);
-  s.key('c');
+  s.key(SwitchUI);
+  s.key(ChannelList);
+  s.key(Down);
+  s.key(Enter);
+  assert(s.live && s.view == View::Channels && s.mtCh == 0);
+  s.key(Up);
   s.key(Right);
   s.key(Enter);
+  assert(s.view == View::Chat && s.chatCount() == 0);
+  s.key('A');
+  s.key(Enter);
+  assert(s.mtDraft == "A" && !s.mt.ready);
+  s.key(Esc);
+  s.key(SwitchUI);
   assert(!s.live && !s.mt.ready && s.mtCh == 1);
   s.now += 11000;
   s.tick();
@@ -153,5 +219,14 @@ int main() {
   s.key('x');
   s.key(Enter);
   assert(s.quit);
+  Fake loss;
+  loss.now = 50000;
+  loss.live = true;
+  loss.mt.ready = true;
+  loss.mt.want = 1;
+  loss.on = loss.wired = loss.mc.ready = true;
+  loss.key(SwitchUI);
+  loss.tick();
+  assert(!loss.live && !loss.mt.ready && loss.view == View::Chat);
   std::cout << "Tanmatsu protocol, control and rendering tests passed\n";
 }

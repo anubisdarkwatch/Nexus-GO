@@ -43,7 +43,27 @@ struct Entry {
   U at;
 };
 enum Page { Home, Slots, Write, Arm, Attach, Exit };
-enum Key { Up = 256, Down, Left, Right, Esc, Enter };
+enum Key {
+  Up = 256,
+  Down,
+  Left,
+  Right,
+  Esc,
+  Enter,
+  SwitchUI,
+  NodeList,
+  ChannelList
+};
+enum class View { Nexus, Chat, Nodes, Channels };
+struct ChatLine {
+  B slot;
+  Bytes from, body;
+  U at;
+  bool mine;
+};
+struct Peer {
+  Bytes id, name;
+};
 struct Console {
   MT mt;
   MC mc;
@@ -55,6 +75,15 @@ struct Console {
        selectedMC = false, quit = false;
   U now = 0, lastMT = 0, lastBeat = 0, started = 0, lastKey = 0, mtCount = 0,
     mcCount = 0, submitted = 0;
+  // View changes never own the serial connections or the relay state.
+  View view = View::Nexus;
+  Bytes mtDraft;
+  std::deque<ChatLine> chat;
+  std::deque<Peer> peers;
+  size_t history = 0, nodeOffset = 0;
+  B candidate = 0;
+  Bytes channelNames[8];
+  bool configured[8]{};
   Page page = Home;
   Net dest = Net::MT;
   Bytes draft, notice = "Waiting for the onboard Meshtastic radio", mtName,
@@ -66,7 +95,9 @@ struct Console {
   virtual bool tx(Net n, const Bytes &data) = 0;
   virtual U nonce() = 0;
   virtual ~Console() = default;
-  void status(const Bytes &s) {
+  bool nexusHint = false;
+  void status(const Bytes &s, bool nexusOnly = false) {
+    nexusHint = nexusOnly;
     notice = s;
     dirty = true;
   }
@@ -125,9 +156,63 @@ struct Console {
       scroll++;
     dirty = true;
   }
+  const Bytes &editor() const { return dest == Net::MT ? mtDraft : draft; }
+  size_t chatCount() const {
+    return std::count_if(chat.begin(), chat.end(),
+                         [this](const ChatLine &e) { return e.slot == mtCh; });
+  }
+  const ChatLine *lineAt(size_t offset) const {
+    for (const auto &e : chat)
+      if (e.slot == mtCh && offset-- == 0)
+        return &e;
+    return nullptr;
+  }
+  void recordMT(const Bytes &sender, const Bytes &text, bool mine) {
+    chat.push_front({mtCh, sender, text, now, mine});
+    if (chat.size() > 32)
+      chat.pop_back();
+    if (mine)
+      history = 0;
+    else if (history)
+      history = std::min(history + 1, chatCount() - 1);
+    dirty = true;
+  }
+  static Bytes nameOf(Fields f) {
+    if (!f.n || f.n > 40 || !printable(f.p, f.n))
+      return {};
+    return Bytes((const char *)f.p, f.n);
+  }
+  void remember(Fields node) {
+    auto num = node.num(1);
+    if (!num)
+      return;
+    auto id = hexid(num);
+    auto user = node.sub(2);
+    auto name = nameOf(user.sub(2));
+    if (name.empty())
+      name = nameOf(user.sub(3));
+    for (auto &peer : peers)
+      if (peer.id == id) {
+        if (!name.empty())
+          peer.name = name;
+        return;
+      }
+    if (peers.size() >= 64)
+      peers.pop_back();
+    peers.push_front({id, name});
+    dirty = true;
+  }
+  Bytes labelFor(const Bytes &id) const {
+    for (const auto &peer : peers)
+      if (peer.id == id && !peer.name.empty())
+        return peer.name + "   " + id;
+    return id;
+  }
   void incoming(const Message &m) {
     bool fromMT = m.net == Net::MT;
     (fromMT ? mtCount : mcCount)++;
+    if (fromMT)
+      recordMT(m.sender, m.text, false);
     bool queued =
         live && (!fromMT || m.text.size() <= 104) && bridge.ingest(m, now);
     add(m.net,
@@ -147,18 +232,21 @@ struct Console {
         return;
       Fields f{p.data, size_t(len)};
       bool prev = mt.ready;
+      remember(f.sub(4));
       auto channel = f.sub(10);
-      if (channel.n && channel.matches(1, mtCh)) {
-        auto name = channel.sub(2).sub(3);
-        if (name.n && name.n <= 32)
-          mtName.assign((const char *)name.p, name.n);
+      U index = channel.num(1);
+      if (channel.n && index < 8 && channel.matches(1, index)) {
+        configured[index] = channel.num(3) == 1 || channel.num(3) == 2;
+        channelNames[index] = nameOf(channel.sub(2).sub(3));
       }
+      if (channel.n && channel.matches(1, mtCh))
+        mtName = channelNames[mtCh];
       int r = mt.receive(f, m);
       if (r < 0)
         return restart("Check Meshtastic channel. Retrying");
       lastMT = now;
       if (!prev && mt.ready)
-        status("Meshtastic ready. M to write a channel message");
+        status("Meshtastic ready. M to write a channel message", true);
       if (r == 1)
         incoming(m);
     } else if (wired) {
@@ -181,9 +269,9 @@ struct Console {
           arming = false;
           bridge.configure({slot(mtCh), slot(mcCh)});
           live = bridge.enable();
-          status("Forwarding channel text both ways. B to pause");
+          status("Forwarding channel text both ways. B to pause", true);
         } else
-          status("MeshCore ready. B to review bridging");
+          status("MeshCore ready. B to review bridging", true);
       }
       if (r == 1)
         incoming(m);
@@ -206,6 +294,10 @@ struct Console {
   }
   void tick() {
     if (!mt.want && now - started >= 2000) {
+      for (auto &enabled : configured)
+        enabled = false;
+      for (auto &name : channelNames)
+        name.clear();
       started = lastBeat = now;
       sendFrame(Net::MT, mt.begin(nonce(), mtCh));
     } else if (mt.want) {
@@ -234,33 +326,105 @@ struct Console {
         now - lastKey > 30000)
       page = Home, dirty = true;
   }
+  bool writeKey(int c, Net network) {
+    auto &input = network == Net::MT ? mtDraft : draft;
+    if (c == '\b') {
+      if (!input.empty())
+        input.pop_back();
+    } else if (c >= 32 && c < 127 && input.size() < 96)
+      input += char(c);
+    else if (c == Enter && input.find_first_not_of(' ') != Bytes::npos) {
+      Bytes ch = slot(network == Net::MT ? mtCh : mcCh);
+      if (!submit({network, ch, "", "You", input})) {
+        status("Radio offline or busy. Draft kept");
+        return false;
+      }
+      add(network,
+          (network == Net::MT ? "MT " : "MC ") + ch + "   You   /   submitted",
+          input);
+      if (network == Net::MT)
+        recordMT("You", input, true);
+      scroll = 0;
+      input.clear();
+      return true;
+    }
+    return false;
+  }
+  void mtKey(int c) {
+    if (c == ChannelList) {
+      candidate = mtCh;
+      view = view == View::Channels ? View::Chat : View::Channels;
+    } else if (c == NodeList) {
+      view = view == View::Nodes ? View::Chat : View::Nodes;
+      nodeOffset = 0;
+    } else if (view == View::Nodes) {
+      if (c == Esc)
+        view = View::Chat;
+      if (c == Down && nodeOffset + 5 < peers.size())
+        nodeOffset++;
+      if (c == Up && nodeOffset)
+        nodeOffset--;
+    } else if (view == View::Channels) {
+      if (c == Esc)
+        view = View::Chat;
+      if (c == Left && candidate)
+        candidate--;
+      if (c == Right && candidate < 7)
+        candidate++;
+      if (c == Down && candidate < 6)
+        candidate += 2;
+      if (c == Up && candidate >= 2)
+        candidate -= 2;
+      if (c == Enter) {
+        if (candidate != mtCh) {
+          if (!mtDraft.empty())
+            return status(
+                "Send or clear your draft before changing MT channels");
+          if (mt.ready && !configured[candidate])
+            return status("Choose a configured channel");
+          mtCh = candidate;
+          history = 0;
+          restart("Channel changed. Bridge paused");
+        }
+        view = View::Chat;
+      }
+    } else if (c == Up) {
+      if (history + 1 < chatCount())
+        history++;
+    } else if (c == Down) {
+      if (history)
+        history--;
+    } else if (c == Esc) {
+      mtDraft.clear();
+      history = 0;
+      if (page == Write && dest == Net::MT)
+        page = Home;
+    } else if (writeKey(c, Net::MT) && page == Write && dest == Net::MT)
+      page = Home;
+  }
   void key(int c) {
     dirty = true;
     lastKey = now;
+    if (c == SwitchUI) {
+      // Never leave a confirmation waiting out of sight behind another view.
+      if (page != Write)
+        page = Home;
+      view = view == View::Nexus ? View::Chat : View::Nexus;
+      return;
+    }
+    if (view != View::Nexus)
+      return mtKey(c);
     if (c == Esc) {
+      if (page == Write && dest == Net::MT)
+        mtDraft.clear();
       page = Home;
       scroll = 0;
       draft.clear();
       return;
     }
     if (page == Write) {
-      if (c == '\b') {
-        if (!draft.empty())
-          draft.pop_back();
-      } else if (c >= 32 && c < 127 && draft.size() < 96)
-        draft += char(c);
-      else if (c == Enter && draft.find_first_not_of(' ') != Bytes::npos) {
-        Bytes ch = slot(dest == Net::MT ? mtCh : mcCh);
-        if (submit({dest, ch, "", "You", draft})) {
-          add(dest,
-              (dest == Net::MT ? "MT " : "MC ") + ch + "   You   /   submitted",
-              draft);
-          page = Home;
-          scroll = 0;
-          draft.clear();
-        } else
-          status("Radio offline or busy. Retry or Esc to cancel");
-      }
+      if (writeKey(c, dest))
+        page = Home;
       return;
     }
     if (page == Slots) {
@@ -272,12 +436,16 @@ struct Console {
       if (c == Right && v < (selectedMC ? 39 : 7))
         v++;
       if (c == Enter) {
+        if (mtCh != a && !mtDraft.empty())
+          return status(
+              "F1   Send or clear your MT draft before changing slots");
         page = Home;
         if (mtCh == a && mcCh == b)
           return;
         pause();
         if (mtCh != a) {
           mtCh = a;
+          history = 0;
           restart("Checking new Meshtastic slot");
         }
         if (mcCh != b) {
@@ -296,13 +464,13 @@ struct Console {
       page = Home;
       if (action == Arm && both()) {
         if (mc.phase != MC::Idle) {
-          status("MeshCore busy. Press B again when ready");
+          status("MeshCore busy. Press B again when ready", true);
           return;
         }
         // Discard messages received by the companion before consent.
         arming = true;
         mc.ready = false;
-        status("Clearing old messages before forwarding. B cancels");
+        status("Clearing old messages before forwarding. B cancels", true);
         sendFrame(Net::MC, mc.sync(now));
       }
       if (action == Attach)
@@ -319,12 +487,13 @@ struct Console {
       dest = c == 'm' ? Net::MT : Net::MC;
       if (dest == Net::MT ? !mt.ready : !mc.ready) {
         status(c == 'm' ? "Waiting for C6 Meshtastic"
-                        : "W connects a wired MeshCore companion");
+                        : "W connects a wired MeshCore companion",
+               true);
         return;
       }
       draft.clear();
       page = Write;
-      status("Enter submits to the selected channel only");
+      status("Enter submits to the selected channel only", true);
     } else if (c == 'b') {
       if (live || arming) {
         pause();
@@ -332,7 +501,7 @@ struct Console {
       } else if (both())
         page = Arm;
       else
-        status("Requires two ready radios. W for wired MeshCore");
+        status("Requires two ready radios. W for wired MeshCore", true);
     } else if (c == 'w') {
       if (wired)
         dropMC("MeshCore disconnected. Bridge paused");

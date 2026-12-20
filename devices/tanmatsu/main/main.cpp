@@ -46,6 +46,15 @@ struct Device : Console {
     if (e.type != INPUT_EVENT_TYPE_NAVIGATION || !e.args_navigation.state)
       return;
     switch (e.args_navigation.key) {
+    case BSP_INPUT_NAVIGATION_KEY_F1:
+      key(SwitchUI);
+      break;
+    case BSP_INPUT_NAVIGATION_KEY_F2:
+      key(NodeList);
+      break;
+    case BSP_INPUT_NAVIGATION_KEY_F3:
+      key(ChannelList);
+      break;
     case BSP_INPUT_NAVIGATION_KEY_ESC:
       key(Esc);
       break;
