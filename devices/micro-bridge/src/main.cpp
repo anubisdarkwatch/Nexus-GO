@@ -7,11 +7,23 @@
 #include <NimBLEDevice.h>
 #include <atomic>
 #include "protocol.h"
+#ifdef NX_UNIVERSAL
+#include "universal_dashboard.h"
+#else
 #include "dashboard.h"
+#endif
 
 using namespace micro;
 constexpr char version[] = "0.1.0-beta.1";
+#ifdef NX_UNIVERSAL
+constexpr char product[] = "NEXUS UNIVERSAL BRIDGE";
+constexpr char bleName[] = "Nexus Universal";
+constexpr char configNamespace[] = "nx-universal";
+#else
 constexpr char product[] = "NEXUS MICRO BRIDGE";
+constexpr char bleName[] = "Nexus Micro";
+constexpr char configNamespace[] = "nx-micro";
+#endif
 constexpr char serviceId[] = "6e400001-b5a3-f393-e0a9-e50e24dcca9e";
 constexpr char writeId[] = "6e400002-b5a3-f393-e0a9-e50e24dcca9e";
 constexpr char notifyId[] = "6e400003-b5a3-f393-e0a9-e50e24dcca9e";
@@ -296,6 +308,9 @@ bool valid(const Config &c) {
 String status(bool usb) {
   DynamicJsonDocument doc(4608);
   doc["product"] = product;
+#ifdef NX_UNIVERSAL
+  doc["flashMB"] = ESP.getFlashChipSize() / 1048576;
+#endif
   doc["version"] = version;
   doc["configured"] = configured;
   doc["ready"] = ready();
@@ -364,132 +379,151 @@ void startWeb() {
   http.begin();
   web = true;
 }
-void serialError(const char *msg) { Serial.printf("{\"error\":\"%s\"}\n", msg); }
-void restart() {
-  pauseBridge("Restarting");
-  Serial.println("{\"restart\":true}");
-  delay(350);
-  ESP.restart();
-}
-void command(char *line) {
-  StaticJsonDocument<1280> d;
-  if (deserializeJson(d, line)) {
-    serialError("Invalid command");
-    return;
+// Separate line buffers and replies. A second cable cannot receive the first port's dashboard key.
+class Console {
+  Stream &port;
+  char buf[768]{};
+  unsigned len = 0;
+  bool drop = false;
+
+public:
+  explicit Console(Stream &stream) : port(stream) {}
+  void serialError(const char *msg) { port.printf("{\"error\":\"%s\"}\n", msg); }
+  void restart() {
+    pauseBridge("Restarting");
+    port.println("{\"restart\":true}");
+    delay(350);
+    ESP.restart();
   }
-  const char *cmd = d["cmd"] | "";
-  if (!strcmp(cmd, "status")) {
-    Serial.println(status(true));
-    return;
-  }
-  if (!strcmp(cmd, "enable") && d["confirm"] == true) {
-    enable();
-    Serial.println(status(true));
-    return;
-  }
-  if (!strcmp(cmd, "pause")) {
-    pauseBridge("Paused");
-    Serial.println(status(true));
-    return;
-  }
-  if (!strcmp(cmd, "reset") && d["confirm"] == true) {
-    if (!prefs.clear()) {
-      serialError("Reset failed");
+  void command(char *line) {
+    StaticJsonDocument<1280> d;
+    if (deserializeJson(d, line)) {
+      serialError("Invalid command");
       return;
     }
-    NimBLEDevice::deleteAllBonds();
-    restart();
-    return;
-  }
-  if (!strcmp(cmd, "scan")) {
-    pauseBridge("Scanning paused the bridge");
-    stopMC("Scanning");
-    mcRetry = millis() + 60000;
-    auto scan = NimBLEDevice::getScan();
-    scan->setActiveScan(true);
-    scan->setMaxResults(64);
-    auto result = scan->start(5, false);
-    DynamicJsonDocument list(3072);
-    auto nodes = list.createNestedArray("nodes");
-    for (int i = 0; i < result.getCount() && nodes.size() < 12; i++) {
-      auto peer = result.getDevice(i);
-      if (!peer.isAdvertisingService(NimBLEUUID(serviceId)))
-        continue;
-      auto node = nodes.createNestedObject();
-      node["address"] = peer.getAddress().toString();
-      node["type"] = peer.getAddressType();
-      node["name"] = peer.getName().substr(0, 32);
-      node["rssi"] = peer.getRSSI();
-    }
-    scan->clearResults();
-    String reply;
-    serializeJson(list, reply);
-    Serial.println(reply);
-    return;
-  }
-  if (!strcmp(cmd, "save")) {
-    Config n{};
-    n.magic = 0x4d420101;
-    auto copy = [&](char *dest, size_t sz, const char *k) {
-      const char *s = d[k] | "";
-      return strlcpy(dest, s, sz) < sz;
-    };
-    if (!copy(n.ssid, sizeof n.ssid, "ssid") || !copy(n.pass, sizeof n.pass, "pass") ||
-        !copy(n.ip, sizeof n.ip, "ip") || !copy(n.pin, sizeof n.pin, "pin") ||
-        !copy(n.peer, sizeof n.peer, "address") || !d["type"].is<B>() || !d["mt"].is<B>() ||
-        !d["mc"].is<B>() || !d["ap"].is<bool>()) {
-      serialError("Check settings");
+    const char *cmd = d["cmd"] | "";
+    if (!strcmp(cmd, "status")) {
+      port.println(status(true));
       return;
     }
-    n.type = d["type"];
-    n.mt = d["mt"];
-    n.mc = d["mc"];
-    n.ap = d["ap"].as<bool>();
-    if (!valid(n) || (n.ap && strncmp(n.ip, "192.168.4.", 10)) || (n.ap && !strcmp(n.ip, "192.168.4.1"))) {
-      serialError("Check PIN, address, channels and Wi-Fi");
+    if (!strcmp(cmd, "enable") && d["confirm"] == true) {
+      enable();
+      port.println(status(true));
       return;
     }
-    if (prefs.putBytes("config", &n, sizeof n) != sizeof n) {
-      serialError("Settings could not be stored");
+    if (!strcmp(cmd, "pause")) {
+      pauseBridge("Paused");
+      port.println(status(true));
       return;
     }
-    restart();
-    return;
-  }
-  serialError("Unknown command");
-}
-void usb() {
-  static char buf[768];
-  static unsigned len = 0;
-  static bool drop = false;
-  for (int i = 0; i < 1024 && Serial.available(); i++) {
-    int c = Serial.read();
-    if (c < 0)
-      return;
-    if (c == '\n') {
-      if (!drop && len) {
-        buf[len] = 0;
-        command(buf);
+    if (!strcmp(cmd, "reset") && d["confirm"] == true) {
+      if (!prefs.clear()) {
+        serialError("Reset failed");
+        return;
       }
-      memset(buf, 0, sizeof buf);
-      drop = false;
-      len = 0;
-    } else if (c != '\r') {
-      if (len >= sizeof(buf) - 1 || !c)
-        drop = true;
-      else
-        buf[len++] = char(c);
+      NimBLEDevice::deleteAllBonds();
+      restart();
+      return;
+    }
+    if (!strcmp(cmd, "scan")) {
+      pauseBridge("Scanning paused the bridge");
+      stopMC("Scanning");
+      mcRetry = millis() + 60000;
+      auto scan = NimBLEDevice::getScan();
+      scan->setActiveScan(true);
+      scan->setMaxResults(64);
+      auto result = scan->start(5, false);
+      DynamicJsonDocument list(3072);
+      auto nodes = list.createNestedArray("nodes");
+      for (int i = 0; i < result.getCount() && nodes.size() < 12; i++) {
+        auto peer = result.getDevice(i);
+        if (!peer.isAdvertisingService(NimBLEUUID(serviceId)))
+          continue;
+        auto node = nodes.createNestedObject();
+        node["address"] = peer.getAddress().toString();
+        node["type"] = peer.getAddressType();
+        node["name"] = peer.getName().substr(0, 32);
+        node["rssi"] = peer.getRSSI();
+      }
+      scan->clearResults();
+      String reply;
+      serializeJson(list, reply);
+      port.println(reply);
+      return;
+    }
+    if (!strcmp(cmd, "save")) {
+      Config n{};
+      n.magic = 0x4d420101;
+      auto copy = [&](char *dest, size_t sz, const char *k) {
+        const char *s = d[k] | "";
+        return strlcpy(dest, s, sz) < sz;
+      };
+      if (!copy(n.ssid, sizeof n.ssid, "ssid") || !copy(n.pass, sizeof n.pass, "pass") ||
+          !copy(n.ip, sizeof n.ip, "ip") || !copy(n.pin, sizeof n.pin, "pin") ||
+          !copy(n.peer, sizeof n.peer, "address") || !d["type"].is<B>() || !d["mt"].is<B>() ||
+          !d["mc"].is<B>() || !d["ap"].is<bool>()) {
+        serialError("Check settings");
+        return;
+      }
+      n.type = d["type"];
+      n.mt = d["mt"];
+      n.mc = d["mc"];
+      n.ap = d["ap"].as<bool>();
+      if (!valid(n) || (n.ap && strncmp(n.ip, "192.168.4.", 10)) || (n.ap && !strcmp(n.ip, "192.168.4.1"))) {
+        serialError("Check PIN, address, channels and Wi-Fi");
+        return;
+      }
+      if (prefs.putBytes("config", &n, sizeof n) != sizeof n) {
+        serialError("Settings could not be stored");
+        return;
+      }
+      restart();
+      return;
+    }
+    serialError("Unknown command");
+  }
+  void poll() {
+    for (int i = 0; i < 1024 && port.available(); i++) {
+      int c = port.read();
+      if (c < 0)
+        return;
+      if (c == '\n') {
+        if (!drop && len) {
+          buf[len] = 0;
+          command(buf);
+        }
+        memset(buf, 0, sizeof buf);
+        drop = false;
+        len = 0;
+      } else if (c != '\r') {
+        if (len >= sizeof(buf) - 1 || !c)
+          drop = true;
+        else
+          buf[len++] = char(c);
+      }
     }
   }
-}
+};
+Console nativeConsole(Serial);
+#ifdef NX_UNIVERSAL
+Console uartConsole(Serial0);
+#endif
+
 void setup() {
   Serial.setRxBufferSize(1024);
   Serial.setTxBufferSize(4096);
   Serial.begin(115200);
+#ifdef NX_UNIVERSAL
+  // Standard ESP32-S3 UART0 USB bridge. Reserve only the documented serial pins.
+  Serial0.setRxBufferSize(1024);
+  Serial0.setTxBufferSize(4096);
+  Serial0.begin(115200, SERIAL_8N1, 44, 43);
+#else
   pinMode(LED_BUILTIN, OUTPUT);
   digitalWrite(LED_BUILTIN, HIGH);
+#endif
   pinMode(0, INPUT_PULLUP);
-  prefs.begin("nx-micro", false);
+  prefs.begin(configNamespace, false);
   configured = prefs.getBytesLength("config") == sizeof cfg &&
                prefs.getBytes("config", &cfg, sizeof cfg) == sizeof cfg && valid(cfg);
   WiFi.persistent(false);
@@ -497,7 +531,7 @@ void setup() {
   inbox = xQueueCreate(16, sizeof(Packet));
   if (!inbox)
     ESP.restart();
-  NimBLEDevice::init("Nexus Micro");
+  NimBLEDevice::init(bleName);
   NimBLEDevice::setSecurityAuth(true, true, true);
   NimBLEDevice::setSecurityIOCap(BLE_HS_IO_KEYBOARD_ONLY);
   NimBLEDevice::setMTU(247);
@@ -524,7 +558,10 @@ void setup() {
   }
 }
 void loop() {
-  usb();
+  nativeConsole.poll();
+#ifdef NX_UNIVERSAL
+  uartConsole.poll();
+#endif
   if (configured) {
     if (!cfg.ap && !wifiUp() && millis() - waitWifi > 20000) {
       WiFi.reconnect();
@@ -547,7 +584,8 @@ void loop() {
     if (web)
       http.handleClient();
     static U held = 0;
-    static bool done = false;
+    // A BOOT button still held from a reset must not start forwarding.
+    static bool done = true;
     if (digitalRead(0)) {
       held = 0;
       done = false;
@@ -563,6 +601,8 @@ void loop() {
       }
     }
   }
+#ifndef NX_UNIVERSAL
   digitalWrite(LED_BUILTIN, live ? LOW : ready() ? ((millis() % 2000) < 140 ? LOW : HIGH) : HIGH);
+#endif
   delay(3);
 }

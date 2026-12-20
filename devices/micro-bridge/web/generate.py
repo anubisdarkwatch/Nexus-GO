@@ -20,6 +20,8 @@ $('toggle').onclick=()=>{const cmd=decision();if(cmd)poll(cmd)};
 poll();setInterval(()=>poll(),4000);
 </script></body></html>"""
 (p.parent/'src/dashboard.h').write_text('const char panelHtml[] PROGMEM=R"MICRO('+panel+')MICRO";\n')
+generic=panel.replace("MICRO BRIDGE","UNIVERSAL BRIDGE").replace("Micro Bridge","Universal Bridge")
+(p.parent/'src/universal_dashboard.h').write_text('const char panelHtml[] PROGMEM=R"UNIVERSAL('+generic+')UNIVERSAL";\n')
 if __name__=='__main__':
  import sys
  if len(sys.argv)>1:
@@ -27,3 +29,6 @@ if __name__=='__main__':
   (out/'micro.html').write_text(read('micro.html').replace('<!--MONITOR-->',view))
   (out/'micro.js').write_text(script+read('usb.js'))
   (out/'micro.css').write_text(read('micro.css'))
+
+  (out/'universal.html').write_text(read('universal.html').replace('<!--MONITOR-->',view))
+  (out/'universal.js').write_text(script+read('usb.js'))

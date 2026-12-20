@@ -1,5 +1,7 @@
 # Mesh Nexus Micro Bridge v0.1.0-beta.1
 
+For generic ESP32-S3 development boards with 4, 8 or 16 MB of standard flash, use [Universal Bridge](UNIVERSAL.md). The instructions below are for the bare XIAO.
+
 [Web flasher](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/micro.html) · [Field guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#micro) · [Factory package](https://anubisdarkwatch.github.io/Nexus-GO/apps/Mesh-Nexus-Micro-Bridge-v0.1.0-beta.1.zip)
 
 A bare Seeed XIAO ESP32-S3 (8 MB) links two external radios. The bridge runs without an L2 Pro, a Wio module or a computer after setup. The XIAO + Wio SX1262 receiver is a separate target. This is a bench beta. Only software simulations and an ESP32-S3 build have been verified. Tanmatsu interoperability, Wi-Fi and BLE coexistence, flashing and RF delivery still require physical tests.

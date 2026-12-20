@@ -4,6 +4,12 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
+## ESP32-S3 Universal Bridge v0.1.0-beta.1
+
+[Flash a generic board](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/universal.html) · [Requirements, source and tests](devices/micro-bridge/UNIVERSAL.md) · [Field guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#universal)
+
+The flasher detects 4, 8 or 16 MB standard SPI flash and selects the matching image. Check pin assignments before installing. Connect a Meshtastic TCP gateway and a dedicated MeshCore BLE companion. Its pending messages are read even while paused. Hardware testing is pending.
+
 ## XIAO S3 Micro Bridge v0.1.0-beta.1
 
 [Install beta](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/micro.html) · [Source and tests](devices/micro-bridge/) · [Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#micro)
