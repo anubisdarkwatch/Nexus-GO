@@ -4,7 +4,7 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 24 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.5.0
+## USB Web Flasher v1.5.1
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
 
@@ -16,7 +16,7 @@ For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.gi
 
 | Device | Build | Notes |
 | --- | --- | --- |
-| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.0 bridge, 0.3.9 field tested, 0.4.1 and 0.4.2R beta | 16 MB, Meshtastic ↔ MeshCore BLE |
+| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.3 Standalone or 0.4.3R D1001 Remote | 16 MB, Meshtastic ↔ MeshCore BLE |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
@@ -34,25 +34,25 @@ Select the palette icon in the header to turn the startup intro on or off or cho
 
 ### Wio Tracker L2 Pro
 
-The [D1001 Remote beta](https://anubisdarkwatch.github.io/Nexus-GO/#L2-remote) and [Channels beta](https://anubisdarkwatch.github.io/Nexus-GO/#L2-channels) are opt-in, application-only updates for existing L2 Pro installations. Start with a published v0.3.9 or v0.4.0. The device must pass the layout and firmware checks. Keep your verified backup private.
+Choose [Bridge two radios](https://anubisdarkwatch.github.io/Nexus-GO/#L2-channels) for **v0.4.3 Standalone**. On a fresh device this initializes the filesystem and resets settings. Supported upgrades replace only the application. If you expected an update and see a full installation, cancel and check your backup.
 
-For v0.4.2R, load the same D1001.nxprofile used with Command Center v0.3.0. Turn off Meshtastic Wi-Fi. On the D1001 open Connections → L2 Remote. On the L2 verify both channels, then open Channels → D1001 and allow controls if needed. Pairing data stays local. Only the hotspot and remote fields enter the L2 image. The public template cannot be flashed as-is. Choose v0.4.1 to remove remote support and retain Channels, or restore the original backup.
+For [v0.4.3R D1001 Remote](https://anubisdarkwatch.github.io/Nexus-GO/#L2-remote), start with an existing L2 bridge. Both versions support upgrades from v0.3.9, v0.4.0, v0.4.1 and v0.4.2R. Keep Meshtastic Wi-Fi off when using Remote. Use the original private D1001.nxprofile with your Command Center v0.3.0. A paired display needs no reflash. Open Connections → L2 Remote on the D1001, then Channels → D1001 on the L2 to allow controls. Switching to Standalone removes remote support.
 
-[Pairing guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#l2) · [Offline updater and recovery](./apps/Mesh-Nexus-L2-Pro-D1001-v0.4.2R-Offline.zip) · [Source and tests](./apps/Mesh-Nexus-L2-Pro-v0.4.2R-source.zip). Physical Wi-Fi, BLE and LoRa coexistence still needs field testing.
+**MeshCore pairing** — Open Channels → BLE nodes → PIN. Tap or hold the up and down arrows for each digit. Choose Use PIN, then tap your companion. Cancel discards the edits.
 
-Use v0.3.9 to stay with the field-tested firmware or select v0.4.0 beta for the new features. On a matching Mesh Nexus layout with a known primary app, the browser writes only the app at 0x10000. A fresh install starts at 0x0, initializes the filesystem and resets local preferences and pairings. Check the review carefully. Cancel if you expected an update and see a full installation.
+[Pairing guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#l2) · [Offline updater](./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip) · [Source and tests](./apps/Mesh-Nexus-L2-Pro-v0.4.3-source.zip)
 
 After restart, verify the Meshtastic region, then open Channels → BLE nodes (Link on v0.3.9 or v0.4.0) and pair a MeshCore companion. Confirm the intended channels before enabling forwarding. Keep other bridges on that channel pair paused. Verify delivery on both receiving devices.
 
 ### Software
 
-[Apps](https://anubisdarkwatch.github.io/Nexus-GO/#apps) includes Mesh Nexus USB v0.6.0, the Pi 5 Whisplay Plus preview and the legacy Windows USB Relay. Extract the chosen archive first. Follow its included setup instructions. The L2 Pro [v0.4.0 source](./apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip) includes build notes. The firmware incorporates Meshtastic under GPLv3. See [licenses](./licenses/).
+[Apps](https://anubisdarkwatch.github.io/Nexus-GO/#apps) includes Mesh Nexus USB v0.6.0, the Pi 5 Whisplay Plus preview and the legacy Windows USB Relay. Extract the chosen archive first. Follow its included setup instructions. The L2 Pro [v0.4.3 and v0.4.3R source](./apps/Mesh-Nexus-L2-Pro-v0.4.3-source.zip) includes build notes. The firmware incorporates Meshtastic under GPLv3. See [licenses](./licenses/).
 
 ### D1001 Command Center v0.3.0
 
 [Release source](https://github.com/anubisdarkwatch/Nexus-GO/tree/main/devices/reterminal-d1001) · [Setup kit](./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip) · [Printable Pi setup](./Mesh-Nexus-Pi5-Whisplay-Plus-Setup.pdf)
 
-For a standalone two-radio Wi-Fi bridge or a remote screen, run the setup kit and load private/D1001.nxprofile. Include your original Nano key during setup if also using Atlas. Keep all private outputs offline. L2 Remote pairs with the L2 Pro v0.4.2R beta. The previous Nano Live v0.2.0 is a legacy option.
+For a standalone two-radio Wi-Fi bridge or a remote screen, run the setup kit and load private/D1001.nxprofile. Include your original Nano key during setup if also using Atlas. Keep all private outputs offline. L2 Remote pairs with the L2 Pro v0.4.3R. The previous Nano Live v0.2.0 is a legacy option.
 
 [Connect Atlas](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#d-live) to Nano Vision v0.7.0 with the original .nxkey. Turn the Tab5 off first because Nano supports a single Wi-Fi display. Check for NANO LIVE and compare Links and reception counts. Both P4 targets compiled. Live Wi-Fi and screen behavior still need hardware verification.
 

@@ -1,7 +1,7 @@
 export const boards={
  "L2": [
   "Wio Tracker L2 Pro",
-  "0.4.0",
+  "0.4.3",
   "ESP32-S3",
   [
    16
@@ -249,5 +249,21 @@ export const images={
   "slots": [],
   "pairOffset": 225880,
   "staticSHA": "f258b359547e1eb1d5555892dfe9aa39f11b25c3946464ef17175f88fc9683cd"
+ },
+ "L2pin": {
+  "appSHA": "566605f6aabdfce58b894b2da21659a9073ea4b37618378ffd0cfe0b416ff1ab",
+  "sha": "5a040d4f7807cd05524abb774641014805a95495ddd6275e6c63d716d1e105ea",
+  "len": 2561008,
+  "version": "0.4.3",
+  "slots": []
+ },
+ "L2pinRemote": {
+  "appSHA": "b3edfd8928ed439dacfac3068fafe8c6d9c10744a5d297a8b5aad63d0c8228f6",
+  "sha": "a9e3d980af5114a78b2c915ff0250e1f5a4c17dc95ad3dbe655e31e278681a27",
+  "len": 2566752,
+  "version": "0.4.3R",
+  "slots": [],
+  "pairOffset": 225880,
+  "staticSHA": "f03c8d8dcfb0786954eeebcfd4bea6f88c70fb5e30b00d20552f353db6efe63f"
  }
 };

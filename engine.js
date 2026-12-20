@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=141';
+import {validateProfile} from './profile.js?v=151';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=141';
+import {boards,images} from './catalog.js?v=151';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -62,7 +62,7 @@ export function identify(d){
 export async function assemble(board,rev,packed,g,key){
  const expected=variant(board,boards[board][2],rev);
  key??=expected;
- check(key===expected||(board==='L2'&&['L2stable','L2channels','L2remote'].includes(key))||
+ check(key===expected||(board==='L2'&&['L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
  const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
@@ -70,7 +70,7 @@ export async function assemble(board,rev,packed,g,key){
  check(d.length===spec.len&&identify(d)===board&&d[32768]===170&&d[32769]===80,'Unexpected firmware layout.');
  if(spec.pairOffset){
   const off=spec.pairOffset,marker=encoder.encode('NXL2REMOTE-1');
-  check(key==='L2remote'&&off>APP+32&&off+182<=APP+32+dv(d).getUint32(APP+28,true)&&
+  check(['L2remote','L2pinRemote'].includes(key)&&off>APP+32&&off+182<=APP+32+dv(d).getUint32(APP+28,true)&&
     equal(d.subarray(off,off+marker.length),marker)&&d.subarray(off+marker.length,off+182).every(v=>!v),'Expected an unpaired L2 template.');
   validateProfile(g?.profile);
   // The L2 uses the D1001 hotspot name, passphrase and shared remote key only.
@@ -110,21 +110,28 @@ export function plan(board,old,target){
  const address=match?APP:0;
  return {mode:match?'update':'install',address,data:target.slice(address)};
 }
-// These tester builds are app-only updates. Never initialize a fresh filesystem for them.
-export async function planL2Beta(old,target){
+// Allow a clean install only for the standalone bridge. Remote needs an existing L2.
+export async function planL2(old,target,key){
  const action=plan('L2',old,target);
- check(action.mode!=='install','The beta needs a matching L2 Pro installation. Keep your backup and check the device guide.');
+ if(action.mode==='install'){
+  check(identify(old)!=='L2','Your L2 layout differs. Keep your backup and check the device guide before changing firmware.');
+  check(['L2pin','L2','L2stable'].includes(key),'Install the standalone bridge first and finish Meshtastic setup.');
+  return action;
+ }
  if(action.mode==='current')return action;
- for(const key of ['L2stable','L2','L2channels']){
-  const spec=images[key];
+ for(const id of ['L2pin','L2stable','L2','L2channels']){
+  const spec=images[id];
   if(await sha(old.subarray(APP,spec.len))===spec.appSHA)return action;
  }
- // A personalized remote image differs only inside its pairing record and checksum trailer.
- const spec=images.L2remote,off=spec.pairOffset;
- const fixed=new Uint8Array(spec.len-APP-162-33);
- fixed.set(old.subarray(APP,off+20));fixed.set(old.subarray(off+182,spec.len-33),off+20-APP);
- check(await sha(fixed)===spec.staticSHA,'Unknown L2 application. Start from the published v0.3.9 or v0.4.0 before trying this beta.');
- return action;
+ // Exclude only the per-device pairing record and the ESP checksum trailer.
+ for(const id of ['L2pinRemote','L2remote']){
+  const spec=images[id],off=spec.pairOffset;
+  if(old.length<spec.len)continue;
+  const fixed=new Uint8Array(spec.len-APP-162-33);
+  fixed.set(old.subarray(APP,off+20));fixed.set(old.subarray(off+182,spec.len-33),off+20-APP);
+  if(await sha(fixed)===spec.staticSHA)return {...action,removesRemote:!images[key].pairOffset};
+ }
+ throw Error('Unrecognized L2 application. Keep your backup and check the device guide.');
 }
 // A full L2 install initializes LittleFS. App updates never write this range.
 export async function fullL2(action,packed){

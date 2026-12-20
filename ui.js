@@ -1,6 +1,6 @@
-import {atlasProfile,validateProfile} from './profile.js?v=141';
-import {boards} from './catalog.js?v=141';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2Beta,newGroup,importGroup,saveLocal,check} from './engine.js?v=141';
+import {atlasProfile,validateProfile} from './profile.js?v=151';
+import {boards} from './catalog.js?v=151';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=151';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -17,9 +17,9 @@ const visible=(id,on)=>$(id).hidden=!on;
 let board='L2',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
 const dLive=()=>board==='D1001'&&$('drelease').value==='live';
 let profile=null, profileFor='';
-const l2remote=()=>!recover&&board==='L2'&&$('release').value==='L2remote';
-const l2beta=()=>l2remote()||(!recover&&board==='L2'&&$('release').value==='L2channels');
-const l2version=()=>({L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels beta',L2remote:'0.4.2R D1001 beta'})[$('release').value];
+const l2remote=()=>!recover&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
+const channelsBuild=()=>!recover&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
+const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
 const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
@@ -38,20 +38,20 @@ function pairInfo(){
 }
 function choose(k,scroll=false){
  board=k;source=null;
- if($('simpleLink'))$('simpleLink').href='./#'+(l2remote()?'L2-remote':l2beta()?'L2-channels':k);
+ if($('simpleLink'))$('simpleLink').href='./#'+(l2remote()?'L2-remote':channelsBuild()?'L2-channels':k);
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
  txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
  if((!command()&&!l2remote())||profileFor!==k){profile=null;profileFor=''}
- visible('provision',command()||l2remote());visible('betaHelp',l2beta());
- txt('profileTitle',l2remote()?'D1001 Remote · beta':'Connection profile');
+ visible('provision',command()||l2remote());visible('betaHelp',!recover&&k==='L2'&&$('release').value.startsWith('L2pin'));
+ txt('profileTitle',l2remote()?'D1001 Remote':'Connection profile');
  txt('profileLabel',l2remote()?'Load D1001.nxprofile':'Load profile or Nano key');
- txt('profileHint',l2remote()?'Only pairing settings go on the L2. Keep Meshtastic Wi-Fi off.':'For L2 Remote, use the same setup profile on the L2 Pro v0.4.2R beta. Files stay on your computer.');
+ txt('profileHint',l2remote()?'Only pairing settings go on the L2. Keep Meshtastic Wi-Fi off.':'For L2 Remote, use the same setup profile on the L2 Pro v0.4.3R. Files stay on your computer.');
  txt('profileState',profile?(l2remote()?'D1001 profile loaded. Verify it matches your display.':validateProfile(profile)):l2remote()?'Load the same private/D1001.nxprofile used for Command Center v0.3.0. A Nano key alone cannot pair this remote.':'Choose your Nano .nxkey for Atlas only, or a D1001.nxprofile from the setup kit for other connections.');
- txt('betaText',l2remote()?'Open L2 Remote on the display. On the L2, tap Channels → D1001 to allow controls.':'Tap Channels on Home to select both radios. This build runs without the D1001.');
+ txt('betaText','Tap or hold the arrows in Channels → BLE nodes → PIN, then choose Use PIN. '+(l2remote()?'Open L2 Remote on the display. On the L2, tap Channels → D1001 to allow controls.':'Tap Channels on Home to select both radios. This build runs without the D1001.'));
  visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
  $('manual').href='./docs.html#'+((command()||dLive())&&!recover?'d-live':chapters[k]);
  txt('fixedversion','Firmware v'+v+(k==='D1001'?' · Auto-select P4 revision':''));
- const lead=k==='D1001'?(recover?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?(l2beta()?'Update only. Start with Mesh Nexus v0.3.9 or v0.4.0. ':''):what+' ';
+ const lead=k==='D1001'?(recover?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?((l2remote()||$('release').value==='L2channels')?'Update only. Install the standalone bridge first on a new L2. ':''):what+' ';
  txt('boot',lead+boot);
  txt('error','');txt('load','Choose backup');
  txt('physical','I verified the '+name+' model and unplugged other radios.');
@@ -136,7 +136,7 @@ async function start(){
   }
   show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
-  if(!recover)action=l2beta()?await planL2Beta(old,target):plan(board,old,target);
+  if(!recover)action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
   if(action.mode==='current')return await finish('Already installed','The selected firmware and settings match. No changes made. Reset if needed.');
   backup=await snapshot(dev,old);
@@ -152,7 +152,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   txt('saved','Backup verified · '+file.name);
   const m=action.mode;
-  const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
+  const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
   phrase=m.toUpperCase()+' '+board.toUpperCase();
   show('Review '+m,notice[m]+(l2remote()?' This pairs the L2 to the selected D1001. Remote controls start locked.':command()?' This replaces your profile with '+validateProfile(profile)+'.':paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
   $('phrase').value='';$('write').disabled=true;txt('prompt','Type '+phrase+' to proceed.');
@@ -166,7 +166,7 @@ async function commit(){
  show('Writing and verifying','Keep power connected. Leave this tab open until verification completes.',[],true);
  try{
   await write(dev,action,rate);
-  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':l2remote()?'On the display open Connections → L2 Remote. On the L2, check Channels → BLE nodes, then Channels → D1001 → Allow remote controls.':l2beta()?'Tap Channels → BLE nodes, verify both channel numbers and confirm Enable bridge.':command()?'Choose a connection. For Nano, switch off the Tab5, tap Nexus GO Atlas and check for NANO LIVE.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
+  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':l2remote()?'On the display open Connections → L2 Remote. On the L2, check Channels → BLE nodes, then Channels → D1001 → Allow remote controls.':channelsBuild()?'Tap Channels → BLE nodes, verify both channel numbers and confirm Enable bridge.':command()?'Choose a connection. For Nano, switch off the Tab5, tap Nexus GO Atlas and check for NANO LIVE.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
  }catch(e){await finish('Verification incomplete','Keep your original backup. Re-enter boot mode to retry or restore.');error(e)}
 }
 function back(){
@@ -188,11 +188,11 @@ for(const b of $('filters').children)b.onclick=()=>{
 for(const k of order){
  const [name,v,chip]=boards[k];
  const b=document.createElement('button');b.className='card';b.dataset.k=k;
- b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+(k==='D1001'?'command.png':k+'.svg')+'" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+(k==='L2'?' · Remote beta available':'')+'</span>';
- b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':l2beta()?'L2-channels':k;history.replaceState(null,'','#'+last)};
+ b.innerHTML='<span class="row"><span class="tag">'+info[k][0]+'</span><i class="tick" data-i="check"></i></span><span class="art"><img src="./art/'+(k==='D1001'?'command.png':k+'.svg')+'" alt=""></span><b>'+name+'</b><span class="sub">'+chip+' <span></span> v'+v+(k==='L2'?' · D1001 Remote available':'')+'</span>';
+ b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':k;history.replaceState(null,'','#'+last)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.3.9 / v0.4.1 and v0.4.2R beta':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R · Earlier versions available':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);
@@ -215,7 +215,7 @@ if(!supported)txt('starttext','USB requirements');
 $('drelease').onchange=()=>choose('D1001');
 $('release').onchange=()=>{
  choose('L2');
- last=l2remote()?'L2-remote':l2beta()?'L2-channels':'L2';
+ last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':'L2';
  history.replaceState(null,'','#'+last);
 };
 let last='';
@@ -230,7 +230,7 @@ function route(){
  txt('subtitle',apps?'Download the Mesh Nexus bridge or connect legacy Nexus GO devices.':guide?'Choose compatible hardware, pair your devices, and recover a backup.':'Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.');
  if(flash){
   if(h==='L2'){
-   $('release').value=anchor==='L2-remote'?'L2remote':anchor==='L2-channels'?'L2channels':'L2';
+   $('release').value=anchor==='L2-remote'?'L2pinRemote':'L2pin';
    recover=false;$('restore').setAttribute('aria-pressed',false);$('install').setAttribute('aria-pressed',true);
   }
   back();selectFilter('All',order.includes(h)?h:board);

@@ -21,7 +21,7 @@ export function validateProfile(data){
  requireField([desktop,pi,mt,mc].every(privateIP)&&((!mt&&!mc)||(mt&&mc&&mt!==mc)));
  requireField(ssid?enc.encode(psk).length>=8:!(psk||desktop||pi||mt||mc));
  requireField(nano?/^NX-[0-9a-f]{8}$/.test(nano)&&/^[0-9a-f]{32}$/.test(pass):!pass);
- return [mt&&'Standalone',desktop&&'Desktop',pi&&'Pi',nano&&('Atlas '+nano.slice(3))].filter(Boolean).join(' · ')||'L2 Remote · use v0.4.2R beta';
+ return [mt&&'Standalone',desktop&&'Desktop',pi&&'Pi',nano&&('Atlas '+nano.slice(3))].filter(Boolean).join(' · ')||'L2 Remote · use v0.4.3R';
 }
 export function atlasProfile(group){
  const data=new Uint8Array(388);

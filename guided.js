@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=141';
+import {boards,images} from './catalog.js?v=151';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=141';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2Beta,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=141';
+import {validateProfile,atlasProfile} from './profile.js?v=151';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=151';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -29,24 +29,22 @@ const devices={
  'Use a spare receiver. This replaces the existing radio firmware. Keep your MeshCore and Meshtastic gateways unplugged. Fit the antenna, connect USB, hold BOOT, tap RESET and release BOOT.',
  'Repeat BOOT and RESET with a data cable connected to the XIAO.']
 };
-const routes={'L2-remote':'remote','L2-channels':'channels','D1001-remote':'display','D1001-atlas':'atlas'};
+const routes={'L2-remote':'remote','L2-channels':'bridge','D1001-remote':'display','D1001-atlas':'atlas'};
 const options={
  L2:[
-  ['bridge','Bridge two radios','Use the L2 Pro with your MeshCore companion.','v0.4.0 beta'],
-  ['remote','Connect to a D1001','Control the bridge from your reTerminal.','v0.4.2R beta'],
-  ['channels','Try the new Channels screen','Use the new layout without a remote display.','v0.4.1 beta']
+  ['bridge','Bridge two radios','Use the L2 Pro with a MeshCore companion. Includes Channels and PIN arrows.','v0.4.3'],
+  ['remote','Connect to a D1001','Keep the same bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  D1001:[
-  ['display','Control an L2 Pro','Pair the display and L2 using one file.','Remote beta'],
+  ['display','Control an L2 Pro','Pair the display and L2 using one file.','L2 Remote'],
   ['atlas','Display Nano Vision data','Use your recorder’s existing pairing key.','Atlas'],
   ['profile','Connect to a computer, Pi or two radios','Use a Command Center setup profile.','v0.3.0'],
   ['demo','Try the offline demo','Explore the screen without connecting radios.','v0.1.1']
  ]
 };
 const complete={
- bridge:'Check the region in MT UI. Open Link → BLE nodes and select your MeshCore companion. Verify both channels before enabling the bridge.',
- remote:'On the D1001, open Connections → L2 Remote. On the L2, verify Channels → BLE nodes and both channels. Then tap Channels → D1001 → Allow remote controls.',
- channels:'Tap Channels on the home screen. Select your companion in BLE nodes. Use − and + to match both radios before enabling the bridge.',
+ bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
+ remote:'On the L2, pair your companion under Channels → BLE nodes → PIN. On the D1001, open Connections → L2 Remote. Check both channels, then tap Channels → D1001 → Allow remote controls on the L2.',
  display:'Choose Connections → L2 Remote on the D1001. On the paired L2, open Channels → D1001 and allow controls when ready.',
  profile:'On the D1001, select the connection you configured in the setup kit. Verify both channels before enabling the bridge.',
  atlas:'Turn off the Tab5 if it is connected to the same Nano. Start Nano Vision and tap Nexus GO Atlas on the D1001. Look for NANO LIVE.',
@@ -65,12 +63,11 @@ const fileTypes={
 };
 let board='',goal='',profile=null,group=null,fileName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
 const remote=()=>['remote','display'].includes(goal);
-const beta=()=>['remote','channels'].includes(goal);
 const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:['Deck','Lab','Nano','Tab'].includes(board)?'group':'';
-const key=()=>board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2remote':goal==='channels'?'L2channels':board;
+const key=()=>board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':board;
 const version=()=>goal==='demo'?'0.1.1':board==='D1001'?'0.3.0':images[key()]?.version||boards[board][1];
 const routeName=()=>Object.keys(routes).find(k=>routes[k]===goal)||board||'flasher';
-const offline='<a href="./apps/Mesh-Nexus-L2-Pro-D1001-v0.4.2R-Offline.zip" download>Offline updater &amp; recovery</a>';
+const offline='<a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip" download>Offline updater</a>';
 function setBusy(v){
  busy=v;
  document.dispatchEvent(new CustomEvent('nexus-busy',{detail:v}));
@@ -143,8 +140,8 @@ function drawSetup(){
   $('boot').open=false;
   text('connectTitle','Connect your '+d[0]);
   pairing();
-  show('prepNote',beta()||goal==='display'||goal==='bridge');
-  $('prepNote').innerHTML=beta()?'Update only. Start with Mesh Nexus v0.3.9 or v0.4.0 on the L2.'+(goal==='remote'?' Keep Meshtastic Wi-Fi off.':'')+' '+offline:goal==='display'?'Requires the L2 Pro remote beta. Only the display is flashed in this step.':goal==='bridge'?'This version uses Link. If you already use Channels or D1001 Remote, choose that setup to keep those features.':'';
+  show('prepNote',board==='L2'||goal==='display');
+  $('prepNote').innerHTML=goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
   if(!supported){show('prepare',false);show('fileActions',false)}
  }else show('prepNote',false);
  focus('model');
@@ -250,14 +247,14 @@ async function start(){
   const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k);
   update('Reading your device','Keep USB connected and this tab open. This can take a few minutes.',['meter']);
   const old=await readAll(device,rate);
-  action=beta()?await planL2Beta(old,target):plan(board,old,target);
+  action=board==='L2'?await planL2(old,target,k):plan(board,old,target);
   if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);
   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await firmware('L2fs'));
   backup=await snapshot(device,old);
   update('Save a backup','Save your current firmware to a new file. Keep it private. You can restore it on this device if needed.',['backup','cancel']);
  }catch(e){
   const cancel=e.name==='NotFoundError'||e.name==='AbortError';
-  if(beta()&&e.message.startsWith('The beta needs a matching'))return await finish('Install the bridge first','Nothing was written. Choose Change, select Bridge two radios and install v0.4.0. Finish Meshtastic setup before returning to this update.');
+  if(board==='L2'&&e.message.startsWith('Install the standalone bridge'))return await finish('Install the bridge first','Nothing was written. Choose Change, select Bridge two radios and install v0.4.3. Finish Meshtastic setup before returning to this update.');
   await finish(cancel?'No port selected':'Couldn’t prepare the install',cancel?'Nothing was written. Connect the board and choose its USB port when ready.':e.message+' Nothing was written.');
  }
 }
@@ -271,7 +268,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   text('saved','✓ Backup verified · '+file.name);show('saved',true);
   const full=action.mode==='install';
-  const notice=full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):'Only the application will be updated.';
+  const notice=full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
   const pairingInfo=remote()?' This pairs the device with your chosen profile. Remote controls start locked.':profile?' This replaces the current display profile with '+validateProfile(profile)+'.':group?' Wireless group '+group.id+' will be used.':'';
   update(full?'Review full installation':'Review update',notice+pairingInfo,['review','write','cancel']);
   phrase=full?'INSTALL '+board.toUpperCase():'';
