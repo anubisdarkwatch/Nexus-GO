@@ -1,2 +1,7 @@
-# Bridge engine prototype (host simulation)
-This isolated C++ module is not connected to the radio driver. The existing RX-only firmware is unchanged. It starts paused, requires explicit nonempty channel mappings, rejects messages outside the mapping, bounds the queue and duplicate cache, adds source attribution and rejects Nexus-marked traffic. A global five-second dispatch interval is a preliminary queue throttle, not a regulatory airtime compliance mechanism. No RF sending, decoding, CAD, dashboard or delivery acknowledgment is implemented here. Adapter must supply stable protocol message IDs and verified channel identity; text marker loop protection is not sufficient for arbitrary external gateways. No private messages should be forwarded. Test using g++ -std=c++17 -Wall -Wextra -Werror -Iinclude tests/bridge_test.cpp -o bridge_test && ./bridge_test.
+# Shared bridge engine
+
+The [Micro Bridge beta](../devices/micro-bridge/) uses this engine with an external Meshtastic TCP gateway and a dedicated MeshCore BLE companion. The root receiver firmware remains receive-only.
+
+The shared module starts paused, checks the two selected channel indices, bounds pending messages and duplicate history, adds attribution and rejects Nexus-marked traffic. Its five-second dispatch interval limits queue output. The radio operators are responsible for airtime and regional configuration. Use a single bridge per channel pair and verify delivery independently.
+
+Protocol filtering, connections and USB control live in the device adapter. See the [setup and tests](../devices/micro-bridge/README.md) before using the beta. The host tests exercise the engine without radio hardware.

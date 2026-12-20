@@ -4,6 +4,12 @@
 
 **Anubis Darkwatch · Portable Meshtastic and MeshCore monitoring**
 
+## XIAO S3 Micro Bridge v0.1.0-beta.1
+
+[Install beta](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) · [USB setup](https://anubisdarkwatch.github.io/Nexus-GO/micro.html) · [Source and tests](devices/micro-bridge/) · [Guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#micro)
+
+Use a spare bare 8 MB XIAO ESP32-S3 with an external Meshtastic TCP gateway and a dedicated MeshCore BLE companion. It reads the companion queue even while paused. Tanmatsu use requires its firmware to expose TCP 4403. Hardware tests are pending. The separate XIAO + Wio receiver stays receive-only.
+
 ## reTerminal D1001 Command Center v0.3.0
 
 [Flash the release](https://anubisdarkwatch.github.io/Nexus-GO/#D1001) · [Source and release notes](devices/reterminal-d1001/) · [Setup kit](https://anubisdarkwatch.github.io/Nexus-GO/apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip)
@@ -14,7 +20,7 @@ Use two Wi-Fi gateways for standalone bridging, a Pi or computer for remote oper
 
 **[Open the USB Web Flasher](https://anubisdarkwatch.github.io/Nexus-GO/)** · [Supported models and recovery](https://github.com/anubisdarkwatch/Nexus-GO/blob/gh-pages/README.md)
 
-Use desktop Chrome or Edge with a USB data cable. The [hardware directory](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) includes T-Deck Plus, W10 LAB, Nano Vision, early Tab5, reTerminal D1001, Wio Tracker L2 Pro and XIAO ESP32-S3 + Wio SX1262 B2B. Unplug gateway radios and save the backup before confirming a write. Physical flashing tests are pending.
+Use desktop Chrome or Edge with a USB data cable. The [hardware directory](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) includes T-Deck Plus, W10 LAB, Nano Vision, early Tab5, reTerminal D1001, Wio Tracker L2 Pro, bare XIAO S3 Micro Bridge and XIAO ESP32-S3 + Wio SX1262 B2B. Unplug gateway radios and save the backup before confirming a write. Physical flashing tests are pending.
 
 For a new wireless group, create **one** private `.nxkey` file and reuse it for the Deck, W10, Nano Vision and Tab5. Keep using your original desktop kit to preserve an existing lab pairing. Never post key files or device backups.
 

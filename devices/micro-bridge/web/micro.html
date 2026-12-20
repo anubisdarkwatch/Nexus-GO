@@ -1,0 +1,36 @@
+<!doctype html><html lang="en"><head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+<meta name="referrer" content="no-referrer"><title>Micro Bridge setup · Mesh Nexus</title>
+<link rel="stylesheet" href="./micro.css?v=160"><script defer src="./micro.js?v=160"></script></head>
+<body><main><header><b><img src="./logo.png" alt="">MESH NEXUS</b><a href="./#Micro">USB flasher</a></header>
+<span class="tag">XIAO ESP32-S3 / v0.1.0 beta 1</span><h1>Micro Bridge</h1>
+<p id="intro">Connect your Meshtastic radio over Wi-Fi and your MeshCore companion over Bluetooth. Plug only the flashed XIAO into your computer.</p>
+<section><div class="row"><h2>USB setup</h2><button class="primary" id="connect">Connect XIAO</button></div>
+<div id="status" role="status">Use desktop Chrome or Edge. Close any other serial tools.</div>
+<a id="link" hidden target="_blank" rel="noreferrer noopener">Open private dashboard ↗</a>
+<p id="security" hidden>Use only on a trusted network. The local dashboard uses HTTP. Keep its link private. Reconnect by USB for a new link after reboot.</p>
+<div id="error" role="alert"></div></section>
+<!--MONITOR-->
+<section id="editor" hidden>
+<h2>1 &nbsp; Meshtastic over Wi-Fi</h2>
+<p>Join both devices to the same trusted 2.4 GHz network. Your Meshtastic build must support TCP port 4403. Verify this first on a Tanmatsu. Use the radio’s local IP address.</p>
+<form id="form" autocomplete="off">
+<label>Network mode<select id="mode"><option value="home">Join existing Wi-Fi</option><option value="field">Create a field hotspot · experimental</option></select></label>
+<p id="field" hidden>Choose a new network name and password. After saving, join the Tanmatsu to this hotspot first. Verify its assigned IP. Wi-Fi and BLE can be less reliable in this mode.</p>
+<div class="grid setup">
+<label>Wi-Fi name<input id="ssid" required maxlength="32" autocapitalize="none" spellcheck="false"></label>
+<label>Wi-Fi password<input type="password" id="pass" required minlength="8" maxlength="63" autocomplete="new-password"></label>
+<label>Meshtastic IP<input id="ip" required placeholder="192.168.1.50" inputmode="decimal" pattern="[0-9.]+"></label>
+<label>MT channel index<input id="mtIndex" type="number" required min="0" max="7" value="0"></label></div>
+<h2 id="usbRow">2 &nbsp; MeshCore over BLE</h2>
+<p>Disconnect the companion from the phone app. Scanning pauses forwarding. Choose the radio by its address and enter its existing six-digit PIN.</p>
+<button type="button" id="scan">Scan for companions</button>
+<label>Bluetooth companion<select id="node" required><option value="">Scan first</option></select></label>
+<div class="grid setup"><label>Pairing PIN<input type="password" id="pin" required maxlength="6" pattern="[0-9]{6}" inputmode="numeric" autocomplete="new-password" placeholder="6 digits"></label>
+<label>MC channel index<input id="mcIndex" type="number" required min="0" max="63" value="0"></label></div>
+<p id="tip" role="status"></p>
+<p id="notice">Check both channels. Channel 0 can be public. The XIAO stores your credentials in flash and reads the companion’s pending queue, including while paused. Direct messages are discarded.</p>
+<button class="primary" id="save">Save and restart</button></form>
+<details><summary>Clear saved settings</summary><p>This clears the XIAO’s Micro Bridge settings and Bluetooth bonds. It leaves both radios unchanged.</p><button id="clear">Reset Micro Bridge</button></details>
+</section><footer>After setup, hold BOOT for 2.5 seconds to enable or pause when both radios are ready. The bridge starts paused.<nav><a href="./docs.html#micro">Setup and troubleshooting</a><a href="./#Micro">Back to flasher</a></nav></footer></main></body></html>
