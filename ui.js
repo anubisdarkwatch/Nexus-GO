@@ -1,10 +1,10 @@
-import {atlasProfile,validateProfile} from './profile.js?v=180';
-import {boards} from './catalog.js?v=180';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=180';
+import {atlasProfile,validateProfile} from './profile.js?v=181';
+import {boards} from './catalog.js?v=181';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=181';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
- Tanmatsu:['CONSOLE · BETA','16 MB P4 v0.1–1.x with Meshtastic C6. Standalone replaces the launcher and apps.','For the launcher app use the device guide. Standalone only. Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.','Restart normally. Use C for channels and M to write. W requires a wired MeshCore companion.'],
+ Tanmatsu:['CONSOLE · BETA','16 MB P4 v0.1–1.x with Meshtastic C6. Standalone replaces the launcher and apps.','For the launcher app use the device guide. Standalone only. Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.','Press the red × (F1) to switch between Nexus and Meshtastic. F2 shows nodes and F3 selects channels in chat. W requires a wired MeshCore companion.'],
  Universal:['BRIDGE · BETA','Generic ESP32-S3 with standard SPI flash • Meshtastic TCP and MeshCore BLE','Plug in only the bridge board. Hold BOOT, tap RESET or EN, release BOOT.','Open Universal Bridge USB setup to pair the two radios.'],
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],

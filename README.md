@@ -4,7 +4,7 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 27 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.8.0
+## USB Web Flasher v1.8.1
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
 
@@ -16,7 +16,7 @@ For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.gi
 
 | Device | Build | Notes |
 | --- | --- | --- |
-| [Tanmatsu](./#Tanmatsu) | 0.1.0-beta.1 | 16 MB early P4 with Meshtastic C6. Choose AppFS or standalone USB. |
+| [Tanmatsu](./#Tanmatsu) | 0.1.0-beta.2 | 16 MB early P4 with Meshtastic C6. Choose AppFS or standalone USB. |
 | [Universal Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) | 0.1.0-beta.1 | Generic ESP32-S3, standard SPI flash, automatic 4 / 8 / 16 MB selection |
 | [XIAO S3 Micro Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) | 0.1.0-beta.1 | Bare 8 MB board, external Meshtastic TCP and MeshCore BLE radios |
 | [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.3 Standalone or 0.4.3R D1001 Remote | 16 MB, Meshtastic ↔ MeshCore BLE |
@@ -35,11 +35,11 @@ The splash uses the Mesh Nexus Command Center logo, animation, Orbitron type, an
 
 Select the palette icon in the header to turn the startup intro on or off or choose a rain preset. Preferences stay in this browser. System reduced motion takes priority. USB work pauses the animated effects. The flasher version is separate from each firmware version.
 
-### Tanmatsu v0.1.0-beta.1
+### Tanmatsu v0.1.0-beta.2
 
 [Choose a startup mode](./#Tanmatsu) · [Guide](./docs.html#tanmatsu) · [Source and tests](https://github.com/anubisdarkwatch/Nexus-GO/tree/main/devices/tanmatsu)
 
-For a 16 MB ESP32-P4 v0.1–1.x with the C6 already configured for Meshtastic. Launcher users install the AppFS binary via BadgeLink. The separate standalone USB path replaces the P4 frontend and partitions after saving a verified backup. The optional MeshCore connection needs a dedicated 3.3 V UART companion. Hardware testing is pending.
+Press the top-row red × (F1) to switch between Nexus and the integrated Meshtastic view while bridging continues. F2 opens known nodes and F3 selects channels. For a 16 MB ESP32-P4 v0.1–1.x with the C6 already configured for Meshtastic. Launcher users install the AppFS binary via BadgeLink. The separate standalone USB path replaces the P4 frontend and partitions after saving a verified backup. The optional MeshCore connection needs a dedicated 3.3 V UART companion. Hardware testing is pending.
 
 ### ESP32-S3 Universal Bridge beta
 

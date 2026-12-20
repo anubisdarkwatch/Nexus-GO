@@ -116,7 +116,7 @@ export const boards={
  ],
  "Tanmatsu": [
   "Tanmatsu",
-  "0.1.0-beta.1",
+  "0.1.0-beta.2",
   "ESP32-P4",
   [
    16
@@ -335,10 +335,10 @@ export const images={
   "appSHA": "e7fd2d602012ec88c9a771741ee99d98fae25e5bb85c7a5897201d7aa3742f6f"
  },
  "Tanmatsu": {
-  "sha": "93e831309bea889f51b24e0017c547abb7cd24141ee44b245b3fb214bd4fd291",
-  "len": 497808,
+  "sha": "a41a866191a8e3a8abb83a5633882fe16984f8582abd08993610cc60c4d5e775",
+  "len": 505104,
   "slots": [],
-  "appSHA": "7746efacb95e9968a649a5276d81ab1d5f8ff351b7263387084e27371526b759",
-  "fullSHA": "38c4bf9145abfcc7fab5204aaf2b937543c4cc4d9dc95feeec84a166e4ba17c6"
+  "appSHA": "cd15fa286b35cd0397347a0ad4e091407d02ae73cb015cb975f2d322393dd5b6",
+  "fullSHA": "756a6f7ac4cfa83a94bead9befbc3dbc33a6fed4000081899fc04e5f557b5723"
  }
 };
