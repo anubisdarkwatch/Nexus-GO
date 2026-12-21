@@ -7,7 +7,7 @@ function menu(on){
  $('toggle').setAttribute('aria-expanded',on);
 }
 function read(){
- const key=location.hash.slice(1),i=Math.max(0,articles.findIndex(a=>a.id===key));
+ const key=location.hash.slice(1).toLowerCase(),i=Math.max(0,articles.findIndex(a=>a.id.toLowerCase()===key));
  menu(false);$('results').hidden=true;q.value='';
  articles.forEach((a,n)=>{a.hidden=n!==i;nav[n].toggleAttribute('aria-current',i===n);if(i===n)nav[n].setAttribute('aria-current','page')});
  document.title=articles[i].querySelector('h1').textContent+' | Mesh Nexus Field Guide';

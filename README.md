@@ -2,9 +2,9 @@
 
 [Open Mesh Nexus](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html) · [Hardware](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) · [Software](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#downloads) · [Developer guide](https://anubisdarkwatch.github.io/Nexus-GO/developer.html)
 
-The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 27 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
+The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 28 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.8.2
+## USB Web Flasher v1.8.3
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
 
@@ -68,7 +68,7 @@ After restart, verify the Meshtastic region, then open Channels → BLE nodes (L
 
 ### Elecrow ThinkNode M9 v0.4.0 (Beta)
 
-[Flash ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) · [Setup & keypad guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#m9)
+[Flash ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) · [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html#M9) · [Setup & keypad guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#m9) · [Quick-start notes](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html#m9guide)
 
 Standalone Meshtastic ↔ MeshCore BLE bridge ported from L2 Pro v0.4.0 for Elecrow’s ESP32-S3-R8 + LR1110 handheld. Connect over USB-C (install the WCH CH340 driver if no port appears) and save the verified 16 MB `.nxb` backup before writing so stock firmware can be restored via **Advanced & restore**. Navigate with **Arrows + Enter + Del**, type BLE pairing PIN digits (`0–9`) directly, press **Mute** for GPIO 9 piezo chimes, and **hold FM (Cancel)** to return to Mesh Nexus from native MT UI. Hardware testing is pending.
 

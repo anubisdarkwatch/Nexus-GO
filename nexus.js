@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=182';
+import { boards } from './catalog.js?v=183';
 
 const byId = id => document.getElementById(id);
 decorate();

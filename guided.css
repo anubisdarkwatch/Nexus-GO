@@ -16,18 +16,19 @@ main.wrap{flex:1;max-width:1120px;padding:26px 0 34px}
 #pickTitle{font-size:clamp(1.48rem,2.2vw,1.95rem);margin-bottom:20px;justify-content:center;letter-spacing:-.035em;text-align:center}
 #models{display:grid;grid-template-columns:repeat(12,minmax(0,1fr));gap:15px}
 #models a{position:relative;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:13px;padding:21px 9px 19px;border-radius:18px;grid-column:span 2;background:radial-gradient(ellipse at 50% 25%,#2f2632,transparent 69%),linear-gradient(155deg,#1a161e,#131217);border:1px solid #3b313c;box-shadow:inset 0 1px #ffffff06;text-align:center;transition:.18s}
-#models a:nth-child(-n+4){grid-column:span 3;text-align:left;flex-direction:row;justify-content:flex-start;gap:5%;padding:18px 4%;background:radial-gradient(ellipse at 15% 48%,#451d2b,transparent 69%),linear-gradient(155deg,#1e171e,#171319);border-color:#57313c}
+#models a:nth-child(-n+5){grid-column:span 4;text-align:left;flex-direction:row;justify-content:flex-start;gap:5%;padding:18px 4%;background:radial-gradient(ellipse at 15% 48%,#451d2b,transparent 69%),linear-gradient(155deg,#1e171e,#171319);border-color:#57313c}
+#models a:nth-child(4),#models a:nth-child(5){grid-column:span 6}
 #models a:hover,#models a:focus-visible,.option:hover{border-color:var(--accent);box-shadow:0 0 24px #fa244619;transform:translateY(-2px)}
 #models a .go{position:absolute;right:13px;top:6px}
 .go{font:1.4rem Face;color:var(--accent)}
-#models a:nth-child(-n+4) .go{top:calc(50% - 14px);right:4%}
+#models a:nth-child(-n+5) .go{top:calc(50% - 14px);right:4%}
 .photo{width:100%;height:109px;display:grid;place-items:center;position:relative}
 .photo:after{content:'';position:absolute;bottom:-3px;background:radial-gradient(ellipse,#b492a83b,transparent 70%);height:18%;width:80%;border-radius:50%}
 .photo img,.portrait img{max-width:100%;width:100%;height:inherit;object-fit:contain;position:relative;z-index:1;filter:drop-shadow(0 7px 6px #0009)}
-#models a:nth-child(-n+4) .photo{width:34%;height:122px;flex:none}
+#models a:nth-child(-n+5) .photo{width:34%;height:122px;flex:none}
 .name b,.name span{display:block}.name b{font-size:1.14rem;letter-spacing:-.024em}.name span{color:var(--muted);font-size:.875rem;margin-top:3px;font-weight:400}
-#models a:nth-child(-n+4) .name b{font-size:clamp(1rem,1.65vw,1.28rem)}
-#models a:nth-child(-n+4) .name{width:53%}
+#models a:nth-child(-n+5) .name b{font-size:clamp(1rem,1.65vw,1.28rem)}
+#models a:nth-child(-n+5) .name{width:53%}
 #bottom{display:flex;align-items:center;justify-content:space-between;margin:22px auto 0;font-size:.91rem;color:#ded4df}
 #bottom i{color:var(--accent)}#flow:not([hidden])+#bottom{max-width:740px}
 a:hover,.link:hover{color:white}
@@ -72,23 +73,23 @@ a:hover,.link:hover{color:white}
 :focus-visible{outline:3px solid #ff93a5;outline-offset:3px}[tabindex="-1"]:focus{outline:none}
 @media(max-width:950px){
  #models{gap:10px}#models a{padding:15px 4px}.name b{font-size:1rem}.name span{font-size:.78rem}
- #models a:nth-child(-n+4){padding:16px 3%;gap:3%}.photo{height:92px}#models a:nth-child(-n+4) .photo{height:93px}
- #models a:nth-child(-n+4) .name{width:55%}.name span{line-height:1.4}
+ #models a:nth-child(-n+5){padding:16px 3%;gap:3%}.photo{height:92px}#models a:nth-child(-n+5) .photo{height:93px}
+ #models a:nth-child(-n+5) .name{width:55%}.name span{line-height:1.4}
 }
 @media(min-width:761px) and (max-width:950px){
- #models a{grid-column:span 4}#models a:nth-child(-n+4){grid-column:span 6}
- #models a:nth-child(-n+4) .name b{font-size:1rem}
+ #models a{grid-column:span 4}#models a:nth-child(-n+5){grid-column:span 6}#models a:nth-child(5){grid-column:span 12}
+ #models a:nth-child(-n+5) .name b{font-size:1rem}
 }
 @media(min-width:571px) and (max-width:760px){
- #models a:last-child{grid-column:span 1}
+ #models a:last-child{grid-column:1/-1}
 }
 @media(max-width:760px){
  .top{height:auto}nav{height:42px;gap:22px}#steps{margin-bottom:18px}
- #models{grid-template-columns:repeat(2,minmax(0,1fr))}#models a,#models a:nth-child(-n+4){grid-column:span 1;padding:13px;flex-direction:row;text-align:left;gap:12px;justify-content:flex-start}
- #models a .photo,#models a:nth-child(-n+4) .photo{width:26%;height:78px;flex:none}
- #models a .name,#models a:nth-child(-n+4) .name{width:auto;margin-right:17px}
- #models a .go,#models a:nth-child(-n+4) .go{right:10px;top:calc(50% - 15px)}
- #models a:nth-child(-n+4) .name b{font-size:1rem}
+ #models{grid-template-columns:repeat(2,minmax(0,1fr))}#models a,#models a:nth-child(-n+5){grid-column:span 1;padding:13px;flex-direction:row;text-align:left;gap:12px;justify-content:flex-start}
+ #models a .photo,#models a:nth-child(-n+5) .photo{width:26%;height:78px;flex:none}
+ #models a .name,#models a:nth-child(-n+5) .name{width:auto;margin-right:17px}
+ #models a .go,#models a:nth-child(-n+5) .go{right:10px;top:calc(50% - 15px)}
+ #models a:nth-child(-n+5) .name b{font-size:1rem}
  #flow{padding:17px}#change{font-size:.83rem}
  #steps{gap:8px;font-size:.88rem}#steps li{gap:6px}#steps li+li:before{width:5vw;margin-right:2px}#steps span{width:24px;height:24px;font-size:.9rem}
  .hero .wrap{padding:18px 0}.hero h1{font-size:1.75rem}.hero h1 em{display:inline}
@@ -98,9 +99,9 @@ a:hover,.link:hover{color:white}
 @media(max-width:570px){
  .hero h1{max-width:none;font-size:clamp(1.15rem,5.3vw,1.7rem)}
  #models{display:flex;flex-direction:column;gap:9px}
- #models a,#models a:nth-child(-n+4){border-radius:13px;gap:15px;padding:9px 13px}
- #models a .photo,#models a:nth-child(-n+4) .photo{height:59px;width:68px}
- .name b,#models a:nth-child(-n+4) .name b{font-size:1.03rem}.name span{font-size:.82rem;margin-top:1px}
+ #models a,#models a:nth-child(-n+5){border-radius:13px;gap:15px;padding:9px 13px}
+ #models a .photo,#models a:nth-child(-n+5) .photo{height:59px;width:68px}
+ .name b,#models a:nth-child(-n+5) .name b{font-size:1.03rem}.name span{font-size:.82rem;margin-top:1px}
  .top{padding-top:7px}#pickTitle{font-size:1.22rem;margin-bottom:14px}
  main.wrap{padding:16px 0 24px}#identity{display:grid;grid-template-columns:62px 1fr;gap:6px 12px;padding-bottom:13px;margin-bottom:14px}
  #change{grid-column:2;margin:0}#variant{font-size:.83rem}.option{display:grid;grid-template-columns:1fr auto;gap:4px 10px;padding:12px}

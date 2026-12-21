@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=182';
+import {boards,images} from './catalog.js?v=183';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=182';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=182';
+import {validateProfile,atlasProfile} from './profile.js?v=183';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=183';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -13,15 +13,15 @@ const devices={
  M9:['Elecrow ThinkNode M9','Bridge Meshtastic and MeshCore · Beta','Elecrow · LR1110 + 37-key keypad · BLE MeshCore companion','m9',
  'Attach the antenna, power on the M9, and connect a USB-C data cable. Leave the MeshCore companion unplugged from USB. First boot may take ~30s to update LR1110 radio firmware.',
  'The M9 uses a WCH CH340 USB-serial chip that enters boot mode automatically. Install the CH340 driver if no port appears, close serial monitors, and retry with a data cable.'],
+ Tanmatsu:['Tanmatsu','F1 switches to Meshtastic · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
+ 'First install replaces the P4 interface, launcher and app partitions. A matching standalone beta 1 can update just the app. Keep your backup. Leave the C6 on Meshtastic. Fit the antenna and unplug CATT accessories.',
+ 'Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.'],
  Micro:['XIAO S3 Micro Bridge','Bridge two existing radios · Beta','Bare Seeed XIAO ESP32-S3 · 8 MB · No Wio','micro',
  'Connect only a spare bare XIAO. Keep both radios on their own firmware. You need Meshtastic Wi-Fi on port 4403 and a dedicated MeshCore Bluetooth companion.',
  'Hold BOOT, tap RESET, then release BOOT.'],
  Universal:['ESP32-S3 Universal Bridge','Auto-detect 4, 8 or 16 MB · Beta','Generic ESP32-S3 · Standard SPI flash · No PSRAM required','universal',
  'Connect only the spare S3 board. Use native USB or USB-to-UART. Leave both radios on their own firmware. The flasher selects the image after checking your board.',
  'Hold BOOT, tap RESET or EN, then release BOOT. Disconnect accessories from GPIO0, 19, 20, 43 and 44 before flashing.'],
- Tanmatsu:['Tanmatsu','F1 switches to Meshtastic · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
- 'First install replaces the P4 interface, launcher and app partitions. A matching standalone beta 1 can update just the app. Keep your backup. Leave the C6 on Meshtastic. Fit the antenna and unplug CATT accessories.',
- 'Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.'],
  D1001:['reTerminal D1001','Use a touchscreen dashboard','Seeed Studio · Command Center display','d-live',
  'Power on the D1001. Connect its P4 programming port to your computer.',
  'Check that the cable is plugged into the P4 programming port. Leave the C6 alone.'],
@@ -171,12 +171,16 @@ function drawSetup(){
 }
 function route(){
  if(busy){history.replaceState(null,'','#'+last);return}
- const h=location.hash.slice(1);
- if(['apps','keys','guide','compat'].includes(h)){location.replace('./advanced.html#'+h);return}
- board=Object.hasOwn(devices,h)?h:Object.hasOwn(routes,h)?h.split('-')[0]:'';
- goal=board?(Object.hasOwn(routes,h)?routes[h]:options[board]?'':board):'';
- last=h;resetFile();
- if(nextPair&&h===nextPair.hash){profile=nextPair.profile;fileName=nextPair.name}
+ const raw=location.hash.slice(1),low=raw.toLowerCase();
+ if(['apps','keys','guide','compat','m9guide'].includes(low)){location.replace('./advanced.html#'+low);return}
+ const devKey=Object.keys(devices).find(k=>k.toLowerCase()===low)||'';
+ const routeKey=Object.keys(routes).find(k=>k.toLowerCase()===low)||'';
+ board=devKey||(routeKey?routeKey.split('-')[0]:'');
+ goal=board?(routeKey?routes[routeKey]:options[board]?'':board):'';
+ const canon=routeKey||devKey||raw;
+ if(canon&&canon!==raw)history.replaceState(null,'','#'+canon);
+ last=canon;resetFile();
+ if(nextPair&&canon===nextPair.hash){profile=nextPair.profile;fileName=nextPair.name}
  nextPair=null;
  if(board)drawSetup();
  else{

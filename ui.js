@@ -1,6 +1,6 @@
-import {atlasProfile,validateProfile} from './profile.js?v=182';
-import {boards} from './catalog.js?v=182';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=182';
+import {atlasProfile,validateProfile} from './profile.js?v=183';
+import {boards} from './catalog.js?v=183';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=183';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -227,8 +227,12 @@ $('release').onchange=()=>{
 let last='';
 function route(){
  if(pending){history.replaceState(null,'','#'+last);return}
- const anchor=hash(),h=['L2-remote','L2-channels'].includes(anchor)?'L2':anchor,apps=h==='apps',guide=['guide','keys','compat'].includes(h),flash=!apps&&!guide;
- last=anchor;visible('apps',apps);visible('guide',guide);visible('station',flash);
+ const anchor=hash(),low=anchor.toLowerCase();
+ const l2Alias=low==='l2-remote'?'L2-remote':low==='l2-channels'?'L2-channels':'';
+ const boardHit=order.find(k=>k.toLowerCase()===low)||'';
+ const h=l2Alias?'L2':boardHit||low;
+ const apps=h==='apps',guide=['guide','keys','compat','m9guide'].includes(h),flash=!apps&&!guide;
+ last=l2Alias||boardHit||h;visible('apps',apps);visible('guide',guide);visible('station',flash);
  for(const [id,active] of [['navflash',flash],['navapps',apps],['navguide',guide]]){
   if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
  }
@@ -236,7 +240,7 @@ function route(){
  txt('subtitle',apps?'Download the Mesh Nexus bridge or connect legacy Nexus GO devices.':guide?'Choose compatible hardware, pair your devices, and recover a backup.':'Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.');
  if(flash){
   if(h==='L2'){
-   $('release').value=anchor==='L2-remote'?'L2pinRemote':'L2pin';
+   $('release').value=l2Alias==='L2-remote'?'L2pinRemote':'L2pin';
    recover=false;$('restore').setAttribute('aria-pressed',false);$('install').setAttribute('aria-pressed',true);
   }
   back();selectFilter('All',order.includes(h)?h:board);
