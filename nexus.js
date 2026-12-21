@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=181';
+import { boards } from './catalog.js?v=182';
 
 const byId = id => document.getElementById(id);
 decorate();
@@ -36,6 +36,7 @@ const devices = [
  ['Universal',1,'universal','ESP32-S3 Universal Bridge','Radio bridge · Beta','0.1.0-beta.1','Generic boards with two external radios. The flasher detects the capacity.'],
  ['Micro',1,'micro','XIAO S3 Micro Bridge','Radio bridge · Beta','0.1.0-beta.1','Bare XIAO with two external radios. Meshtastic over Wi-Fi and MeshCore over Bluetooth.'],
  ['L2',1,'l2','Wio Tracker L2 Pro','Portable bridge','0.4.3 Standalone · v0.4.3R Remote','Pair with a MeshCore BLE companion.'],
+ ['M9',1,'m9','Elecrow ThinkNode M9','Portable bridge · Beta','0.4.0 beta','LR1110 + 37-key physical keypad · Pair with a MeshCore BLE companion.'],
  ['Pi',1,'whisplay','Pi 5 + Whisplay Plus','USB bridge','0.6.0 preview 1','Touch display with two USB gateways.'],
  ['Deck',2,'deck','LILYGO T-Deck Plus','Receiver','0.7.0-dev','SX1262 · LongFast and adaptive modes.'],
  ['Lab',2,'w10','Meshnology W10 LAB','Receiver','0.4.0-atlas','E22-900MM22S · GPS route data.'],

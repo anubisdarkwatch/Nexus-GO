@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=181';
+import {validateProfile} from './profile.js?v=182';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=181';
+import {boards,images} from './catalog.js?v=182';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -162,12 +162,12 @@ export async function planL2(old,target,key){
  }
  throw Error('Unrecognized L2 application. Keep your backup and check the device guide.');
 }
-// A full L2 install initializes LittleFS. App updates never write this range.
-export async function fullL2(action,packed){
- check(action.mode==='install'&&action.address===0&&action.data.length<=0x650000&&identify(action.data)==='L2','Invalid L2 installation.');
- check(await sha(packed)===images.L2fs.sha,'L2 filesystem checksum failed.');
+// A full L2/M9 install initializes LittleFS. App updates never write this range.
+export async function fullL2(action,packed,board='L2',fsKey='L2fs'){
+ check(action.mode==='install'&&action.address===0&&action.data.length<=0x650000&&identify(action.data)===board,'Invalid '+board+' installation.');
+ check(await sha(packed)===images[fsKey].sha,board+' filesystem checksum failed.');
  const fs=unzlibSync(packed);
- check(fs.length===0x360000,'Unexpected L2 filesystem size.');
+ check(fs.length===0x360000,'Unexpected '+board+' filesystem size.');
  const data=new Uint8Array(0xff0000).fill(255);
  data.set(action.data);data.set(fs,0xc90000);
  return {...action,data};

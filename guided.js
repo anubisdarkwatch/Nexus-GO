@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=181';
+import {boards,images} from './catalog.js?v=182';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=181';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=181';
+import {validateProfile,atlasProfile} from './profile.js?v=182';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=182';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -10,6 +10,9 @@ const devices={
  L2:['Wio Tracker L2 Pro','Bridge Meshtastic and MeshCore','Seeed Studio · L2 Pro with a MeshCore Bluetooth companion','l2',
  'Attach the antenna. Plug the L2 Pro into your computer. Leave the MeshCore companion unplugged from USB.',
  'Hold USER/BOOT, tap RST, then release USER/BOOT.'],
+ M9:['Elecrow ThinkNode M9','Bridge Meshtastic and MeshCore · Beta','Elecrow · LR1110 + 37-key keypad · BLE MeshCore companion','m9',
+ 'Attach the antenna, power on the M9, and connect a USB-C data cable. Leave the MeshCore companion unplugged from USB. First boot may take ~30s to update LR1110 radio firmware.',
+ 'The M9 uses a WCH CH340 USB-serial chip that enters boot mode automatically. Install the CH340 driver if no port appears, close serial monitors, and retry with a data cable.'],
  Micro:['XIAO S3 Micro Bridge','Bridge two existing radios · Beta','Bare Seeed XIAO ESP32-S3 · 8 MB · No Wio','micro',
  'Connect only a spare bare XIAO. Keep both radios on their own firmware. You need Meshtastic Wi-Fi on port 4403 and a dedicated MeshCore Bluetooth companion.',
  'Hold BOOT, tap RESET, then release BOOT.'],
@@ -60,6 +63,7 @@ const complete={
  Universal:'Use USB setup below to pair both radios. Check the detected flash size there. Forwarding starts paused.',
  Micro:'Open USB setup below to pair both radios. Forwarding starts paused.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
+ M9:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), then L → BLE nodes to pair MeshCore and enable the bridge.',
  remote:'On the L2, pair your companion under Channels → BLE nodes → PIN. On the D1001, open Connections → L2 Remote. Check both channels, then tap Channels → D1001 → Allow remote controls on the L2.',
  display:'Choose Connections → L2 Remote on the D1001. On the paired L2, open Channels → D1001 and allow controls when ready.',
  profile:'On the D1001, select the connection you configured in the setup kit. Verify both channels before enabling the bridge.',
@@ -159,8 +163,8 @@ function drawSetup(){
   $('boot').open=false;
   text('connectTitle','Connect your '+d[0]);
   pairing();
-  show('prepNote',board==='Tanmatsu'||board==='Universal'||board==='Micro'||board==='L2'||goal==='display');
-  $('prepNote').innerHTML=board==='Tanmatsu'?'Beta · Hardware testing pending. <a href="./docs.html#tanmatsu">Check requirements and recovery</a>.':board==='Universal'?'Beta · Check the <a href="./docs.html#universal">pin and flash requirements</a>. Use a dedicated MeshCore companion. Already installed? <a href="./universal.html">Open USB setup →</a>':board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
+  show('prepNote',board==='Tanmatsu'||board==='Universal'||board==='Micro'||board==='L2'||board==='M9'||goal==='display');
+  $('prepNote').innerHTML=board==='Tanmatsu'?'Beta · Hardware testing pending. <a href="./docs.html#tanmatsu">Check requirements and recovery</a>.':board==='M9'?'Beta · Hardware testing pending. Always save the full 16 MB .nxb backup first so you can restore stock firmware. <a href="./docs.html#m9">Read the ThinkNode M9 keypad &amp; test guide →</a>':board==='Universal'?'Beta · Check the <a href="./docs.html#universal">pin and flash requirements</a>. Use a dedicated MeshCore companion. Already installed? <a href="./universal.html">Open USB setup →</a>':board==='Micro'?'Beta · Hardware testing pending. The companion queue is consumed even while paused. Already flashed? <a href="./micro.html">Open USB setup →</a>':goal==='remote'?'Update an existing L2 bridge. Keep Meshtastic Wi-Fi off. If your D1001 is already paired, reuse its profile. '+offline:goal==='display'?'Use v0.4.3R on the L2. Only the display is flashed in this step.':goal==='bridge'?'For D1001 controls, choose Connect to a D1001 instead. '+offline:'';
   if(!supported){show('prepare',false);show('fileActions',false)}
  }else show('prepNote',false);
  focus('model');
@@ -269,6 +273,7 @@ async function start(){
   action=board==='L2'?await planL2(old,target,k):plan(board,old,target);
   if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);
   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await firmware('L2fs'));
+  if(action.mode==='install'&&board==='M9')action=await fullL2(action,await firmware('M9fs'),'M9','M9fs');
   backup=await snapshot(device,old);
   update('Save a backup','Save your current firmware to a new file. Keep it private. You can restore it on this device if needed.',['backup','cancel']);
  }catch(e){
@@ -287,7 +292,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   text('saved','✓ Backup verified · '+file.name);show('saved',true);
   const full=action.mode==='install';
-  const notice=full&&board==='Tanmatsu'?'Replaces the P4 interface, launcher, app partitions and settings. Keep the verified backup to restore your old setup. The C6 radio stays unchanged.':full?'This replaces firmware, partitions and device settings.'+(board==='L2'?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
+  const notice=full&&board==='Tanmatsu'?'Replaces the P4 interface, launcher, app partitions and settings. Keep the verified backup to restore your old setup. The C6 radio stays unchanged.':full?'This replaces firmware, partitions and device settings.'+((board==='L2'||board==='M9')?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
   const pairingInfo=remote()?' This pairs the device with your chosen profile. Remote controls start locked.':profile?' This replaces the current display profile with '+validateProfile(profile)+'.':group?' Wireless group '+group.id+' will be used.':'';
   update(full?'Review full installation':'Review update',notice+pairingInfo,['review','write','cancel']);
   phrase=full?'INSTALL '+board.toUpperCase():'';

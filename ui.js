@@ -1,6 +1,6 @@
-import {atlasProfile,validateProfile} from './profile.js?v=181';
-import {boards} from './catalog.js?v=181';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=181';
+import {atlasProfile,validateProfile} from './profile.js?v=182';
+import {boards} from './catalog.js?v=182';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=182';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -8,6 +8,7 @@ const info={
  Universal:['BRIDGE · BETA','Generic ESP32-S3 with standard SPI flash • Meshtastic TCP and MeshCore BLE','Plug in only the bridge board. Hold BOOT, tap RESET or EN, release BOOT.','Open Universal Bridge USB setup to pair the two radios.'],
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
+ M9:['BRIDGE · BETA','Elecrow ThinkNode M9 • LR1110 • Meshtastic ↔ MeshCore BLE (physical keypad)','Attach the antenna, power on, and connect a USB-C data cable. Auto-boot uses the CH340 USB-serial chip (install WCH CH340 driver if no port appears).','Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), then L → BLE nodes to pair MeshCore.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
@@ -25,7 +26,7 @@ const channelsBuild=()=>!recover&&board==='L2'&&['L2pin','L2channels'].includes(
 const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
 const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
-const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
+const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function ready(){
  $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||((command()||l2remote())&&(!profile||profileFor!==board))||(recover&&!source)));
 }
@@ -53,7 +54,7 @@ function choose(k,scroll=false){
  txt('betaText','Tap or hold the arrows in Channels → BLE nodes → PIN, then choose Use PIN. '+(l2remote()?'Open L2 Remote on the display. On the L2, tap Channels → D1001 to allow controls.':'Tap Channels on Home to select both radios. This build runs without the D1001.'));
  visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
  $('manual').href='./docs.html#'+((command()||dLive())&&!recover?'d-live':chapters[k]);
- txt('fixedversion','Firmware v'+v+(k==='D1001'?' · Auto-select P4 revision':''));
+ txt('fixedversion','Firmware v'+v+(k==='M9'?' · Beta (hardware test)':k==='D1001'?' · Auto-select P4 revision':''));
  const lead=k==='D1001'?(recover?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?((l2remote()||$('release').value==='L2channels')?'Update only. Install the standalone bridge first on a new L2. ':''):what+' ';
  txt('boot',lead+boot);
  txt('error','');txt('load','Choose backup');
@@ -141,6 +142,7 @@ async function start(){
   const old=await readAll(dev,rate);
   if(!recover)action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
+  if(action.mode==='install'&&board==='M9')action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
   if(action.mode==='current')return await finish('Already installed','The selected firmware and settings match. No changes made. Reset if needed.');
   backup=await snapshot(dev,old);
   show('Save the current firmware','Choose a new private .nxb file. This includes the current settings and may contain credentials. The saved file is checked before you can write.',['save','cancel']);
@@ -155,7 +157,7 @@ async function save(){
   await saveLocal(file,backup);backup=null;
   txt('saved','Backup verified · '+file.name);
   const m=action.mode;
-  const notice={install:'Full installation replaces firmware, partitions and settings.'+(board==='L2'?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
+  const notice={install:'Full installation replaces firmware, partitions and settings.'+((board==='L2'||board==='M9')?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
   if(m==='install'&&board==='Tanmatsu')notice.install='This replaces the P4 launcher, apps, partitions and settings. Keep the verified backup. The C6 radio stays unchanged.';
   phrase=m.toUpperCase()+' '+board.toUpperCase();
   show('Review '+m,notice[m]+(l2remote()?' This pairs the L2 to the selected D1001. Remote controls start locked.':command()?' This replaces your profile with '+validateProfile(profile)+'.':paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
@@ -176,8 +178,8 @@ async function commit(){
 function back(){
  txt('error','');visible('setup',true);visible('job',false);busy(false);choose(board);
 }
-const order=['L2','Micro','Universal','Tanmatsu','Deck','Lab','Nano','Tab','Xiao','D1001'];
-const family=k=>['L2','D1001','Micro','Universal','Tanmatsu'].includes(k)?'Mesh Nexus':'Nexus GO';
+const order=['L2','M9','Micro','Universal','Tanmatsu','Deck','Lab','Nano','Tab','Xiao','D1001'];
+const family=k=>['L2','M9','D1001','Micro','Universal','Tanmatsu'].includes(k)?'Mesh Nexus':'Nexus GO';
 const hash=()=>location.hash.slice(1);
 function selectFilter(f,key){
  const keys=order.filter(k=>f==='All'||family(k)===f||k==='D1001');
@@ -196,7 +198,7 @@ for(const k of order){
  b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':k;history.replaceState(null,'','#'+last)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R · Earlier versions available':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R · Earlier versions available':k==='M9'?' beta':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);

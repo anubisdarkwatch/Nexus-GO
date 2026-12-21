@@ -10,7 +10,23 @@ export const boards={
    "[NEXUS MT]",
    "[NEXUS MC]",
    "BLE pairing",
-   "MeshCore v%u"
+   "MeshCore v%u",
+   "L2 PRO"
+  ]
+ ],
+ "M9": [
+  "ThinkNode M9",
+  "0.4.0",
+  "ESP32-S3",
+  [
+   16
+  ],
+  [
+   "[NEXUS MT]",
+   "[NEXUS MC]",
+   "BLE pairing",
+   "MeshCore v%u",
+   "THINKNODE M9"
   ]
  ],
  "Deck": [
@@ -224,6 +240,18 @@ export const images={
  },
  "L2fs": {
   "sha": "56beb8515cb386e1e68dca9603d408c4886ba0e2a5948387b32c7ea770dd91f4",
+  "len": 3538944,
+  "slots": []
+ },
+ "M9": {
+  "sha": "57f80d04f130f400da12ff604ee09d12f3566e8897b7455a48348a106dd2f528",
+  "len": 2634960,
+  "slots": [],
+  "version": "0.4.0",
+  "appSHA": "c497b10b5e7f2cbed791a1c91e61aa2c15c3c17776e8630e138bef5c47ff509f"
+ },
+ "M9fs": {
+  "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",
   "len": 3538944,
   "slots": []
  },
