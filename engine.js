@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=184';
+import {validateProfile} from './profile.js?v=190';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=184';
+import {boards,images} from './catalog.js?v=190';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -255,7 +255,7 @@ export async function probe(l,board){
  const size=mb*MB,key=variant(board,c.CHIP_NAME,rev,size);
  await l.checkCommand('set SPI parameters',0x0b,ints(0,size,65536,4096,256,65535));
  const speed=board==='M9'?' · '+l.baudrate+' baud':'';
- return {loader:l,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB'+speed+' · ID '+uid.slice(-5)};
+ return {loader:l,port:l.transport?.device||null,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB'+speed+' · ID '+uid.slice(-5)};
 }
 export async function connect(port,board){
  const transport=new Transport(port,false);
@@ -264,6 +264,73 @@ export async function connect(port,board){
   const loader=new ESPLoader({transport,baudrate,romBaudrate:115200,serialOptions:{bufferSize:262144},terminal:{clean(){},write(){},writeLine(){}}});
   return await probe(loader,board);
  }catch(e){try{await transport.disconnect()}catch{} throw e}
+}
+// Standard ESP-IDF bootloader_common_ota_select_crc (IEEE CRC32 of 4-byte ota_seq with 0xFFFFFFFF init).
+export function otaCrc(seq){
+ const b=[seq&255,(seq>>>8)&255,(seq>>>16)&255,(seq>>>24)&255];
+ let crc=0;
+ for(const x of b){
+  crc^=x;
+  for(let i=0;i<8;i++)crc=(crc&1)?((crc>>>1)^0xedb88320)>>>0:(crc>>>1);
+ }
+ return (~crc)>>>0;
+}
+// Inspect ESP32 partition table (0x8000) and otadata (0xe000) for Dual-Boot / active OTA slot status.
+export function inspectSlots(old){
+ const res={ota0:null,ota1:null,otadata:null,activeSlot:'ota_0',maxSeq:0,dualBoot:false,summary:''};
+ if(!old||old.length<0x10000)return res;
+ const view=dv(old);
+ for(let i=0x8000;i<0x8c00&&view.getUint16(i,true)===0x50aa;i+=32){
+  const type=old[i+2],sub=old[i+3],addr=view.getUint32(i+4,true),len=view.getUint32(i+8,true);
+  if(type===0&&sub===0x10){
+   const valid=addr+32<=old.length&&old[addr]===233;
+   res.ota0={address:addr,length:len,valid,model:valid&&addr===APP?identify(old):undefined};
+  }else if(type===0&&sub===0x11){
+   const valid=addr+32<=old.length&&old[addr]===233;
+   let model;
+   if(valid&&addr+APP<=old.length){
+    const slice=new Uint8Array(Math.min(len,0x2a0000)+APP);
+    slice.set(old.subarray(addr,Math.min(old.length,addr+slice.length-APP)),APP);
+    model=identify(slice);
+   }
+   res.ota1={address:addr,length:len,valid,model};
+  }else if(type===1&&sub===0){
+   res.otadata={address:addr,length:len};
+  }
+ }
+ const odAddr=res.otadata?.address??0xe000;
+ if(odAddr+8192<=old.length){
+  let bestSeq=0;
+  for(const off of [odAddr,odAddr+4096]){
+   const seq=view.getUint32(off,true),crc=view.getUint32(off+28,true);
+   if(seq>0&&seq<0xffffffff&&crc===otaCrc(seq)&&seq>bestSeq){
+    bestSeq=seq;res.activeSlot=(seq%2===1)?'ota_0':'ota_1';
+   }
+  }
+  res.maxSeq=bestSeq;
+ }
+ res.dualBoot=!!(res.ota0?.valid&&res.ota1?.valid);
+ if(res.dualBoot)res.summary='Dual-Boot detected · Active: '+(res.activeSlot==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)');
+ else if(res.ota0?.valid)res.summary='Single app · Active: Slot A (ota_0)';
+ return res;
+}
+// Build an 8 KB otadata image (0xe000) selecting 'ota_0' (Slot A) or 'ota_1' (Slot B) without touching app partitions.
+export function buildOtaData(old,targetSlot){
+ check(targetSlot==='ota_0'||targetSlot==='ota_1','Choose Slot A (ota_0) or Slot B (ota_1).');
+ const info=inspectSlots(old);
+ const target=targetSlot==='ota_0'?info.ota0:info.ota1;
+ check(target?.valid,'Target slot ('+targetSlot+') does not contain a valid ESP32 firmware image.');
+ const odAddr=info.otadata?.address??0xe000;
+ const out=new Uint8Array(8192).fill(255);
+ // Next sequence number strictly greater than current maxSeq with matching parity (odd => ota_0, even => ota_1).
+ let nextSeq=info.maxSeq+1;
+ const wantOdd=targetSlot==='ota_0';
+ if((nextSeq%2===1)!==wantOdd)nextSeq++;
+ const sector=nextSeq%2===1?0:4096;
+ const v=dv(out);
+ v.setUint32(sector,nextSeq,true);
+ v.setUint32(sector+28,otaCrc(nextSeq),true);
+ return {mode:'slot',address:odAddr,data:out,targetSlot,nextSeq};
 }
 export async function write(dev,action,progress){
  const l=dev.loader,{address,data}=action;
@@ -277,13 +344,13 @@ export async function write(dev,action,progress){
   }else segments=[{address,data}];
  }
  for(const r of erase)check(r.length>0&&r.address%4096===0&&r.length%4096===0&&r.address+r.length<=dev.size,'Invalid erase range.');
- for(const s of segments)check(s.data?.length&&s.address+s.data.length<=dev.size&&(action.mode==='restore'?s.address%4096===0:[0,APP,0xc90000].includes(s.address)),'Invalid flash range.');
- if(dev.board==='Tanmatsu'&&action.mode!=='restore'){
+ for(const s of segments)check(s.data?.length&&s.address+s.data.length<=dev.size&&(action.mode==='restore'||action.mode==='slot'?s.address%4096===0:[0,APP,0xc90000].includes(s.address)),'Invalid flash range.');
+ if(dev.board==='Tanmatsu'&&action.mode!=='restore'&&action.mode!=='slot'){
   check(dev.key===variant('Tanmatsu','ESP32-P4',dev.rev,dev.size),'Check the Tanmatsu board.');
   check((address===APP&&action.mode==='update')||(address===0&&action.mode==='install'),'Invalid Tanmatsu operation.');
   check(await sha(data)===(address===APP?images.Tanmatsu.appSHA:images.Tanmatsu.fullSHA),'Tanmatsu firmware checksum mismatch.');
  }
- if(dev.board==='Universal'&&action.mode!=='restore'){
+ if(dev.board==='Universal'&&action.mode!=='restore'&&action.mode!=='slot'){
   const app=address===APP;
   check(dev.key===variant('Universal','ESP32-S3',dev.rev,dev.size),'Device capacity changed.');
   if(app){
@@ -311,6 +378,52 @@ export async function write(dev,action,progress){
 }
 export async function close(dev){
  if(!dev)return;
- try{await dev.loader.after('hard_reset')}catch{}
+ try{
+  if(dev.board==='M9'&&dev.loader?.transport){
+   // Pulse EN via RTS on CH340K so battery-powered M9 units exit the flasher stub immediately.
+   const t=dev.loader.transport;
+   await t.setSignals(false,true);
+   await new Promise(r=>setTimeout(r,120));
+   await t.setSignals(false,false);
+  }else await dev.loader.after('hard_reset');
+ }catch{}
  try{await dev.loader.transport.disconnect()}catch{}
+}
+// Optional post-flash serial boot check (115200 baud) for UART-bridge boards like ThinkNode M9.
+export async function verifyBoot(port,board,timeoutMs=4500){
+ if(!port||typeof port.open!=='function')return {status:'skip',lines:[],summary:''};
+ let opened=false,reader=null,text='';
+ try{
+  await new Promise(r=>setTimeout(r,250));
+  await port.open({baudRate:115200});opened=true;
+  if(board==='M9'){
+   try{
+    await port.setSignals({dataTerminalReady:false,requestToSend:true});
+    await new Promise(r=>setTimeout(r,80));
+    await port.setSignals({dataTerminalReady:false,requestToSend:false});
+   }catch{}
+  }
+  const dec=new TextDecoder();
+  reader=port.readable.getReader();
+  const deadline=Date.now()+timeoutMs;
+  while(Date.now()<deadline&&text.length<8192){
+   const left=Math.max(50,deadline-Date.now());
+   const chunk=await Promise.race([reader.read(),new Promise(r=>setTimeout(()=>r({timeout:true}),left))]);
+   if(!chunk||chunk.timeout||chunk.done)break;
+   if(chunk.value)text+=dec.decode(chunk.value,{stream:true});
+   if(/Guru Meditation|Brownout detector|invalid header|flash read err/i.test(text))break;
+   if(/MESH NEXUS|Meshtastic|THINKNODE M9|L2 PRO|Do TFT init|LR11x0/i.test(text))break;
+  }
+ }catch{
+  return {status:'reenum',lines:[],summary:'USB port re-enumerated on reboot.'};
+ }finally{
+  try{if(reader){await reader.cancel();reader.releaseLock();}}catch{}
+  try{if(opened)await port.close();}catch{}
+ }
+ const lines=text.replace(/\r\n?/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean).slice(-24);
+ if(/Guru Meditation|Brownout detector|invalid header|flash read err/i.test(text))
+  return {status:'crash',lines,summary:'Boot warning detected in serial log. Capture a sanitized log in Diagnostics.'};
+ if(/MESH NEXUS|Meshtastic|THINKNODE M9|L2 PRO|Do TFT init|LR11x0|rst:0x|boot:0x/i.test(text))
+  return {status:'ok',lines,summary:'Boot verified over serial ('+lines.length+' log lines captured).'};
+ return {status:'silent',lines,summary:'No serial boot output yet. Press the physical Reset button or toggle the power switch.'};
 }

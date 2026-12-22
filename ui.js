@@ -1,6 +1,7 @@
-import {atlasProfile,validateProfile} from './profile.js?v=184';
-import {boards} from './catalog.js?v=184';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=184';
+import {atlasProfile,validateProfile} from './profile.js?v=190';
+import {boards} from './catalog.js?v=190';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=190';
+import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -18,17 +19,26 @@ const info={
 };
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
 const visible=(id,on)=>$(id).hidden=!on;
-let board='L2',recover=false,group=null,dev=null,action=null,source=null,backup=null,phrase='',pending=false,timer=null;
-const dLive=()=>board==='D1001'&&$('drelease').value==='live';
+let board='L2',opMode='install',group=null,dev=null,action=null,source=null,backup=null,backupName='',slotInfo=null,phrase='',pending=false,timer=null;
+const recover=()=>opMode==='restore';
+const slotMode=()=>opMode==='slot';
+const dLive=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='live';
 let profile=null, profileFor='';
-const l2remote=()=>!recover&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
-const channelsBuild=()=>!recover&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
+const l2remote=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
+const channelsBuild=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
 const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
-const command=()=>!recover&&board==='D1001'&&$('drelease').value==='command';
-const paired=()=>!recover&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
+const command=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='command';
+const paired=()=>!recover()&&!slotMode()&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
+function drawRecovery(){
+ const rec=pendingWrite(),el=$('recoveryBanner');
+ if(!el)return;
+ el.hidden=!rec;
+ if(!rec)return;
+ $('recoveryText').textContent='Interrupted '+rec.mode+' on '+rec.name+(rec.backupName?' (backup: '+rec.backupName+')':'')+'. Select Restore and load your .nxb backup to recover.';
+}
 function ready(){
- $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||((command()||l2remote())&&(!profile||profileFor!==board))||(recover&&!source)));
+ $('start').disabled=pending||(supported&&(!$('confirm').checked||(paired()&&!group)||((command()||l2remote())&&(!profile||profileFor!==board))||(recover()&&!source)));
 }
 function busy(value){
  pending=value;
@@ -41,33 +51,36 @@ function pairInfo(){
  $('pairtext').classList.toggle('ok',!!group);
 }
 function choose(k,scroll=false){
- board=k;source=null;visible('universalHelp',k==='Universal'&&!recover);visible('microHelp',k==='Micro'&&!recover);
+ board=k;source=null;visible('universalHelp',k==='Universal'&&opMode==='install');visible('microHelp',k==='Micro'&&opMode==='install');
  if($('simpleLink'))$('simpleLink').href='./#'+(l2remote()?'L2-remote':channelsBuild()?'L2-channels':k);
  const [name,v,chip,mb]=boards[k], [role,what,boot]=info[k];
- txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover?'Restore':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
+ txt('title',name);txt('spec',chip+'  ·  '+mb.join(' / ')+' MB  ·  '+(k==='D1001'?(recover()?'Restore':slotMode()?'Slot A/B':command()?'Command Center':dLive()?'Nano Live':'Offline demo'):role[0]+role.slice(1).toLowerCase()));
  if((!command()&&!l2remote())||profileFor!==k){profile=null;profileFor=''}
- visible('provision',command()||l2remote());visible('betaHelp',!recover&&k==='L2'&&$('release').value.startsWith('L2pin'));
+ visible('provision',command()||l2remote());visible('betaHelp',opMode==='install'&&k==='L2'&&$('release').value.startsWith('L2pin'));
  txt('profileTitle',l2remote()?'D1001 Remote':'Connection profile');
  txt('profileLabel',l2remote()?'Load D1001.nxprofile':'Load profile or Nano key');
  txt('profileHint',l2remote()?'Only pairing settings go on the L2. Keep Meshtastic Wi-Fi off.':'For L2 Remote, use the same setup profile on the L2 Pro v0.4.3R. Files stay on your computer.');
  txt('profileState',profile?(l2remote()?'D1001 profile loaded. Verify it matches your display.':validateProfile(profile)):l2remote()?'Load the same private/D1001.nxprofile used for Command Center v0.3.0. A Nano key alone cannot pair this remote.':'Choose your Nano .nxkey for Atlas only, or a D1001.nxprofile from the setup kit for other connections.');
  txt('betaText','Tap or hold the arrows in Channels → BLE nodes → PIN, then choose Use PIN. '+(l2remote()?'Open L2 Remote on the display. On the L2, tap Channels → D1001 to allow controls.':'Tap Channels on Home to select both radios. This build runs without the D1001.'));
- visible('installOptions',!recover);visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
- $('manual').href='./docs.html#'+((command()||dLive())&&!recover?'d-live':chapters[k]);
+ visible('installOptions',opMode==='install');visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
+ visible('slotBox',slotMode());
+ $('manual').href='./docs.html#'+((command()||dLive())&&opMode==='install'?'d-live':chapters[k]);
  txt('fixedversion','Firmware v'+v+(k==='M9'?' · Beta (hardware test)':k==='D1001'?' · Auto-select P4 revision':''));
- const lead=k==='D1001'?(recover?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?((l2remote()||$('release').value==='L2channels')?'Update only. Install the standalone bridge first on a new L2. ':''):what+' ';
+ const lead=slotMode()?'Switch the active ESP32 Dual-Boot OTA slot (Slot A / ota_0 ↔ Slot B / ota_1) without overwriting app partitions. ':k==='D1001'?(recover()?'':command()?'Loading a profile replaces previous connections. Save your backup and keep your original pairing files. ':dLive()?'Nano Vision v0.7.0 supports one display. Turn off the Tab5 and use the Nano’s group key. ':'Tested simulator. No live data or key required. '):k==='L2'?((l2remote()||$('release').value==='L2channels')?'Update only. Install the standalone bridge first on a new L2. ':''):what+' ';
  txt('boot',lead+boot);
  txt('error','');txt('load','Choose backup');
  txt('physical','I verified the '+name+' model and unplugged other radios.');
  for(const b of $('grid').children)b.setAttribute('aria-pressed',b.dataset.k===k);
  $('confirm').checked=false;
- visible('pair',paired());visible('restorefile',recover);pairInfo();ready();
+ visible('pair',paired());visible('restorefile',recover());pairInfo();ready();
  if(scroll&&innerWidth<761)$('summary').scrollIntoView({behavior:'smooth'});
 }
 function mode(value){
- recover=value;
- $('restore').setAttribute('aria-pressed',value);
- $('install').setAttribute('aria-pressed',!value);choose(board);
+ opMode=value;
+ $('install').setAttribute('aria-pressed',value==='install');
+ $('restore').setAttribute('aria-pressed',value==='restore');
+ if($('slotBtn'))$('slotBtn').setAttribute('aria-pressed',value==='slot');
+ choose(board);
 }
 function error(e){txt('error',e.name==='AbortError'||e.name==='NotFoundError'?'Selection cancelled.':e.message||String(e))}
 async function packed(key){
@@ -125,25 +138,33 @@ async function start(){
  if(!supported)return support();
  busy(true);txt('error','');txt('device','');txt('saved','');
  visible('setup',false);visible('job',true);
- txt('step',boards[board][0]+(recover?' • RESTORE':' • v'+(board==='L2'?l2version():command()?'0.3.0 Command Center':dLive()?'0.2.0 Nano Live':board==='D1001'?'0.1.1 demo':boards[board][1])));
+ txt('step',boards[board][0]+(recover()?' • RESTORE':slotMode()?' • SLOT '+($('slotTarget').value==='ota_0'?'A':'B'):' • v'+(board==='L2'?l2version():command()?'0.3.0 Command Center':dLive()?'0.2.0 Nano Live':board==='D1001'?'0.1.1 demo':boards[board][1])));
  show('Connect USB','Choose the boot port for the selected device.',[],true);
  try{
   const port=await navigator.serial.requestPort();
   show('Checking board','Checking chip, security state and flash size.',[],true);
   dev=await connect(port,board);txt('device',dev.description);
   let target;
-  if(recover){
+  if(recover()){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
-  }else{
+  }else if(!slotMode()){
    const key=board==='L2'?$('release').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
    target=await assemble(board,dev.rev,await packed(key),(command()||l2remote())?{profile}:group,key,dev.size);
   }
   show('Reading full flash',board==='M9'?'Reading 16 MB backup over CH340 USB-serial (about 4–7 minutes at 460800 baud). Keep USB connected and this tab in the foreground.':'Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
-  if(!recover)action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
-  if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
-  if(action.mode==='install'&&board==='M9')action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
-  if(action.mode==='current')return await finish('Already installed','The selected firmware and settings match. No changes made. Reset if needed.');
+  slotInfo=inspectSlots(old);
+  if(slotInfo.summary)txt('device',dev.description+' · '+slotInfo.summary);
+  if(slotMode()){
+   const want=$('slotTarget').value;
+   if(slotInfo.activeSlot===want)return await finish('Already active','The device is already set to boot '+(want==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)')+'. No changes made.');
+   action=buildOtaData(old,want);
+  }else if(!recover()){
+   action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
+   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
+   if(action.mode==='install'&&board==='M9')action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
+   if(action.mode==='current')return await finish('Already installed','The selected firmware and settings match. No changes made. Reset if needed.');
+  }
   backup=await snapshot(dev,old);
   show('Save the current firmware','Choose a new private .nxb file. This includes the current settings and may contain credentials. The saved file is checked before you can write.',['save','cancel']);
  }catch(e){await finish('No write attempted','If needed, reset in boot mode and try again.');error(e)}
@@ -154,10 +175,11 @@ async function save(){
   const file=await showSaveFilePicker({suggestedName:board+'-'+dev.uid.replace(/:/g,'').slice(-4)+'-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.nxb'});
   check(!source||!await file.isSameEntry(source),'Select a separate file for the current backup.');
   check(!(await file.getFile()).size,'Choose a new filename. Existing backups cannot be overwritten.');
-  await saveLocal(file,backup);backup=null;
+  await saveLocal(file,backup);backup=null;backupName=file.name;
   txt('saved','Backup verified · '+file.name);
   const m=action.mode;
-  const notice={install:'Full installation replaces firmware, partitions and settings.'+((board==='L2'||board==='M9')?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':''),update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.'};
+  const dualWarn=m==='install'&&slotInfo?.dualBoot?' Dual-Boot detected on this chip—a full install will replace both OTA slots and partition table.':'';
+  const notice={install:'Full installation replaces firmware, partitions and settings.'+((board==='L2'||board==='M9')?' This resets the Meshtastic filesystem and BLE pairing. Cancel if you expected an app update.':'')+dualWarn,update:action.removesRemote?'This removes D1001 remote controls. Cancel and select D1001 Remote to keep them.':'Only the application will be replaced.',restore:'All flash will be replaced from '+source?.name+'.',slot:'Only the 8 KB otadata boot selector will be updated to boot '+(action.targetSlot==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)')+'. App partitions stay untouched.'};
   if(m==='install'&&board==='Tanmatsu')notice.install='This replaces the P4 launcher, apps, partitions and settings. Keep the verified backup. The C6 radio stays unchanged.';
   phrase=m.toUpperCase()+' '+board.toUpperCase();
   show('Review '+m,notice[m]+(l2remote()?' This pairs the L2 to the selected D1001. Remote controls start locked.':command()?' This replaces your profile with '+validateProfile(profile)+'.':paired()?' Wireless pairing will use group '+group.id+'.':'')+' Confirm within five minutes.',['review','cancel']);
@@ -170,9 +192,20 @@ async function commit(){
  if($('review').hidden||$('write').disabled||$('phrase').value!==phrase||!action||backup||!dev)return;
  clearTimeout(timer);
  show('Writing and verifying','Keep power connected. Leave this tab open until verification completes.',[],true);
+ markWriteStart({board,name:boards[board][0],mode:action.mode,version:boards[board][1],backupName});
+ const port=dev.port;
  try{
   await write(dev,action,rate);
-  await finish('Write verified','Release boot controls and reset if needed. '+(recover?'Backup restored.':l2remote()?'On the display open Connections → L2 Remote. On the L2, check Channels → BLE nodes, then Channels → D1001 → Allow remote controls.':channelsBuild()?'Tap Channels → BLE nodes, verify both channel numbers and confirm Enable bridge.':command()?'Choose a connection. For Nano, switch off the Tab5, tap Nexus GO Atlas and check for NANO LIVE.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3]));
+  clearWriteMark();drawRecovery();
+  let bootNote='';
+  if(board==='M9'&&port){
+   show('Checking boot output…','Rebooting ThinkNode M9 and listening at 115200 baud.',[],true);
+   const current=dev;dev=null;
+   await close(current);
+   const boot=await verifyBoot(port,board);
+   if(boot.summary)bootNote=' '+boot.summary;
+  }
+  await finish('Write verified','Release boot controls and reset if needed. '+(recover()?'Backup restored.':slotMode()?'Boot slot switched to '+(action?.targetSlot==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)')+'.':l2remote()?'On the display open Connections → L2 Remote. On the L2, check Channels → BLE nodes, then Channels → D1001 → Allow remote controls.':channelsBuild()?'Tap Channels → BLE nodes, verify both channel numbers and confirm Enable bridge.':command()?'Choose a connection. For Nano, switch off the Tab5, tap Nexus GO Atlas and check for NANO LIVE.':dLive()?'Leave Tab5 off. Start the paired Nano and check for NANO LIVE. Hold a blank area for four seconds to recalibrate.':info[board][3])+bootNote);
  }catch(e){await finish('Verification incomplete','Keep your original backup. Re-enter boot mode to retry or restore.');error(e)}
 }
 function back(){
@@ -201,7 +234,9 @@ for(const k of order){
  row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R · Earlier versions available':k==='M9'?' beta':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
-$('install').onclick=()=>mode(false);$('restore').onclick=()=>mode(true);
+$('install').onclick=()=>mode('install');$('restore').onclick=()=>mode('restore');
+if($('slotBtn'))$('slotBtn').onclick=()=>mode('slot');
+if($('recoveryDismiss'))$('recoveryDismiss').onclick=()=>{clearWriteMark();drawRecovery()};
 $('confirm').onchange=ready;$('start').onclick=start;
 $('profileLoad').onclick=()=>fileTask('profile');
 $('create').onclick=()=>fileTask('new');$('open').onclick=()=>fileTask('key');$('load').onclick=()=>fileTask('restore');
@@ -241,7 +276,7 @@ function route(){
  if(flash){
   if(h==='L2'){
    $('release').value=l2Alias==='L2-remote'?'L2pinRemote':'L2pin';
-   recover=false;$('restore').setAttribute('aria-pressed',false);$('install').setAttribute('aria-pressed',true);
+   opMode='install';$('restore').setAttribute('aria-pressed',false);$('install').setAttribute('aria-pressed',true);if($('slotBtn'))$('slotBtn').setAttribute('aria-pressed',false);
   }
   back();selectFilter('All',order.includes(h)?h:board);
  }
@@ -253,5 +288,5 @@ function route(){
 }
 document.addEventListener('click',e=>{if(pending&&e.target.closest('a'))e.preventDefault()});
 window.addEventListener('hashchange',route);
-decorate();route();
+decorate();drawRecovery();route();
 

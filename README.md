@@ -1,12 +1,16 @@
 # Mesh Nexus + Nexus GO
 
-[Open Mesh Nexus](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html) · [Hardware](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) · [Software](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#downloads) · [Developer guide](https://anubisdarkwatch.github.io/Nexus-GO/developer.html)
+[Open Mesh Nexus](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html) · [Hardware](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#devices) · [Software](https://anubisdarkwatch.github.io/Nexus-GO/nexus.html#downloads) · [Diagnostics &amp; Log Scrubber](https://anubisdarkwatch.github.io/Nexus-GO/diagnostics.html) · [Developer guide](https://anubisdarkwatch.github.io/Nexus-GO/developer.html)
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 28 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.8.4
+## USB Web Flasher v1.9.0
 
-Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
+Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector, Dual-Boot OTA **Slot A/B** switching, and backup recovery.
+
+- **CH340 auto-reboot & post-flash boot check:** On ThinkNode M9, the flasher pulses hardware reset after writing and listens briefly at 115200 baud to confirm the firmware booted cleanly.
+- **Interrupted-write recovery:** If power or USB drops mid-flash, reopening the flasher shows a recovery banner linking straight to backup restore.
+- **Local Diagnostics & Log Scrubber:** [diagnostics.html](https://anubisdarkwatch.github.io/Nexus-GO/diagnostics.html) captures 115200-baud ESP32 boot logs over Web Serial and redacts messages, PINs, passwords, GPS coordinates, IPs, MACs, keys, and node IDs 100% locally (`connect-src 'none'`).
 
 For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.github.io/Nexus-GO/#L2-remote) and **Create a new pair**. Save one private .nxprofile, then use it on both devices. The second device can reuse it in the same tab. Load your existing profile to preserve pairing. For Atlas and LAN modes together, use the full D1001 setup kit.
 

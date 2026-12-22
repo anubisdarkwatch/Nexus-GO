@@ -1,7 +1,8 @@
-import {boards,images} from './catalog.js?v=184';
+import {boards,images} from './catalog.js?v=190';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=184';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=184';
+import {validateProfile,atlasProfile} from './profile.js?v=190';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=190';
+import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -81,7 +82,7 @@ const fileTypes={
  atlas:['Load the Nano Vision key','Choose the .nxkey file you used to set up the recorder. This installs Atlas only and replaces any other display profile.','Load Nano key'],
  profile:['Load your connection settings','Choose private/D1001.nxprofile from the Command Center setup kit.','Load D1001 profile']
 };
-let board='',goal='',profile=null,group=null,fileName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
+let board='',goal='',profile=null,group=null,fileName='',backupName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
 const remote=()=>['remote','display'].includes(goal);
 const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:['Deck','Lab','Nano','Tab'].includes(board)?'group':'';
 const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':board;
@@ -112,7 +113,14 @@ function showHelp(){
  text('reason',supported?'Your browser supports the USB connection and local file saving.':'You can browse on this device. You need a computer with USB access to install firmware.');
  $('support').showModal();
 }
-function resetFile(){group=profile=null;fileName=''}
+function drawRecovery(){
+ const rec=pendingWrite(),el=$('recoveryBanner');
+ if(!el)return;
+ el.hidden=!rec;
+ if(!rec)return;
+ $('recoveryText').textContent='An earlier '+rec.mode+' on '+rec.name+(rec.backupName?' (backup: '+rec.backupName+')':'')+' was interrupted before verification finished. Reconnect in boot mode to retry or restore your .nxb backup.';
+ $('recoveryLink').href='./advanced.html#'+rec.board;
+}
 function pairing(){
  const kind=fileKind(),loaded=!!fileName;
  show('pairStep',!!kind);show('prepare',!kind||loaded);
@@ -194,6 +202,7 @@ function remoteProfile(){
  p.set(enc.encode('NX3CONFIG-D1001'));p.set(enc.encode('NX-L2-'+random(4)),20);
  p.set(enc.encode(random(14)),53);p.set(enc.encode(random(32)),117);validateProfile(p);return p;
 }
+function resetFile(){group=profile=null;fileName=''}
 async function chooseFile(create){
  if(busy||!supported)return;
  const kind=fileKind();setBusy(true);text('problem','');
@@ -293,7 +302,7 @@ async function save(){
   const file=await showSaveFilePicker({suggestedName:board+'-'+device.uid.replace(/:/g,'').slice(-4)+'-'+new Date().toISOString().replace(/\D/g,'').slice(0,14)+'.nxb'});
   check(!(await file.getFile()).size,'Choose a new name. Your existing file was left untouched.');
   check(/\.nxb$/i.test(file.name),'Keep the .nxb extension so you can restore this backup.');
-  await saveLocal(file,backup);backup=null;
+  await saveLocal(file,backup);backup=null;backupName=file.name;
   text('saved','✓ Backup verified · '+file.name);show('saved',true);
   const full=action.mode==='install';
   const notice=full&&board==='Tanmatsu'?'Replaces the P4 interface, launcher, app partitions and settings. Keep the verified backup to restore your old setup. The C6 radio stays unchanged.':full?'This replaces firmware, partitions and device settings.'+((board==='L2'||board==='M9')?' It also resets Meshtastic files and Bluetooth pairings.':''):action.removesRemote?'This removes D1001 remote controls. Cancel and choose Connect to a D1001 to keep them.':'Only the application will be updated.';
@@ -312,9 +321,20 @@ function ready(){return !$('review').hidden&&!!device&&!!action&&!backup&&$('che
 async function commit(){
  if(!ready())return;
  clearTimeout(timer);update('Installing firmware','Leave USB connected until verification finishes.',['meter']);
+ markWriteStart({board,name:devices[board][0],mode:action.mode,version:version(),backupName});
+ const port=device.port;
  try{
   await write(device,action,rate);
-  await finish('Installation verified','Release any boot buttons. Restart if needed. '+complete[goal],true);
+  clearWriteMark();
+  let bootNote='';
+  if(board==='M9'&&port){
+   update('Verifying device boot…','Rebooting ThinkNode M9 and checking 115200-baud serial output.',['meter']);
+   const active=device;device=null;
+   await close(active);
+   const boot=await verifyBoot(port,board);
+   if(boot.summary)bootNote=' '+boot.summary;
+  }
+  await finish('Installation verified','Release any boot buttons. Restart if needed. '+complete[goal]+bootNote,true);
  }catch(e){await finish('Couldn’t verify the installation',e.message+' Keep your backup. Reconnect in boot mode to retry or restore it under Advanced & restore.')}
 }
 for(const [id,[name,role]] of Object.entries(devices)){
@@ -335,4 +355,5 @@ show('unsupported',!supported);
 window.addEventListener('beforeunload',e=>{if(busy){e.preventDefault();e.returnValue=true}});
 window.addEventListener('hashchange',route);
 document.addEventListener('click',e=>{if(busy&&e.target.closest('a'))e.preventDefault()});
-decorate();route();
+if($('recoveryDismiss'))$('recoveryDismiss').onclick=()=>{clearWriteMark();drawRecovery()};
+decorate();drawRecovery();route();

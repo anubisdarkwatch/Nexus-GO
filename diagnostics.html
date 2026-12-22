@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'; object-src 'none'">
+<meta name="referrer" content="no-referrer"><meta name="theme-color" content="#090a0d">
+<meta name="description" content="Capture ESP32 USB serial boot logs and scrub private keys, GPS coordinates, IPs and messages locally in your browser before sharing bug reports.">
+<title>Diagnostics &amp; Log Scrubber | Mesh Nexus</title>
+<link rel="icon" href="./logo.png">
+<link rel="stylesheet" href="./ui.css?v=190">
+<link rel="stylesheet" href="./diagnostics.css?v=190">
+<script type="module" src="./diagnostics.js?v=190"></script>
+</head>
+<body>
+<header><div class="wrap top">
+<a href="./nexus.html" class="brand" aria-label="Mesh Nexus home"><img src="./logo.png" alt=""><span>MESH <b>NEXUS</b></span></a>
+<nav aria-label="Main"><a href="./#flasher">Flasher</a><a href="./advanced.html">Advanced</a><a href="./docs.html">Guide</a><a href="./diagnostics.html" aria-current="page">Diagnostics</a></nav>
+</div></header>
+<div class="hero"><div class="wrap">
+<div class="kicker"><span></span> ANUBIS DARKWATCH</div>
+<h1>Boot Capture &amp; <em>Log Scrubber</em></h1>
+<p>Capture a 115200-baud ESP32 boot log over USB or paste any Mesh Nexus log below. All redaction happens locally in your browser—nothing is uploaded.</p>
+</div></div>
+<main class="wrap diag">
+<section class="panel" aria-labelledby="usbHeading">
+<div class="row">
+<div><h2 id="usbHeading">1 · Capture USB boot log</h2><p class="muted">Useful when a freshly flashed ThinkNode M9, L2 Pro, or ESP32 reboots to a blank screen or fails to start.</p></div>
+<span id="healthBadge" class="pill" hidden></span>
+</div>
+<div class="controls">
+<button id="capture" class="primary" type="button">Connect USB &amp; capture (12s)</button>
+<button id="stop" type="button" hidden>Stop capture</button>
+<label class="inlineCheck"><input id="pulseReset" type="checkbox" checked>Pulse reset (CH340 / ESP32 RTS)</label>
+</div>
+<p id="usbStatus" class="muted" role="status">Desktop Chrome or Edge required for Web Serial. Close other serial monitors and flasher tabs first.</p>
+</section>
+
+<section class="panel" aria-labelledby="scrubHeading">
+<div class="row">
+<div><h2 id="scrubHeading">2 · Local privacy scrubber</h2><p class="muted">Automatically redacts messages, Wi-Fi SSIDs/passwords, BLE PINs, GPS coordinates, IPs, MACs and hex/base64 keys, while replacing node IDs with traceable aliases (<code>!&lt;node1&gt;</code>).</p></div>
+</div>
+<div class="split">
+<div>
+<label for="rawLog"><strong>Raw log</strong> (paste here or capture above)</label>
+<textarea id="rawLog" rows="13" spellcheck="false" placeholder="Paste serial output, desktop bridge logs, or click Connect USB &amp; capture above…"></textarea>
+</div>
+<div>
+<label for="cleanLog"><strong>Sanitized report</strong> (safe to share in bug reports)</label>
+<textarea id="cleanLog" rows="13" readonly spellcheck="false" placeholder="Sanitized output appears here automatically…"></textarea>
+</div>
+</div>
+<div class="row barActions">
+<div id="redactionStats" class="muted">No redactions yet.</div>
+<div class="btnGroup">
+<button id="copyClean" class="primary" type="button" disabled>Copy sanitized report</button>
+<button id="downloadClean" type="button" disabled>Download .txt</button>
+<button id="clearAll" type="button">Clear</button>
+</div>
+</div>
+</section>
+
+<section class="panel" aria-labelledby="recoveryHeading">
+<h2 id="recoveryHeading">Blank screen or boot-loop recovery</h2>
+<ol class="steps">
+<li><strong>Power-cycle physically:</strong> On battery-powered CH340 devices like ThinkNode M9, unplug USB and toggle the physical power switch OFF → ON (or press the physical Reset pinhole).</li>
+<li><strong>Remove MicroSD cards:</strong> On ThinkNode M9, the SD card shares SPI pins with the display and LoRa radio—test booting once without an SD card inserted.</li>
+<li><strong>Check the captured log above:</strong> If you see <code>Guru Meditation</code>, <code>Brownout</code>, or <code>invalid header</code>, open <a href="./advanced.html">Advanced &amp; restore</a> and restore your original <code>.nxb</code> backup (or retry flashing).</li>
+</ol>
+</section>
+</main>
+<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.9.0</span><a href="./#flasher">Guided flasher</a><a href="./advanced.html">Advanced &amp; restore</a><a href="./docs.html#trouble">Troubleshooting</a></div></footer>
+</body>
+</html>
