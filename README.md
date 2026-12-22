@@ -4,7 +4,7 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 28 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.8.3
+## USB Web Flasher v1.8.4
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector and backup recovery.
 

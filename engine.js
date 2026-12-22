@@ -1,6 +1,6 @@
-import {validateProfile} from './profile.js?v=183';
+import {validateProfile} from './profile.js?v=184';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=183';
+import {boards,images} from './catalog.js?v=184';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -162,15 +162,15 @@ export async function planL2(old,target,key){
  }
  throw Error('Unrecognized L2 application. Keep your backup and check the device guide.');
 }
-// A full L2/M9 install initializes LittleFS. App updates never write this range.
+// A full L2/M9 install erases LittleFS and writes app + LittleFS header as separate segments (no 10.5 MB 0xFF gap).
 export async function fullL2(action,packed,board='L2',fsKey='L2fs'){
  check(action.mode==='install'&&action.address===0&&action.data.length<=0x650000&&identify(action.data)===board,'Invalid '+board+' installation.');
  check(await sha(packed)===images[fsKey].sha,board+' filesystem checksum failed.');
  const fs=unzlibSync(packed);
  check(fs.length===0x360000,'Unexpected '+board+' filesystem size.');
- const data=new Uint8Array(0xff0000).fill(255);
- data.set(action.data);data.set(fs,0xc90000);
- return {...action,data};
+ let end=fs.length;
+ while(end>4096&&fs.subarray(end-4096,end).every(v=>v===255))end-=4096;
+ return {...action,erase:[{address:0xc90000,length:0x360000}],segments:[{address:0,data:action.data},{address:0xc90000,data:fs.subarray(0,end)}]};
 }
 // One local snapshot, bound to the selected model and the chip's factory ID.
 export async function snapshot(dev,bytes){
@@ -216,11 +216,13 @@ export async function frame(t,n){
 export async function readAll(dev,progress){
  const {loader:l,size}=dev,t=l.transport;
  const buf=new Uint8Array(size);
- await l.checkCommand('read flash',0xd2,ints(0,size,4096,16));
+ // Limit in-flight packets on hardware UART bridges (CH340K on M9) to avoid FIFO overruns.
+ const inFlight=dev.board==='M9'?2:16;
+ await l.checkCommand('read flash',0xd2,ints(0,size,4096,inFlight));
  for(let off=0;off<size;off+=4096){
   buf.set(await frame(t,4096),off);
   await t.write(ints(off+4096));
-  if(off%65536===0)progress(off/size);
+  if(off%16384===0)progress(off/size);
  }
  const sum=await frame(t,16);
  check(equal(sum,md5(buf))&&!buf.every(x=>x===0),'Backup transfer verification failed.');
@@ -246,23 +248,36 @@ export async function probe(l,board){
  // The S3 inherits an ESP32-only revision getter. Use its own eFuse version fields above.
  c.getChipRevision=async()=>rev;
  await l.runStub();check(l.IS_STUB,'Flash helper failed to start.');
+ if(l.baudrate!==l.romBaudrate)await l.changeBaud();
  const capacity=await l.detectFlashSize();
  const mb=boards[board][3].find(n=>capacity===n+'MB');
  check(mb,'Unexpected flash size. Confirm the exact board variant.');
  const size=mb*MB,key=variant(board,c.CHIP_NAME,rev,size);
  await l.checkCommand('set SPI parameters',0x0b,ints(0,size,65536,4096,256,65535));
- return {loader:l,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB · ID '+uid.slice(-5)};
+ const speed=board==='M9'?' · '+l.baudrate+' baud':'';
+ return {loader:l,board,uid,rev,key,size,description:c.CHIP_NAME+' v'+Math.floor(rev/100)+'.'+rev%100+' · '+mb+' MB'+speed+' · ID '+uid.slice(-5)};
 }
 export async function connect(port,board){
  const transport=new Transport(port,false);
+ const baudrate=board==='M9'?460800:115200;
  try{
-  const loader=new ESPLoader({transport,baudrate:115200,romBaudrate:115200,serialOptions:{bufferSize:262144},terminal:{clean(){},write(){},writeLine(){}}});
+  const loader=new ESPLoader({transport,baudrate,romBaudrate:115200,serialOptions:{bufferSize:262144},terminal:{clean(){},write(){},writeLine(){}}});
   return await probe(loader,board);
  }catch(e){try{await transport.disconnect()}catch{} throw e}
 }
 export async function write(dev,action,progress){
  const l=dev.loader,{address,data}=action;
- check(data?.length&&address+data.length<=dev.size&&[0,APP].includes(address),'Invalid flash range.');
+ const erase=action.erase||[];
+ let segments=action.segments;
+ if(!segments){
+  if(action.mode==='restore'&&data?.length>524288){
+   // Split full restores into 512 KB chunks so large 0xFF runs never trigger esptool-js stub block timeouts.
+   segments=[];
+   for(let off=0;off<data.length;off+=524288)segments.push({address:address+off,data:data.subarray(off,Math.min(off+524288,data.length))});
+  }else segments=[{address,data}];
+ }
+ for(const r of erase)check(r.length>0&&r.address%4096===0&&r.length%4096===0&&r.address+r.length<=dev.size,'Invalid erase range.');
+ for(const s of segments)check(s.data?.length&&s.address+s.data.length<=dev.size&&(action.mode==='restore'?s.address%4096===0:[0,APP,0xc90000].includes(s.address)),'Invalid flash range.');
  if(dev.board==='Tanmatsu'&&action.mode!=='restore'){
   check(dev.key===variant('Tanmatsu','ESP32-P4',dev.rev,dev.size),'Check the Tanmatsu board.');
   check((address===APP&&action.mode==='update')||(address===0&&action.mode==='install'),'Invalid Tanmatsu operation.');
@@ -277,8 +292,22 @@ export async function write(dev,action,progress){
   check(await sha(data)===(app?images[dev.key].appSHA:images[dev.key].fullSHA),'Universal firmware checksum mismatch.');
  }
  check(await l.chip.readMac(l)===dev.uid,'Device changed. Stopping.');
- await l.writeFlash({fileArray:[{address,data}],flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,
-  reportProgress:(_,n,total)=>progress(n/total),calculateMD5Hash:bytes=>hex(md5(bytes))});
+ const eraseWeight=erase.length?0.06:0;
+ for(let i=0;i<erase.length;i++){
+  const r=erase[i];
+  progress(eraseWeight*(i/erase.length));
+  await l.checkCommand('erase region',0xd1,ints(r.address,r.length),0,0,l.timeoutPerMb(l.ERASE_REGION_TIMEOUT_PER_MB,r.length));
+  progress(eraseWeight*((i+1)/erase.length));
+ }
+ const totalBytes=segments.reduce((sum,s)=>sum+s.data.length,0);
+ const offsets=[];
+ for(let i=0,acc=0;i<segments.length;i++){offsets.push(acc);acc+=segments[i].data.length;}
+ await l.writeFlash({fileArray:segments,flashSize:'keep',flashMode:'keep',flashFreq:'keep',eraseAll:false,compress:true,
+  reportProgress:(idx,n,total)=>{
+   const frac=total?n/total:0;
+   progress(eraseWeight+(1-eraseWeight)*((offsets[idx]+segments[idx].data.length*frac)/totalBytes));
+  },calculateMD5Hash:bytes=>hex(md5(bytes))});
+ progress(1);
 }
 export async function close(dev){
  if(!dev)return;

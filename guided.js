@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=183';
+import {boards,images} from './catalog.js?v=184';
 import {decorate} from './graphics.js?v=130';
-import {validateProfile,atlasProfile} from './profile.js?v=183';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=183';
+import {validateProfile,atlasProfile} from './profile.js?v=184';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,check} from './engine.js?v=184';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
@@ -237,7 +237,7 @@ function update(title,message,controls=[]){
  for(const id of ['universalSetup','microSetup','meter','backup','review','write','cancel','retry','nextDevice','done'])show(id,controls.includes(id));
  $('meter').removeAttribute('value');text('readout','');text('problem','');
 }
-function rate(f){$('meter').value=f*100;text('readout',Math.floor(f*100)+'%')}
+function rate(f){const p=Math.max(0,Math.min(100,f*100));$('meter').value=p;text('readout',p>=100?'100%':p.toFixed(1)+'%')}
 async function firmware(k){
  const r=await fetch('./firmware/'+k+'.nx',{cache:'no-store'});
  check(r.ok,'Could not download the firmware. Check your connection and retry.');
@@ -272,7 +272,7 @@ async function start(){
   const k=key();
   text('variant',$('variant').textContent+' · '+device.description);
   const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k,device.size);
-  update('Reading your device','Keep USB connected and this tab open. This can take a few minutes.',['meter']);
+  update('Reading your device',board==='M9'?'Reading 16 MB backup over CH340 USB-serial. Keep USB connected and this tab in the foreground (about 4–7 minutes at 460800 baud).':'Keep USB connected and this tab open. This can take a few minutes.',['meter']);
   const old=await readAll(device,rate);
   action=board==='L2'?await planL2(old,target,k):plan(board,old,target);
   if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);

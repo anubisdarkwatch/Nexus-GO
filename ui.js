@@ -1,6 +1,6 @@
-import {atlasProfile,validateProfile} from './profile.js?v=183';
-import {boards} from './catalog.js?v=183';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=183';
+import {atlasProfile,validateProfile} from './profile.js?v=184';
+import {boards} from './catalog.js?v=184';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,newGroup,importGroup,saveLocal,check} from './engine.js?v=184';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
 const info={
@@ -138,7 +138,7 @@ async function start(){
    const key=board==='L2'?$('release').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
    target=await assemble(board,dev.rev,await packed(key),(command()||l2remote())?{profile}:group,key,dev.size);
   }
-  show('Reading full flash','Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
+  show('Reading full flash',board==='M9'?'Reading 16 MB backup over CH340 USB-serial (about 4–7 minutes at 460800 baud). Keep USB connected and this tab in the foreground.':'Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
   if(!recover)action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
