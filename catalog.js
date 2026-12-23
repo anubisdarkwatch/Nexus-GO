@@ -167,11 +167,11 @@ export const images={
   ]
  },
  "DeckAio": {
-  "sha": "fa20c29a9f08bc82bf808ffdeeac0cc92ae60dde0de24b99b7c3a9e368d933b1",
-  "len": 1202448,
+  "sha": "05acd1f3cc42383ef4feb0fdea22e2502f081079869e8e573e97f0541321f1b9",
+  "len": 1215904,
   "slots": [],
-  "version": "0.8.8-comm",
-  "appSHA": "30fcd5125f99f14c6750116a4f8c7fb43b84045b1cbe8bf93d43e52996200187"
+  "version": "0.8.9-comm",
+  "appSHA": "f37e50abeecff99448686fc260313e761c5387d22ae7293faa4f68fb709be920"
  },
  "Lab": {
   "sha": "b30a141df4f2a992223eb4bf74726b4d235f928db44d83ddc7ee90fa72f82030",
@@ -258,18 +258,18 @@ export const images={
   "appSHA": "7466c350f9cc7b0a5717bfc8b00f76a272ca5ee20049edabcba7818cbd13168c"
  },
  "M9aio": {
-  "sha": "937b2de00d65c5ded2ba84a2058ce8e27626c0e612809ab2e664b187ff1e2bd3",
-  "len": 1212192,
+  "sha": "4d1e0ead295e74d0a4768e6b2427d8d5727be3974ce3616fdd3ec06474f7596e",
+  "len": 1225216,
   "slots": [],
-  "version": "0.8.8-aio",
-  "appSHA": "c5ab89ac6cc6c659cd3cfdd485041e685c36e596e1405d18b12e25e89ad6ac19"
+  "version": "0.8.9-aio",
+  "appSHA": "a85b51eaf3d700cfed6a4b93a82acbe71acfa36324dadc668645c833ae096e7d"
  },
  "L2aio": {
-  "sha": "37344180a3bc6695b067cf718ed596de758e9bb9f6f8da3ee1e726d2d42132ce",
-  "len": 1203504,
+  "sha": "ad53fb98ef6c97785a6f5458a42ec262a89748a23acaec26e8550c653415dbab",
+  "len": 1216928,
   "slots": [],
-  "version": "0.8.8-aio",
-  "appSHA": "b5d18bd1dcafa63ab6549f8cbe951cc82b7d0d6413da71ebba2dd781a583bf7e"
+  "version": "0.8.9-aio",
+  "appSHA": "51ab9dd2b613fd2e5c83c227b0149b11d9928324c5d981d8bb627003a02d8828"
  },
  "M9fs": {
   "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",
