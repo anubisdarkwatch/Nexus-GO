@@ -1,6 +1,6 @@
-// Nexus GO T-Deck Plus Communicator v0.8.0
-// Standalone Single-Radio Dual-Protocol (Meshtastic LongFast + MeshCore US)
-// EDF CAD Scheduler + QWERTY Keyboard Compose/TX + Live Echo Confirmation + anubis-serial-v1
+// Nexus GO T-Deck Plus Communicator v0.8.1-comm
+// Anubis Darkwatch UI: Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
+// GT911 Touch + Trackball + QWERTY Compose, EDF CAD Scheduler, MT+MC TX/RX + Echo Verify
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -9,6 +9,7 @@
 #include <RadioLib.h>
 
 #include "tdeck_pins.h"
+#include "nexus_logo.h"
 #include "mesh_codec.h"
 #include "lora_phy.h"
 #include "rx_scheduler.h"
@@ -16,32 +17,43 @@
 using namespace nexus;
 using namespace nexus::codec;
 
-static constexpr const char* FW_VER = "0.8.0-comm";
+static constexpr const char* FW_VER = "0.8.1-comm";
 
-// ---------- Darkwatch Palette (RGB565) ----------
-static constexpr uint16_t C_BG     = 0x0841; // #0a080d obsidian
-static constexpr uint16_t C_CARD   = 0x10A3; // #14121b panel
-static constexpr uint16_t C_CARD2  = 0x18E4; // #1d1924 elevated
-static constexpr uint16_t C_LINE   = 0x4166; // #422c34 subtle border
-static constexpr uint16_t C_RED    = 0xF9A9; // #ff354d crimson
-static constexpr uint16_t C_RED_DK = 0x50A2; // #54141d crimson fill
-static constexpr uint16_t C_GOLD   = 0xFE6E; // #ffca76 gold
-static constexpr uint16_t C_MT     = 0x67B4; // #62f5a4 meshtastic mint
-static constexpr uint16_t C_MT_DK  = 0x0A25; // #0c442c dark mint
-static constexpr uint16_t C_MC     = 0xC51F; // #c4a0ff meshcore violet
-static constexpr uint16_t C_MC_DK  = 0x28E9; // #2d1c4d dark violet
-static constexpr uint16_t C_CYAN   = 0x5717; // #57e1be verified cyan
-static constexpr uint16_t C_TEXT   = 0xF7BE; // #f4f4f8 bright white
-static constexpr uint16_t C_MUTED  = 0x9CD5; // #9e9aa8 muted lavender-gray
+// ---------- Rich Anubis Darkwatch Palette (RGB565) ----------
+static constexpr uint16_t C_BG      = 0x0000; // pure pitch black
+static constexpr uint16_t C_CARD    = 0x0842; // #080810 deep obsidian
+static constexpr uint16_t C_CARD2   = 0x10A3; // #12121a elevated obsidian
+static constexpr uint16_t C_LINE    = 0x3105; // #302028 subtle crimson-slate divider
+static constexpr uint16_t C_RED     = 0xF927; // #ff243c neon crimson
+static constexpr uint16_t C_RED_HI  = 0xFB4B; // #ff685c highlight coral-red
+static constexpr uint16_t C_RED_DK  = 0x4842; // #480a10 deep crimson fill
+static constexpr uint16_t C_MAGENTA = 0xB891; // #ba128a darkwatch active tab magenta
+static constexpr uint16_t C_GOLD    = 0xFE4D; // #ffc868 warm gold
+static constexpr uint16_t C_MT      = 0x2FB3; // #2ef598 electric emerald mint
+static constexpr uint16_t C_MT_DK   = 0x01C3; // #043818 deep emerald glow
+static constexpr uint16_t C_MC      = 0x4C5F; // #4a8aff electric cobalt-cyan
+static constexpr uint16_t C_MC_VIO  = 0xB4BF; // #b496ff violet accent
+static constexpr uint16_t C_MC_DK   = 0x08C6; // #081834 deep cobalt glow
+static constexpr uint16_t C_CYAN    = 0x3EDF; // #3cd8ff bright cyan GO accent
+static constexpr uint16_t C_TEXT    = 0xFFFF; // crisp pure white
+static constexpr uint16_t C_SOFT    = 0xCE7A; // #cccccc soft silver
+static constexpr uint16_t C_MUTED   = 0x8432; // #848692 muted steel
 
 // ---------- Hardware Objects ----------
 static LGFX_TDeck tft;
+static LGFX_Sprite spr(&tft);
+static bool g_hasSprite = false;
+
 static Module loraMod(TDECK_LORA_CS, TDECK_LORA_DIO1, TDECK_LORA_RST, TDECK_LORA_BUSY, SPI);
 static SX1262 radio(&loraMod);
 static Preferences prefs;
 
 static volatile bool g_dio1Irq = false;
 static void IRAM_ATTR onDio1() { g_dio1Irq = true; }
+
+// GT911 Capacitive Touch
+static uint8_t g_gt911Addr = 0;
+static uint32_t g_lastTouchMs = 0;
 
 // ---------- Profiles (0 = MT LongFast, 1 = MC US) ----------
 struct RadioProfile {
@@ -75,7 +87,7 @@ enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 
 
 // ---------- Ring Buffers for Log & Inbox ----------
 struct LogEntry {
-  uint8_t net;      // 0=MT, 1=MC
+  uint8_t net;
   bool isTx;
   bool isDup;
   char type[8];
@@ -86,10 +98,10 @@ struct LogEntry {
 };
 
 struct InboxEntry {
-  uint8_t net;      // 0=MT, 1=MC
+  uint8_t net;
   bool isTx;
-  bool echoed;      // True when MT rebroadcast or MC repeater echo heard!
-  uint32_t pktId;   // For MT echo matching
+  bool echoed;
+  uint32_t pktId;
   uint32_t upSec;
   float rssi;
   float snr;
@@ -105,7 +117,6 @@ static int g_logHead = 0, g_logCount = 0;
 static InboxEntry g_inbox[MAX_INBOX];
 static int g_inboxHead = 0, g_inboxCount = 0;
 
-// Recent dedup cache (MT pktId or MC FNV-1a hash)
 struct DedupSlot { uint8_t net; uint32_t key; uint32_t ms; };
 static DedupSlot g_dedup[24];
 static int g_dedupIdx = 0;
@@ -117,10 +128,9 @@ static TxTarget g_target = TGT_MT;
 static Screen g_screen = SCR_HOME;
 
 static bool g_radioReady = false;
-static int8_t g_tunedProfile = -1; // -1=none, 0=MT, 1=MC
+static int8_t g_tunedProfile = -1;
 static uint32_t g_cadStartUs = 0;
 static uint32_t g_retuneUs = 0;
-static uint32_t g_lastPacketMs = 0;
 
 static uint32_t g_rxCount[2] = {0, 0};
 static uint32_t g_txCount[2] = {0, 0};
@@ -131,8 +141,8 @@ static uint32_t g_radioErrors = 0;
 
 static uint32_t g_nodeId = 0x54440001u;
 static char g_callsign[20] = "TDECK";
-static int8_t g_txPower = 17; // 10, 17, 22 dBm
-static uint8_t g_brightIdx = 3; // 0..3 => 40, 100, 180, 255
+static int8_t g_txPower = 17;
+static uint8_t g_brightIdx = 3;
 static bool g_relayEnabled = false;
 static uint32_t g_lastRelayMs = 0;
 static bool g_jsonSerial = true;
@@ -144,13 +154,14 @@ static bool g_editCallsign = false;
 static char g_statusToast[64] = {0};
 static uint32_t g_toastUntilMs = 0;
 
-// Navigation / Scroll State
+// UI State
 static int g_inboxScroll = 0;
 static int g_logScroll = 0;
 static bool g_dirty = true;
 static uint32_t g_lastUiMs = 0;
+static uint8_t g_pulseStep = 0;
 
-// Trackball edge tracking
+// Trackball Edge State
 static uint8_t g_tbUp = 1, g_tbDn = 1, g_tbLt = 1, g_tbRt = 1, g_tbCk = 1;
 static uint32_t g_lastTbMs = 0;
 static String g_serialLine;
@@ -200,6 +211,48 @@ static char pollKeyboard() {
     if (c != 0 && c != char(0xFF)) return c;
   }
   return 0;
+}
+
+static void initTouchGT911() {
+  for (uint8_t addr : {(uint8_t)0x5D, (uint8_t)0x14}) {
+    Wire.beginTransmission(addr);
+    if (Wire.endTransmission() == 0) {
+      g_gt911Addr = addr;
+      return;
+    }
+  }
+}
+
+static bool pollTouch(int& tx, int& ty) {
+  if (!g_gt911Addr) return false;
+  uint32_t now = millis();
+  if (now - g_lastTouchMs < 180) return false;
+  Wire.beginTransmission(g_gt911Addr);
+  Wire.write(0x81); Wire.write(0x4E);
+  if (Wire.endTransmission() != 0) return false;
+  Wire.requestFrom(g_gt911Addr, uint8_t(1));
+  if (!Wire.available()) return false;
+  uint8_t status = Wire.read();
+  if ((status & 0x80) == 0) return false;
+  uint8_t pts = status & 0x0F;
+  bool hit = false;
+  if (pts > 0) {
+    Wire.beginTransmission(g_gt911Addr);
+    Wire.write(0x81); Wire.write(0x50);
+    if (Wire.endTransmission() == 0 && Wire.requestFrom(g_gt911Addr, uint8_t(4)) == 4) {
+      uint16_t rawX = Wire.read() | (uint16_t(Wire.read()) << 8);
+      uint16_t rawY = Wire.read() | (uint16_t(Wire.read()) << 8);
+      // T-Deck Plus GT911 portrait (240x320) -> landscape rotation(1) (320x240)
+      tx = constrain(int(rawY), 0, 319);
+      ty = constrain(239 - int(rawX), 0, 239);
+      hit = true;
+      g_lastTouchMs = now;
+    }
+  }
+  Wire.beginTransmission(g_gt911Addr);
+  Wire.write(0x81); Wire.write(0x4E); Wire.write(0x00);
+  Wire.endTransmission();
+  return hit;
 }
 
 static void pushLog(uint8_t net, bool isTx, bool isDup, const char* type, uint16_t len, float rssi, float snr) {
@@ -330,8 +383,8 @@ static bool startFixedRx(uint8_t prof) {
 
 static void initScheduler() {
   g_edf.clear();
-  g_edf.addProfile(PROFILES[0].phy); // MT LongFast
-  g_edf.addProfile(PROFILES[1].phy); // MC US
+  g_edf.addProfile(PROFILES[0].phy);
+  g_edf.addProfile(PROFILES[1].phy);
 }
 
 static void executeEdfAction(const EdfAction& act) {
@@ -353,7 +406,7 @@ static void enterListenMode() {
   }
 }
 
-// ---------- Transmit Path (MT / MC / BOTH) ----------
+// ---------- Transmit Path ----------
 static bool transmitOn(uint8_t net, const char* text) {
   if (!g_radioReady || !text || !*text) return false;
   uint8_t frame[256];
@@ -422,7 +475,6 @@ static void handleReceivedPacket(uint8_t prof) {
   g_lastRssi[prof] = rssi;
   g_lastSnr[prof] = snr;
   g_hasRf[prof] = true;
-  g_lastPacketMs = nowMs;
 
   emitJsonRx(prof, buf, len, rssi, snr);
 
@@ -442,7 +494,6 @@ static void handleReceivedPacket(uint8_t prof) {
         char sender[20];
         snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
         pushInbox(0, false, mt.pktId, sender, mt.text, rssi, snr);
-        // Optional auto-relay MT -> MC
         if (g_relayEnabled && strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MT] %s: %s", sender, mt.text);
@@ -471,7 +522,6 @@ static void handleReceivedPacket(uint8_t prof) {
       } else if (mc.decrypted && mc.text[0] && !dup && strcmp(mc.sender, g_callsign) != 0) {
         const char* who = mc.sender[0] ? mc.sender : "MeshCore";
         pushInbox(1, false, 0, who, mc.text, rssi, snr);
-        // Optional auto-relay MC -> MT
         if (g_relayEnabled && strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MC] %s: %s", who, mc.text);
@@ -501,7 +551,6 @@ static void serviceRadio() {
     return;
   }
 
-  // EDF CAD state machine
   if (g_edf.state() == EdfState::Cad) {
     if (g_dio1Irq) {
       g_dio1Irq = false;
@@ -511,7 +560,6 @@ static void serviceRadio() {
       bool detected = (res == RADIOLIB_LORA_DETECTED);
       EdfAction act = g_edf.onCadDone(detected, nowUs);
       if (detected) {
-        // Stay on active profile in RX to capture the packet
         g_dio1Irq = false;
         int16_t st = radio.startReceive();
         if (st != RADIOLIB_ERR_NONE) {
@@ -527,12 +575,8 @@ static void serviceRadio() {
     if (g_dio1Irq) {
       g_dio1Irq = false;
       uint32_t irq = radio.getIrqFlags();
-      if (irq & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) {
-        g_edf.onPreamble(nowUs);
-      }
-      if (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID) {
-        g_edf.onHeader(nowUs);
-      }
+      if (irq & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) g_edf.onPreamble(nowUs);
+      if (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID)      g_edf.onHeader(nowUs);
       if (irq & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_CRC_ERR)) {
         uint8_t prof = g_edf.activeProfile();
         bool ok = !(irq & RADIOLIB_SX126X_IRQ_CRC_ERR);
@@ -546,112 +590,163 @@ static void serviceRadio() {
   executeEdfAction(g_edf.tick(micros()));
 }
 
-// ---------- UI Rendering (320x240 Anubis Darkwatch) ----------
-static void drawTopBar() {
-  tft.fillRect(0, 0, 320, 44, C_BG);
-  tft.setTextSize(1);
-  tft.setTextColor(C_MUTED, C_BG);
-  tft.drawString("ANUBIS DARKWATCH", 8, 4);
-
-  // Battery pill
-  float v = readBatteryVolts();
-  char bat[16];
-  snprintf(bat, sizeof(bat), "%.2fV", v);
-  uint16_t bc = v > 3.7f ? C_MT : (v > 3.45f ? C_GOLD : C_RED);
-  tft.drawRoundRect(162, 2, 48, 13, 3, bc);
-  tft.setTextColor(bc, C_BG);
-  tft.drawString(bat, 168, 5);
-
-  // Relay badge top right
-  uint16_t rBg = g_relayEnabled ? C_MT_DK : C_RED_DK;
-  uint16_t rFg = g_relayEnabled ? C_MT : C_GOLD;
-  tft.fillRoundRect(220, 2, 92, 14, 4, rBg);
-  tft.setTextColor(rFg, rBg);
-  tft.drawString(g_relayEnabled ? "RELAY LIVE" : "RELAY PAUSED", 227, 5);
-
-  // Brand title
-  tft.setTextSize(2);
-  tft.setTextColor(C_RED, C_BG);
-  tft.drawString("NEXUS", 8, 19);
-  tft.setTextColor(C_CYAN, C_BG);
-  tft.drawString("GO", 74, 19);
-
-  tft.setTextSize(1);
-  tft.setTextColor(C_GOLD, C_BG);
-  tft.drawString(g_callsign, 114, 24);
-
-  // Mode + ready strip
-  tft.drawFastHLine(0, 39, 320, C_LINE);
-  tft.fillRect(0, 40, 320, 18, C_CARD);
-  tft.setTextColor(C_RED, C_CARD);
-  tft.drawString("LORA TX/RX", 8, 45);
-  tft.setTextColor(C_TEXT, C_CARD);
-  const char* mLabel = g_mode == MODE_EDF_CAD ? "EDF CAD (MT+MC)"
-                     : (g_mode == MODE_MT_FIXED ? "MT LONGFAST" : "MC US FIXED");
-  tft.drawString(mLabel, 84, 45);
-  tft.setTextColor(g_radioReady ? C_MT : C_RED, C_CARD);
-  tft.drawString(g_radioReady ? "READY" : "NO RADIO", 254, 45);
+// ---------- Rich Darkwatch Drawing Primitives ----------
+template <typename GFX>
+static void drawSignalBars(GFX& g, int x, int y, uint16_t col, bool active) {
+  uint16_t c1 = col;
+  uint16_t c2 = active ? col : C_LINE;
+  g.fillRect(x,     y + 6, 3, 4, c1);
+  g.fillRect(x + 5, y + 3, 3, 7, c2);
+  g.fillRect(x + 10, y,    3, 10, c2);
 }
 
-static void drawBottomTabs() {
-  tft.fillRect(0, 214, 320, 26, C_CARD);
-  tft.drawFastHLine(0, 214, 320, C_LINE);
+template <typename GFX>
+static void drawBatteryIcon(GFX& g, int x, int y, float volts) {
+  int pct = constrain(int((volts - 3.30f) / 0.90f * 100.0f), 0, 100);
+  uint16_t col = volts > 3.70f ? C_MT : (volts > 3.45f ? C_GOLD : C_RED);
+  g.drawRoundRect(x, y, 22, 11, 2, col);
+  g.fillRect(x + 22, y + 3, 2, 5, col);
+  int bars = (pct + 24) / 25;
+  for (int i = 0; i < 4; ++i) {
+    if (i < bars) g.fillRect(x + 2 + i * 5, y + 2, 3, 7, col);
+  }
+}
+
+template <typename GFX>
+static void drawGradRect(GFX& g, int x, int y, int w, int h, uint8_t r0, uint8_t g0, uint8_t b0,
+                         uint8_t r1, uint8_t g1, uint8_t b1) {
+  for (int row = 0; row < h; ++row) {
+    int r = r0 + ((r1 - r0) * row) / max(1, h - 1);
+    int gg = g0 + ((g1 - g0) * row) / max(1, h - 1);
+    int b = b0 + ((b1 - b0) * row) / max(1, h - 1);
+    g.drawFastHLine(x, y + row, w, g.color565(r, gg, b));
+  }
+}
+
+template <typename GFX>
+static void drawTopBar(GFX& g) {
+  // Deep crimson-obsidian header gradient
+  drawGradRect(g, 0, 0, 320, 44, 34, 8, 16, 4, 3, 7);
+
+  // Anubis Darkwatch micro-kicker
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_SOFT);
+  g.drawString("A N U B I S   D A R K W A T C H", 8, 3);
+
+  // Battery icon + voltage
+  float v = readBatteryVolts();
+  drawBatteryIcon(g, 198, 3, v);
+  char bat[12];
+  snprintf(bat, sizeof(bat), "%.2fV", v);
+  g.setTextColor(v > 3.70f ? C_CYAN : C_GOLD);
+  g.drawString(bat, 226, 4);
+
+  // Full-color 38x38 Anubis Darkwatch Jackal Logo (top right)
+  g.pushImage(277, 3, NEXUS_LOGO_W, NEXUS_LOGO_H, NEXUS_LOGO_RGB565);
+  g.drawRoundRect(276, 2, NEXUS_LOGO_W + 2, NEXUS_LOGO_H + 2, 6, C_RED);
+
+  // Bold stylized NEXUS GO brand mark
+  g.setFont(&fonts::Orbitron_Light_24);
+  g.setTextColor(C_RED);
+  g.drawString("NEXUS", 7, 16);
+  g.setTextColor(C_CYAN);
+  g.drawString("GO", 123, 16);
+
+  // Relay status pill beside NEXUS GO
+  uint16_t rBg = g_relayEnabled ? C_MT_DK : C_RED_DK;
+  uint16_t rBr = g_relayEnabled ? C_MT : C_RED;
+  g.fillRoundRect(184, 21, 86, 17, 5, rBg);
+  g.drawRoundRect(184, 21, 86, 17, 5, rBr);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(g_relayEnabled ? C_MT : C_GOLD);
+  g.drawCenterString(g_relayEnabled ? "RELAY LIVE" : "RELAY OFF", 227, 25);
+
+  // Glowing crimson divider + sub-status strip
+  g.drawFastHLine(0, 44, 320, C_RED);
+  g.fillRect(0, 45, 320, 17, 0x0821);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_RED_HI);
+  g.drawString("LORA TX/RX", 8, 49);
+  g.setTextColor(C_TEXT);
+  const char* mLabel = g_mode == MODE_EDF_CAD ? "EDF CAD"
+                     : (g_mode == MODE_MT_FIXED ? "MT LONGFAST" : "MC US FIXED");
+  g.drawString(mLabel, 82, 49);
+  g.setTextColor(C_GOLD);
+  g.drawString(g_callsign, 162, 49);
+  g.setTextColor(g_radioReady ? C_MT : C_RED);
+  g.drawRightString(g_radioReady ? "READY" : "NO RADIO", 312, 49);
+  g.drawFastHLine(0, 62, 320, C_LINE);
+}
+
+template <typename GFX>
+static void drawBottomTabs(GFX& g) {
+  g.fillRect(0, 214, 320, 26, 0x0821);
+  g.drawFastHLine(0, 214, 320, C_LINE);
   static constexpr const char* TABS[5] = {"H HOME", "W SEND", "I MSG", "L LOG", "S SET"};
+  g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 5; ++i) {
     int x = i * 64;
     bool act = (int(g_screen) == i);
-    uint16_t bg = act ? C_RED_DK : C_CARD;
-    uint16_t fg = act ? C_TEXT : C_MUTED;
-    tft.fillRect(x + 1, 216, 62, 22, bg);
-    if (act) tft.drawRect(x + 1, 216, 62, 22, C_RED);
-    tft.setTextSize(1);
-    tft.setTextColor(fg, bg);
-    tft.drawString(TABS[i], x + 9, 223);
+    if (act) {
+      g.fillRoundRect(x + 2, 216, 60, 22, 4, C_MAGENTA);
+      g.drawRoundRect(x + 2, 216, 60, 22, 4, C_RED_HI);
+      g.setTextColor(C_TEXT);
+    } else {
+      g.setTextColor(C_CYAN);
+    }
+    g.drawCenterString(TABS[i], x + 32, 223);
   }
 }
 
-static void drawToast() {
+template <typename GFX>
+static void drawToast(GFX& g) {
   if (g_statusToast[0] && millis() < g_toastUntilMs) {
-    tft.fillRoundRect(14, 190, 292, 20, 5, C_RED_DK);
-    tft.drawRoundRect(14, 190, 292, 20, 5, C_RED);
-    tft.setTextSize(1);
-    tft.setTextColor(C_TEXT, C_RED_DK);
-    tft.drawString(g_statusToast, 22, 196);
+    g.fillRoundRect(16, 188, 288, 22, 6, C_RED_DK);
+    g.drawRoundRect(16, 188, 288, 22, 6, C_RED);
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_TEXT);
+    g.drawCenterString(g_statusToast, 160, 193);
   }
 }
 
-static void drawHome() {
-  tft.fillRect(0, 58, 320, 156, C_BG);
+template <typename GFX>
+static void drawHome(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
 
-  // Two side-by-side network cards
+  // Two Darkwatch gradient cards (Meshtastic emerald left, MeshCore cobalt right)
   for (int i = 0; i < 2; ++i) {
-    int x = (i == 0) ? 8 : 164;
-    uint16_t accent = (i == 0) ? C_MT : C_MC;
-    uint16_t darkBg = (i == 0) ? C_MT_DK : C_MC_DK;
-    tft.fillRoundRect(x, 64, 148, 92, 8, C_CARD);
-    tft.drawRoundRect(x, 64, 148, 92, 8, accent);
-    tft.fillRect(x + 4, 67, 140, 15, darkBg);
+    int x = (i == 0) ? 7 : 163;
+    int w = 150, y = 67, h = 100;
+    uint16_t border = (i == 0) ? C_MT : C_MC;
+    if (i == 0) drawGradRect(g, x + 1, y + 1, w - 2, h - 2, 8, 30, 22, 4, 10, 10);
+    else        drawGradRect(g, x + 1, y + 1, w - 2, h - 2, 10, 22, 48, 5, 8, 16);
+    g.drawRoundRect(x, y, w, h, 8, border);
+    g.drawRoundRect(x + 1, y + 1, w - 2, h - 2, 7, i == 0 ? C_MT_DK : C_MC_DK);
 
-    tft.setTextSize(1);
-    tft.setTextColor(accent, darkBg);
-    tft.drawString(i == 0 ? "Meshtastic 906.875" : "MeshCore 910.525", x + 10, 71);
+    drawSignalBars(g, x + 9, y + 8, border, g_hasRf[i]);
+    g.setFont(&fonts::FreeSansBold9pt7b);
+    g.setTextColor(border);
+    g.drawString(i == 0 ? "Meshtastic" : "MeshCore", x + 28, y + 7);
 
+    // Big crisp RX counter
     char num[16];
     snprintf(num, sizeof(num), "%lu", (unsigned long)g_rxCount[i]);
-    tft.setTextSize(3);
-    tft.setTextColor(C_TEXT, C_CARD);
-    tft.drawString(num, x + 10, 88);
+    g.setFont(&fonts::Font4);
+    g.setTextColor(i == 0 ? C_MT : C_CYAN);
+    g.drawString(num, x + 10, y + 29);
 
-    tft.setTextSize(1);
-    tft.setTextColor(C_MUTED, C_CARD);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(C_SOFT);
+    g.drawRightString("RAW RX", x + w - 9, y + 34);
     char txStr[20];
-    snprintf(txStr, sizeof(txStr), "RX  TX:%lu", (unsigned long)g_txCount[i]);
-    tft.drawString(txStr, x + 80, 98);
+    snprintf(txStr, sizeof(txStr), "TX %lu", (unsigned long)g_txCount[i]);
+    g.setTextColor(C_GOLD);
+    g.drawRightString(txStr, x + w - 9, y + 46);
 
-    tft.drawFastHLine(x + 8, 120, 132, C_LINE);
-    tft.setTextColor(C_MUTED, C_CARD);
-    tft.drawString("RSSI", x + 10, 125);
-    tft.drawString("SNR",  x + 82, 125);
+    g.drawFastHLine(x + 8, y + 60, w - 16, i == 0 ? 0x1385 : 0x19C9);
+    g.setTextColor(C_MUTED);
+    g.drawString("RSSI dBm", x + 10, y + 65);
+    g.drawString("SNR dB",   x + 86, y + 65);
 
     char rStr[14], sStr[14];
     if (g_hasRf[i]) {
@@ -661,98 +756,116 @@ static void drawHome() {
       strcpy(rStr, "--");
       strcpy(sStr, "--");
     }
-    tft.setTextColor(C_TEXT, C_CARD);
-    tft.drawString(rStr, x + 10, 138);
-    tft.drawString(sStr, x + 82, 138);
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_TEXT);
+    g.drawString(rStr, x + 10, y + 79);
+    g.drawString(sStr, x + 86, y + 79);
   }
 
-  // EDF CAD telemetry bar
+  // Bottom 4-column telemetry strip (matches original T-Deck footer style)
   uint32_t scans = 0, hits = 0, falses = 0;
   for (uint8_t i = 0; i < g_edf.profileCount(); ++i) {
     scans  += g_edf.slot(i).cadCount;
     hits   += g_edf.slot(i).hitCount;
     falses += g_edf.slot(i).falseAlarmCount;
   }
-  tft.fillRoundRect(8, 162, 304, 44, 6, C_CARD);
-  tft.drawRoundRect(8, 162, 304, 44, 6, C_LINE);
-  tft.setTextSize(1);
-  tft.setTextColor(C_MUTED, C_CARD);
-  tft.drawString("EDF SCANS", 16, 168);
-  tft.drawString("HITS",      98, 168);
-  tft.drawString("FALSE",    162, 168);
-  tft.drawString("ERRORS",   236, 168);
+  int sy = 171;
+  g.fillRect(0, sy, 320, 42, C_BG);
+  for (int i = 1; i < 4; ++i) g.drawFastVLine(i * 80, sy + 4, 30, C_LINE);
 
-  char buf[16];
-  tft.setTextColor(C_TEXT, C_CARD);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)scans);  tft.drawString(buf, 16, 184);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)hits);   tft.drawString(buf, 98, 184);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)falses); tft.drawString(buf, 162, 184);
-  tft.setTextColor(g_radioErrors ? C_RED : C_MT, C_CARD);
-  snprintf(buf, sizeof(buf), "%lu", (unsigned long)g_radioErrors); tft.drawString(buf, 236, 184);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_SOFT);
+  g.drawCenterString("EDF SCANS", 40,  sy + 4);
+  g.drawCenterString("HITS",      120, sy + 4);
+  g.drawCenterString("FALSE",     200, sy + 4);
+  g.drawCenterString("ERRORS",    280, sy + 4);
 
-  drawToast();
+  char b1[16], b2[16], b3[16], b4[16];
+  snprintf(b1, sizeof(b1), "%lu", (unsigned long)scans);
+  snprintf(b2, sizeof(b2), "%lu", (unsigned long)hits);
+  snprintf(b3, sizeof(b3), "%lu", (unsigned long)falses);
+  snprintf(b4, sizeof(b4), "%lu", (unsigned long)g_radioErrors);
+
+  g.setFont(&fonts::DejaVu12);
+  g.setTextColor(C_CYAN); g.drawCenterString(b1, 40,  sy + 18);
+  g.setTextColor(C_TEXT); g.drawCenterString(b2, 120, sy + 18);
+  g.setTextColor(C_GOLD); g.drawCenterString(b3, 200, sy + 18);
+  g.setTextColor(g_radioErrors ? C_RED : C_MT); g.drawCenterString(b4, 280, sy + 18);
+
+  // Animated crimson scanner pips along bottom-left
+  for (int i = 0; i < 6; ++i) {
+    uint16_t pc = (i == (g_pulseStep % 6)) ? C_RED : C_RED_DK;
+    g.fillRect(10 + i * 7, 207, 5, 3, pc);
+  }
+  drawToast(g);
 }
 
-static void drawCompose() {
-  tft.fillRect(0, 58, 320, 156, C_BG);
-  tft.setTextSize(1);
-  tft.setTextColor(C_GOLD, C_BG);
-  tft.drawString(g_editCallsign ? "EDIT CALLSIGN (ENTER TO SAVE)" : "COMPOSE MESSAGE (TRACKBALL L/R: TARGET)", 8, 63);
+template <typename GFX>
+static void drawCompose(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_GOLD);
+  g.drawString(g_editCallsign ? "EDIT CALLSIGN  (ENTER TO SAVE)" : "COMPOSE MESSAGE  (TAP OR L/R FOR TARGET)", 8, 67);
 
-  // Target pills
   if (!g_editCallsign) {
     static constexpr const char* NAMES[3] = {"MESHTASTIC", "MESHCORE", "BOTH (MT+MC)"};
     static constexpr uint16_t COLS[3] = {C_MT, C_MC, C_RED};
+    g.setFont(&fonts::DejaVu9);
     for (int i = 0; i < 3; ++i) {
       int x = 8 + i * 102;
       bool sel = (int(g_target) == i);
       uint16_t bg = sel ? COLS[i] : C_CARD;
       uint16_t fg = sel ? C_BG : COLS[i];
-      tft.fillRoundRect(x, 78, 98, 22, 5, bg);
-      tft.drawRoundRect(x, 78, 98, 22, 5, COLS[i]);
-      tft.setTextColor(fg, bg);
-      tft.drawString(NAMES[i], x + 10, 85);
+      g.fillRoundRect(x, 82, 98, 22, 6, bg);
+      g.drawRoundRect(x, 82, 98, 22, 6, COLS[i]);
+      g.setTextColor(fg);
+      g.drawCenterString(NAMES[i], x + 49, 89);
     }
   }
 
-  // Input box
-  tft.fillRoundRect(8, 106, 304, 72, 6, C_CARD2);
-  tft.drawRoundRect(8, 106, 304, 72, 6, g_editCallsign ? C_GOLD : C_RED);
-  tft.setTextColor(C_TEXT, C_CARD2);
-  // Word-wrap up to 3 lines (~46 chars per line)
+  g.fillRoundRect(8, 110, 304, 72, 7, C_CARD2);
+  g.drawRoundRect(8, 110, 304, 72, 7, g_editCallsign ? C_GOLD : C_RED);
+  g.setFont(&fonts::DejaVu12);
+  g.setTextColor(C_TEXT);
   const char* src = g_draft;
   int len = g_draftLen;
-  for (int row = 0; row < 4; ++row) {
-    int off = row * 46;
+  for (int row = 0; row < 3; ++row) {
+    int off = row * 36;
     if (off > len) break;
-    char line[49];
-    int n = min(46, len - off);
+    char line[40];
+    int n = min(36, len - off);
     memcpy(line, src + off, n);
-    if (off + n == len && n < 47) { line[n++] = '_'; }
+    if (off + n == len && n < 37) line[n++] = '_';
     line[n] = '\0';
-    tft.drawString(line, 16, 114 + row * 15);
+    g.drawString(line, 16, 118 + row * 19);
   }
 
   char meta[64];
   snprintf(meta, sizeof(meta), "%d / %d chars  ·  Enter = %s  ·  Click = Cancel",
            g_draftLen, g_editCallsign ? 16 : 120, g_editCallsign ? "Save" : "SEND");
-  tft.setTextColor(C_MUTED, C_BG);
-  tft.drawString(meta, 10, 186);
-  drawToast();
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_MUTED);
+  g.drawString(meta, 10, 190);
+  drawToast(g);
 }
 
-static void drawInbox() {
-  tft.fillRect(0, 58, 320, 156, C_BG);
-  tft.setTextSize(1);
-  tft.setTextColor(C_GOLD, C_BG);
-  char hdr[48];
-  snprintf(hdr, sizeof(hdr), "INBOX & SENT (%d) · Up/Dn Scroll · W Send", g_inboxCount);
-  tft.drawString(hdr, 8, 62);
+template <typename GFX>
+static void drawInbox(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_GOLD);
+  char hdr[52];
+  snprintf(hdr, sizeof(hdr), "INBOX & SENT (%d)  ·  UP/DN SCROLL  ·  W COMPOSE", g_inboxCount);
+  g.drawString(hdr, 8, 67);
 
   if (g_inboxCount == 0) {
-    tft.setTextColor(C_MUTED, C_BG);
-    tft.drawString("No decoded messages yet. Press W to send!", 28, 124);
-    drawToast();
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_MUTED);
+    g.drawCenterString("No decoded messages yet.", 160, 122);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(C_CYAN);
+    g.drawCenterString("Press W or tap SEND to transmit!", 160, 144);
+    drawToast(g);
     return;
   }
 
@@ -761,105 +874,132 @@ static void drawInbox() {
   for (int row = 0; row < 4 && (g_inboxScroll + row) < g_inboxCount; ++row) {
     int idx = (g_inboxHead - 1 - (g_inboxScroll + row) + MAX_INBOX) % MAX_INBOX;
     const InboxEntry& e = g_inbox[idx];
-    int y = 76 + row * 33;
+    int y = 80 + row * 33;
     uint16_t border = e.isTx ? (e.echoed ? C_CYAN : C_RED) : (e.net == 0 ? C_MT : C_MC);
-    tft.fillRoundRect(6, y, 308, 30, 5, C_CARD);
-    tft.drawRoundRect(6, y, 308, 30, 5, border);
+    g.fillRoundRect(6, y, 308, 30, 6, C_CARD);
+    g.drawRoundRect(6, y, 308, 30, 6, border);
 
-    tft.setTextColor(border, C_CARD);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(border);
     char meta[48];
     if (e.isTx) {
-      snprintf(meta, sizeof(meta), "%s TX · %s", PROFILES[e.net].shortLabel,
+      snprintf(meta, sizeof(meta), "%s TX  ·  %s", PROFILES[e.net].shortLabel,
                e.echoed ? "ECHO CONFIRMED" : "SENT");
     } else {
-      snprintf(meta, sizeof(meta), "%s · %s (%.0fdBm)", PROFILES[e.net].shortLabel, e.sender, e.rssi);
+      snprintf(meta, sizeof(meta), "%s  ·  %s  (%.0fdBm)", PROFILES[e.net].shortLabel, e.sender, e.rssi);
     }
-    tft.drawString(meta, 12, y + 4);
+    g.drawString(meta, 12, y + 3);
 
-    char snippet[50];
-    strncpy(snippet, e.text, 48);
-    snippet[48] = '\0';
-    tft.setTextColor(C_TEXT, C_CARD);
-    tft.drawString(snippet, 12, y + 17);
+    char snippet[44];
+    strncpy(snippet, e.text, 42);
+    snippet[42] = '\0';
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_TEXT);
+    g.drawString(snippet, 12, y + 15);
   }
-  drawToast();
+  drawToast(g);
 }
 
-static void drawLog() {
-  tft.fillRect(0, 58, 320, 156, C_BG);
-  tft.setTextSize(1);
-  tft.setTextColor(C_GOLD, C_BG);
-  tft.drawString("NET     TYPE   TIME     LEN   RSSI    SNR", 8, 63);
-  tft.drawFastHLine(6, 74, 308, C_LINE);
+template <typename GFX>
+static void drawLog(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_RED_HI);
+  g.drawString("NET", 10, 67);
+  g.setTextColor(C_GOLD);
+  g.drawString("TYPE",   66, 67);
+  g.drawString("UPTIME", 118, 67);
+  g.drawString("LEN",    176, 67);
+  g.drawString("RSSI",   216, 67);
+  g.drawString("SNR",    270, 67);
+  g.drawFastHLine(6, 79, 308, C_LINE);
 
-  int maxScroll = max(0, g_logCount - 7);
+  int maxScroll = max(0, g_logCount - 6);
   if (g_logScroll > maxScroll) g_logScroll = maxScroll;
-  for (int row = 0; row < 7 && (g_logScroll + row) < g_logCount; ++row) {
+  for (int row = 0; row < 6 && (g_logScroll + row) < g_logCount; ++row) {
     int idx = (g_logHead - 1 - (g_logScroll + row) + MAX_LOG) % MAX_LOG;
     const LogEntry& e = g_log[idx];
-    int y = 79 + row * 18;
-    uint16_t col = e.isTx ? C_RED : (e.net == 0 ? C_MT : C_MC);
-    tft.setTextColor(col, C_BG);
-    char tag[10];
-    snprintf(tag, sizeof(tag), "%s%s", PROFILES[e.net].shortLabel,
-             e.isTx ? " TX" : (e.isDup ? " DUP" : ""));
-    tft.drawString(tag, 8, y);
+    int y = 83 + row * 21;
+    uint16_t barCol = e.isTx ? C_RED : (e.net == 0 ? C_MT : C_MC);
+    g.fillRect(6, y, 308, 19, (row % 2 == 0) ? 0x0843 : 0x0021);
+    g.fillRect(6, y, 3, 19, barCol);
 
-    tft.setTextColor(C_TEXT, C_BG);
-    char line[56];
-    snprintf(line, sizeof(line), "%-5s %02lu:%02lu  %3u  %5.0f  %+5.1f",
-             e.type, (unsigned long)(e.upSec / 60), (unsigned long)(e.upSec % 60),
-             unsigned(e.len), e.rssi, e.snr);
-    tft.drawString(line, 56, y);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(barCol);
+    g.drawString(PROFILES[e.net].shortLabel, 13, y + 5);
+    if (e.isTx || e.isDup) {
+      g.setTextColor(C_RED_HI);
+      g.drawString(e.isTx ? "TX" : "DUP", 34, y + 5);
+    }
+
+    g.setTextColor(C_CYAN);  g.drawString(e.type, 66, y + 5);
+    char tbuf[12], lbuf[8], rbuf[10], sbuf[10];
+    snprintf(tbuf, sizeof(tbuf), "%02lu:%02lu", (unsigned long)(e.upSec / 60), (unsigned long)(e.upSec % 60));
+    snprintf(lbuf, sizeof(lbuf), "%u", unsigned(e.len));
+    snprintf(rbuf, sizeof(rbuf), "%.0f", e.rssi);
+    snprintf(sbuf, sizeof(sbuf), "%+.1f", e.snr);
+    g.setTextColor(C_TEXT);  g.drawString(tbuf, 118, y + 5);
+    g.setTextColor(C_SOFT);  g.drawString(lbuf, 178, y + 5);
+    g.setTextColor(C_TEXT);  g.drawString(rbuf, 218, y + 5);
+    g.setTextColor(e.snr >= 0 ? C_MT : C_GOLD); g.drawString(sbuf, 268, y + 5);
   }
-  drawToast();
+  drawToast(g);
 }
 
-static void drawSettings() {
-  tft.fillRect(0, 58, 320, 156, C_BG);
-  tft.setTextSize(1);
-  tft.setTextColor(C_GOLD, C_BG);
-  tft.drawString("CONTROLS & RADIO SETTINGS", 8, 63);
+template <typename GFX>
+static void drawSettings(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_GOLD);
+  g.drawString("CONTROLS & RADIO SETTINGS", 8, 67);
 
-  tft.fillRoundRect(8, 78, 304, 126, 6, C_CARD);
-  tft.drawRoundRect(8, 78, 304, 126, 6, C_LINE);
-  tft.setTextColor(C_TEXT, C_CARD);
+  g.fillRoundRect(8, 81, 304, 126, 7, C_CARD);
+  g.drawRoundRect(8, 81, 304, 126, 7, C_LINE);
+  g.setFont(&fonts::DejaVu12);
 
   char l1[56], l2[56], l3[56], l4[56], l5[56], l6[56];
   snprintf(l1, sizeof(l1), "[N] Callsign : %s (!%08lx)", g_callsign, (unsigned long)g_nodeId);
   snprintf(l2, sizeof(l2), "[D/M/C] Mode : %s", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
   snprintf(l3, sizeof(l3), "[B] AutoRelay: %s (MT <-> MC)", g_relayEnabled ? "LIVE" : "PAUSED");
   snprintf(l4, sizeof(l4), "[P] TX Power : %d dBm (10/17/22)", int(g_txPower));
-  snprintf(l5, sizeof(l5), "[1-4] Screen : Brightness %u/4", unsigned(g_brightIdx + 1));
-  snprintf(l6, sizeof(l6), "FW %s · US915 · USB JSON ON", FW_VER);
+  snprintf(l5, sizeof(l5), "[1-4] Bright : Level %u / 4", unsigned(g_brightIdx + 1));
+  snprintf(l6, sizeof(l6), "FW %s  ·  US915  ·  Touch + USB JSON", FW_VER);
 
-  tft.drawString(l1, 16, 86);
-  tft.drawString(l2, 16, 105);
-  tft.setTextColor(g_relayEnabled ? C_MT : C_GOLD, C_CARD);
-  tft.drawString(l3, 16, 124);
-  tft.setTextColor(C_TEXT, C_CARD);
-  tft.drawString(l4, 16, 143);
-  tft.drawString(l5, 16, 162);
-  tft.setTextColor(C_MUTED, C_CARD);
-  tft.drawString(l6, 16, 182);
-  drawToast();
+  g.setTextColor(C_TEXT); g.drawString(l1, 16, 88);
+  g.setTextColor(C_CYAN); g.drawString(l2, 16, 107);
+  g.setTextColor(g_relayEnabled ? C_MT : C_GOLD); g.drawString(l3, 16, 126);
+  g.setTextColor(C_TEXT); g.drawString(l4, 16, 145);
+  g.setTextColor(C_SOFT); g.drawString(l5, 16, 164);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_MUTED); g.drawString(l6, 16, 186);
+  drawToast(g);
+}
+
+template <typename GFX>
+static void renderScene(GFX& g) {
+  drawTopBar(g);
+  switch (g_screen) {
+    case SCR_HOME:     drawHome(g); break;
+    case SCR_COMPOSE:  drawCompose(g); break;
+    case SCR_INBOX:    drawInbox(g); break;
+    case SCR_LOG:      drawLog(g); break;
+    case SCR_SETTINGS: drawSettings(g); break;
+  }
+  drawBottomTabs(g);
 }
 
 static void renderUi() {
-  drawTopBar();
-  switch (g_screen) {
-    case SCR_HOME:     drawHome(); break;
-    case SCR_COMPOSE:  drawCompose(); break;
-    case SCR_INBOX:    drawInbox(); break;
-    case SCR_LOG:      drawLog(); break;
-    case SCR_SETTINGS: drawSettings(); break;
+  if (g_hasSprite) {
+    renderScene(spr);
+    spr.pushSprite(0, 0);
+  } else {
+    renderScene(tft);
   }
-  drawBottomTabs();
   g_dirty = false;
   g_lastUiMs = millis();
 }
 
-// ---------- Input Handling (QWERTY + Trackball + USB Serial JSON) ----------
+// ---------- Input Handling (QWERTY + Trackball + GT911 Touch + USB JSON) ----------
 static void openCompose(bool editName = false) {
   g_editCallsign = editName;
   if (editName) {
@@ -874,25 +1014,41 @@ static void openCompose(bool editName = false) {
   g_dirty = true;
 }
 
+static void handleTouchAt(int x, int y) {
+  // Bottom tab bar
+  if (y >= 210) {
+    int tab = constrain(x / 64, 0, 4);
+    if (tab == 1) openCompose(false);
+    else { g_screen = Screen(tab); g_dirty = true; }
+    return;
+  }
+  // Top-right relay pill
+  if (y >= 18 && y <= 42 && x >= 180 && x <= 272) {
+    g_relayEnabled = !g_relayEnabled;
+    showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
+    return;
+  }
+  if (g_screen == SCR_HOME && y >= 66 && y <= 168) {
+    g_target = (x < 160) ? TGT_MT : TGT_MC;
+    openCompose(false);
+    return;
+  }
+  if (g_screen == SCR_COMPOSE && !g_editCallsign && y >= 78 && y <= 108) {
+    g_target = TxTarget(constrain((x - 8) / 102, 0, 2));
+    g_dirty = true;
+    return;
+  }
+}
+
 static void handleKey(char c) {
   if (g_screen == SCR_COMPOSE) {
-    if (c == 0x1B) { // Esc
-      g_screen = SCR_HOME;
-      g_dirty = true;
-      return;
-    }
+    if (c == 0x1B) { g_screen = SCR_HOME; g_dirty = true; return; }
     if (c == '\t') {
-      if (!g_editCallsign) {
-        g_target = TxTarget((int(g_target) + 1) % 3);
-        g_dirty = true;
-      }
+      if (!g_editCallsign) { g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true; }
       return;
     }
     if (c == '\b' || c == 0x7F) {
-      if (g_draftLen > 0) {
-        g_draft[--g_draftLen] = '\0';
-        g_dirty = true;
-      }
+      if (g_draftLen > 0) { g_draft[--g_draftLen] = '\0'; g_dirty = true; }
       return;
     }
     if (c == '\r' || c == '\n') {
@@ -923,7 +1079,6 @@ static void handleKey(char c) {
     return;
   }
 
-  // Global navigation shortcuts
   char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
   switch (lc) {
     case 'h': g_screen = SCR_HOME; g_dirty = true; break;
@@ -991,29 +1146,21 @@ static void pollTrackball() {
   } else if (ready && l != g_tbLt) {
     g_lastTbMs = now;
     if (g_screen == SCR_COMPOSE && !g_editCallsign) {
-      g_target = TxTarget((int(g_target) + 2) % 3);
-      g_dirty = true;
+      g_target = TxTarget((int(g_target) + 2) % 3); g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
-      g_screen = Screen((int(g_screen) + 4) % 5);
-      g_dirty = true;
+      g_screen = Screen((int(g_screen) + 4) % 5); g_dirty = true;
     }
   } else if (ready && r != g_tbRt) {
     g_lastTbMs = now;
     if (g_screen == SCR_COMPOSE && !g_editCallsign) {
-      g_target = TxTarget((int(g_target) + 1) % 3);
-      g_dirty = true;
+      g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
-      g_screen = Screen((int(g_screen) + 1) % 5);
-      g_dirty = true;
+      g_screen = Screen((int(g_screen) + 1) % 5); g_dirty = true;
     }
   } else if (ready && ck == LOW && g_tbCk == HIGH) {
     g_lastTbMs = now;
-    if (g_screen == SCR_COMPOSE) {
-      g_screen = SCR_HOME;
-      g_dirty = true;
-    } else {
-      openCompose(false);
-    }
+    if (g_screen == SCR_COMPOSE) { g_screen = SCR_HOME; g_dirty = true; }
+    else openCompose(false);
   }
   g_tbUp = u; g_tbDn = d; g_tbLt = l; g_tbRt = r; g_tbCk = ck;
 }
@@ -1048,12 +1195,10 @@ static void pollSerial() {
 
 // ---------- Setup & Main Loop ----------
 void setup() {
-  // 1. Critical T-Deck Plus peripheral power rail FIRST!
   pinMode(TDECK_POWERON, OUTPUT);
   digitalWrite(TDECK_POWERON, HIGH);
   delay(200);
 
-  // 2. Deselect all 3 shared SPI2 devices BEFORE SPI.begin()!
   pinMode(TDECK_TFT_CS, OUTPUT);  digitalWrite(TDECK_TFT_CS, HIGH);
   pinMode(TDECK_SD_CS, OUTPUT);   digitalWrite(TDECK_SD_CS, HIGH);
   pinMode(TDECK_LORA_CS, OUTPUT); digitalWrite(TDECK_LORA_CS, HIGH);
@@ -1067,7 +1212,6 @@ void setup() {
   Serial.begin(115200);
   delay(200);
 
-  // Derive stable 32-bit node ID & default callsign from eFuse MAC
   uint64_t mac = ESP.getEfuseMac();
   g_nodeId = uint32_t((mac >> 16) ^ (mac & 0xFFFFFFFFu));
   if (g_nodeId == 0 || g_nodeId == 0xFFFFFFFFu) g_nodeId = 0x54440001u;
@@ -1084,16 +1228,19 @@ void setup() {
   if (g_txPower != 10 && g_txPower != 17 && g_txPower != 22) g_txPower = 17;
   g_brightIdx = prefs.getUChar("bright", 3) & 3;
 
-  // 3. Init I2C (Keyboard @ 0x55) + Display + SPI
   Wire.begin(TDECK_I2C_SDA, TDECK_I2C_SCL, 100000);
+  initTouchGT911();
   SPI.begin(TDECK_SPI_SCK, TDECK_SPI_MISO, TDECK_SPI_MOSI);
 
   tft.init();
-  tft.setRotation(1); // 320x240 landscape
+  tft.setRotation(1);
   applyBrightness();
   tft.fillScreen(C_BG);
 
-  // 4. Init SX1262 LoRa radio (US915 TCXO 1.8V, DIO2 RF switch)
+  // Full-screen 320x240 zero-flicker sprite buffer
+  spr.setColorDepth(16);
+  g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+
   int16_t st = radio.begin(
       PROFILES[0].freqMhz, PROFILES[0].bwKhz, PROFILES[0].sf,
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, TDECK_LORA_TCXO);
@@ -1108,8 +1255,8 @@ void setup() {
     Serial.printf("SX1262 init failed: %d\n", st);
   }
 
-  Serial.printf("NEXUS GO T-DECK COMMUNICATOR %s | Node !%08lx (%s) | Radio=%s\n",
-                FW_VER, (unsigned long)g_nodeId, g_callsign, g_radioReady ? "OK" : "ERR");
+  Serial.printf("NEXUS GO T-DECK COMMUNICATOR %s | Node !%08lx (%s) | Radio=%s | Sprite=%d\n",
+                FW_VER, (unsigned long)g_nodeId, g_callsign, g_radioReady ? "OK" : "ERR", int(g_hasSprite));
   renderUi();
 }
 
@@ -1117,6 +1264,9 @@ void loop() {
   serviceRadio();
   pollSerial();
   pollTrackball();
+
+  int tx = 0, ty = 0;
+  if (pollTouch(tx, ty)) handleTouchAt(tx, ty);
 
   char k = pollKeyboard();
   if (k) handleKey(k);
@@ -1127,8 +1277,8 @@ void loop() {
     g_statusToast[0] = '\0';
     g_dirty = true;
   }
-  // Periodic UI refresh on Home/Log to update live EDF scan counts and battery
-  if (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 750u)) {
+  if (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u)) {
+    g_pulseStep++;
     renderUi();
   }
   delay(2);
