@@ -4,7 +4,7 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 28 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.9.7
+## USB Web Flasher v1.9.8
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector, Dual-Boot OTA **Slot A/B** switching, and backup recovery.
 
@@ -23,9 +23,9 @@ For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.gi
 | [Tanmatsu](./#Tanmatsu) | 0.1.0-beta.2 | 16 MB early P4 with Meshtastic C6. Choose AppFS or standalone USB. |
 | [Universal Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) | 0.1.0-beta.1 | Generic ESP32-S3, standard SPI flash, automatic 4 / 8 / 16 MB selection |
 | [XIAO S3 Micro Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) | 0.1.0-beta.1 | Bare 8 MB board, external Meshtastic TCP and MeshCore BLE radios |
-| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.8.9-aio All-in-One or 0.4.3 / 0.4.3R BLE Bridge | 16 MB, SX1262 · Standalone Touch QWERTY MT+MC (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or BLE bridge |
-| [Elecrow ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) | 0.8.9-aio All-in-One or 0.4.1 BLE Bridge | 16 MB, LR1110 + 37-key QWERTY · Standalone MT+MC (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or BLE bridge |
-| [LILYGO T-Deck Plus](https://anubisdarkwatch.github.io/Nexus-GO/#Deck) | 0.8.9-comm All-in-One or 0.7.0-dev RX | 16 MB, SX1262 · Standalone MT+MC communicator (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or Field Receiver |
+| [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.8.10-aio All-in-One or 0.4.3 / 0.4.3R BLE Bridge | 16 MB, SX1262 · Standalone Touch QWERTY MT+MC (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or BLE bridge |
+| [Elecrow ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) | 0.8.10-aio All-in-One or 0.4.1 BLE Bridge | 16 MB, LR1110 + 37-key QWERTY · Standalone MT+MC (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or BLE bridge |
+| [LILYGO T-Deck Plus](https://anubisdarkwatch.github.io/Nexus-GO/#Deck) | 0.8.10-comm All-in-One or 0.7.0-dev RX | 16 MB, SX1262 · Standalone MT+MC communicator (Custom RF SF/BW/CR, US/EU/UK/ANZ, GitHub Cloud OTA) or Field Receiver |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
 | M5Stack Tab5 Atlas | 0.2.0 | Early P4 v0.1–1.x, 16 MB |
