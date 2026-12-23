@@ -1,6 +1,6 @@
 import {validateProfile} from './profile.js?v=190';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=191';
+import {boards,images} from './catalog.js?v=192';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -70,7 +70,8 @@ export function identify(d){
 export async function assemble(board,rev,packed,g,key,size){
  const expected=variant(board,boards[board][2],rev,size);
  key??=expected;
- check(key===expected||(board==='L2'&&['L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
+ check(key===expected||(board==='L2'&&['L2aio','L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
+  (board==='M9'&&key==='M9aio')||(board==='Deck'&&key==='DeckAio')||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
  const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');

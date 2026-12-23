@@ -1,17 +1,17 @@
-import {boards,images} from './catalog.js?v=191';
+import {boards,images} from './catalog.js?v=192';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=191';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=192';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
 const show=(id,yes)=>$(id).hidden=!yes;
 const supported=!!(window.isSecureContext&&navigator.serial&&window.showSaveFilePicker&&window.showOpenFilePicker&&window.top===window);
 const devices={
- L2:['Wio Tracker L2 Pro','Bridge Meshtastic and MeshCore','Seeed Studio · L2 Pro with a MeshCore Bluetooth companion','l2',
- 'Attach the antenna. Plug the L2 Pro into your computer. Leave the MeshCore companion unplugged from USB.',
+ L2:['Wio Tracker L2 Pro','All-in-One MT+MC or BLE Bridge','Seeed Studio · SX1262 · Standalone Touch QWERTY or BLE companion','l2',
+ 'Attach the antenna. Plug the L2 Pro into your computer. Leave any MeshCore companion unplugged from USB.',
  'Hold USER/BOOT, tap RST, then release USER/BOOT.'],
- M9:['Elecrow ThinkNode M9','Bridge & message MT / MC · Beta','Elecrow · LR1110 + 37-key QWERTY · On-device Compose & BLE MeshCore','m9',
+ M9:['Elecrow ThinkNode M9','All-in-One MT+MC or BLE Bridge · Beta','Elecrow · LR1110 + 37-key QWERTY · Standalone or BLE companion','m9',
  'Attach the antenna, power on the M9, and connect a USB-C data cable. Leave the MeshCore companion unplugged from USB. First boot may take ~30s to update LR1110 radio firmware.',
  'The M9 uses a WCH CH340 USB-serial chip that enters boot mode automatically. Install the CH340 driver if no port appears, close serial monitors, and retry with a data cable.'],
  Tanmatsu:['Tanmatsu','F1 switches to Meshtastic · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
@@ -26,7 +26,7 @@ const devices={
  D1001:['reTerminal D1001','Use a touchscreen dashboard','Seeed Studio · Command Center display','d-live',
  'Power on the D1001. Connect its P4 programming port to your computer.',
  'Check that the cable is plugged into the P4 programming port. Leave the C6 alone.'],
- Deck:['T-Deck Plus','Receive mesh traffic','LILYGO · SX1262 · US 915 MHz · Plus model only','deck',
+ Deck:['T-Deck Plus','All-in-One MT+MC or Field Receiver','LILYGO · SX1262 · US 915 MHz · Plus model only','deck',
  'Fit the antenna and plug in the T-Deck Plus. Hold the center trackball, tap RST, then release the trackball.',
  'Repeat the trackball and RST sequence. Check that this is the Plus model, not the T-Deck Pro.'],
  Lab:['W10 LAB','Receive mesh traffic','Meshnology · 1.54″ · E22-900MM22S · US 915 MHz','w10',
@@ -42,15 +42,24 @@ const devices={
  'Use a spare receiver. This replaces the existing radio firmware. Keep your MeshCore and Meshtastic gateways unplugged. Fit the antenna, connect USB, hold BOOT, tap RESET and release BOOT.',
  'Repeat BOOT and RESET with a data cable connected to the XIAO.']
 };
-const routes={'Tanmatsu-app':'appfs','Tanmatsu-usb':'standalone','L2-remote':'remote','L2-channels':'bridge','D1001-remote':'display','D1001-atlas':'atlas'};
+const routes={'Tanmatsu-app':'appfs','Tanmatsu-usb':'standalone','L2-aio':'l2aio','L2-remote':'remote','L2-channels':'bridge','M9-aio':'m9aio','M9-bridge':'m9bridge','Deck-aio':'deckaio','Deck-rx':'deckrx','D1001-remote':'display','D1001-atlas':'atlas'};
 const options={
  Tanmatsu:[
   ['appfs','I use the Tanmatsu launcher','Install or update the Nexus app with BadgeLink. Press F1 for Meshtastic chat.','Keep apps'],
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['bridge','Bridge two radios','Use the L2 Pro with a MeshCore companion. Includes Channels and PIN arrows.','v0.4.3'],
-  ['remote','Connect to a D1001','Keep the same bridge and add remote controls on your reTerminal.','v0.4.3R']
+  ['l2aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore on one L2 Pro using the on-screen Touch QWERTY keyboard + optional Auto-Relay.','v0.8.4-aio'],
+  ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
+  ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
+ ],
+ M9:[
+  ['m9aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore on one M9 using the 37-key QWERTY + optional Auto-Relay. No BLE radio needed.','v0.8.4-aio'],
+  ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
+ ],
+ Deck:[
+  ['deckaio','All-in-One Communicator (MT + MC)','Send & receive both Meshtastic and MeshCore directly on one T-Deck Plus + optional Auto-Relay. No pairing key needed.','v0.8.4-comm'],
+  ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
   ['display','Control an L2 Pro','Pair the display and L2 using one file.','L2 Remote'],
@@ -63,8 +72,12 @@ const complete={
  standalone:'Power cycle normally. Press the top-row red × (F1) to switch between Nexus and Meshtastic chat. In chat, F2 shows nodes and F3 selects channels. W requires a serial MeshCore node. Bridging starts paused.',
  Universal:'Use USB setup below to pair both radios. Check the detected flash size there. Forwarding starts paused.',
  Micro:'Open USB setup below to pair both radios. Forwarding starts paused.',
+ l2aio:'No companion radio needed! Tap SEND (or a network card) to type with the on-screen Touch QWERTY keyboard and transmit to MT, MC, or BOTH. Open S SET to change Device Name, Radio Mode, Auto-Relay, TX Power, or Brightness.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
- M9:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to compose and transmit directly to MT, MC, or both.',
+ m9aio:'No companion radio needed! Use the 37-key QWERTY: press W to compose and send to MT, MC, or BOTH (Left/Right picks target, Enter sends), S for Settings (Device Name, Mode, Auto-Relay, TX Power, Brightness), or Mute for chimes.',
+ m9bridge:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to compose and transmit directly to MT, MC, or both.',
+ deckaio:'No companion or pairing key needed! Press W (or tap SEND) to transmit to MT, MC, or BOTH. Open S SET (tap or trackball) to edit your Device Name, Radio Mode, Auto-Relay, TX Power, or Brightness.',
+ deckrx:'Check for Nexus GO. Press M for LongFast or D for adaptive CAD.',
  remote:'On the L2, pair your companion under Channels → BLE nodes → PIN. On the D1001, open Connections → L2 Remote. Check both channels, then tap Channels → D1001 → Allow remote controls on the L2.',
  display:'Choose Connections → L2 Remote on the D1001. On the paired L2, open Channels → D1001 and allow controls when ready.',
  profile:'On the D1001, select the connection you configured in the setup kit. Verify both channels before enabling the bridge.',
@@ -84,8 +97,8 @@ const fileTypes={
 };
 let board='',goal='',profile=null,group=null,fileName='',backupName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
 const remote=()=>['remote','display'].includes(goal);
-const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:['Deck','Lab','Nano','Tab'].includes(board)?'group':'';
-const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':board;
+const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:(goal==='deckrx'||['Lab','Nano','Tab'].includes(board))?'group':'';
+const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='l2aio'?'L2aio':goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':goal==='m9aio'?'M9aio':goal==='m9bridge'?'M9':goal==='deckaio'?'DeckAio':goal==='deckrx'?'Deck':board;
 const version=()=>goal==='demo'?'0.1.1':board==='D1001'?'0.3.0':images[key()]?.version||boards[board][1];
 const routeName=()=>Object.keys(routes).find(k=>routes[k]===goal)||board||'flasher';
 const offline='<a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip" download>Offline updater</a>';
@@ -283,10 +296,11 @@ async function start(){
   const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k,device.size);
   update('Reading your device',board==='M9'?'Reading 16 MB backup over CH340 USB-serial. Keep USB connected and this tab in the foreground (about 4–7 minutes at 460800 baud).':'Keep USB connected and this tab open. This can take a few minutes.',['meter']);
   const old=await readAll(device,rate);
-  action=board==='L2'?await planL2(old,target,k):plan(board,old,target);
+  const isAio=['L2aio','M9aio','DeckAio'].includes(k);
+  action=(board==='L2'&&!isAio)?await planL2(old,target,k):plan(board,old,target);
   if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);
-  if(action.mode==='install'&&board==='L2')action=await fullL2(action,await firmware('L2fs'));
-  if(action.mode==='install'&&board==='M9')action=await fullL2(action,await firmware('M9fs'),'M9','M9fs');
+  if(action.mode==='install'&&board==='L2'&&!isAio)action=await fullL2(action,await firmware('L2fs'));
+  if(action.mode==='install'&&board==='M9'&&!isAio)action=await fullL2(action,await firmware('M9fs'),'M9','M9fs');
   backup=await snapshot(device,old);
   update('Save a backup','Save your current firmware to a new file. Keep it private. You can restore it on this device if needed.',['backup','cancel']);
  }catch(e){

@@ -1,6 +1,6 @@
 import {atlasProfile,validateProfile} from './profile.js?v=190';
-import {boards} from './catalog.js?v=191';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=191';
+import {boards} from './catalog.js?v=192';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=192';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
@@ -26,9 +26,11 @@ const dLive=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value===
 let profile=null, profileFor='';
 const l2remote=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
 const channelsBuild=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
-const l2version=()=>({L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
+const l2version=()=>({L2aio:'0.8.4-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
+const m9version=()=>({M9aio:'0.8.4-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
+const deckversion=()=>({DeckAio:'0.8.4-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
 const command=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='command';
-const paired=()=>!recover()&&!slotMode()&&(['Deck','Lab','Nano','Tab'].includes(board)||dLive());
+const paired=()=>!recover()&&!slotMode()&&((board==='Deck'&&$('deckrelease').value==='Deck')||['Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function drawRecovery(){
  const rec=pendingWrite(),el=$('recoveryBanner');
@@ -43,7 +45,7 @@ function ready(){
 function busy(value){
  pending=value;
  document.dispatchEvent(new CustomEvent('nexus-busy',{detail:value}));
- for(const b of document.querySelectorAll('#switch button,#filters button,#release,#drelease,#grid button,#confirm,#profileLoad,#create,#open,#load'))b.disabled=value;
+ for(const b of document.querySelectorAll('#switch button,#filters button,#release,#m9release,#deckrelease,#drelease,#grid button,#confirm,#profileLoad,#create,#open,#load'))b.disabled=value;
  $('grid').classList.toggle('busy',value);ready();
 }
 function pairInfo(){
@@ -62,7 +64,7 @@ function choose(k,scroll=false){
  txt('profileHint',l2remote()?'Only pairing settings go on the L2. Keep Meshtastic Wi-Fi off.':'For L2 Remote, use the same setup profile on the L2 Pro v0.4.3R. Files stay on your computer.');
  txt('profileState',profile?(l2remote()?'D1001 profile loaded. Verify it matches your display.':validateProfile(profile)):l2remote()?'Load the same private/D1001.nxprofile used for Command Center v0.3.0. A Nano key alone cannot pair this remote.':'Choose your Nano .nxkey for Atlas only, or a D1001.nxprofile from the setup kit for other connections.');
  txt('betaText','Tap or hold the arrows in Channels → BLE nodes → PIN, then choose Use PIN. '+(l2remote()?'Open L2 Remote on the display. On the L2, tap Channels → D1001 to allow controls.':'Tap Channels on Home to select both radios. This build runs without the D1001.'));
- visible('installOptions',opMode==='install');visible('l2version',k==='L2');visible('fixedversion',k!=='L2'&&k!=='D1001');visible('dversion',k==='D1001');
+ visible('installOptions',opMode==='install');visible('l2version',k==='L2');visible('m9version',k==='M9');visible('deckversion',k==='Deck');visible('fixedversion',!['L2','M9','Deck','D1001'].includes(k));visible('dversion',k==='D1001');
  visible('slotBox',slotMode());
  $('manual').href='./docs.html#'+((command()||dLive())&&opMode==='install'?'d-live':chapters[k]);
  txt('fixedversion','Firmware v'+v+(k==='M9'?' · Beta (hardware test)':k==='D1001'?' · Auto-select P4 revision':''));
@@ -138,18 +140,18 @@ async function start(){
  if(!supported)return support();
  busy(true);txt('error','');txt('device','');txt('saved','');
  visible('setup',false);visible('job',true);
- txt('step',boards[board][0]+(recover()?' • RESTORE':slotMode()?' • SLOT '+($('slotTarget').value==='ota_0'?'A':'B'):' • v'+(board==='L2'?l2version():command()?'0.3.0 Command Center':dLive()?'0.2.0 Nano Live':board==='D1001'?'0.1.1 demo':boards[board][1])));
+ txt('step',boards[board][0]+(recover()?' • RESTORE':slotMode()?' • SLOT '+($('slotTarget').value==='ota_0'?'A':'B'):' • v'+(board==='L2'?l2version():board==='M9'?m9version():board==='Deck'?deckversion():command()?'0.3.0 Command Center':dLive()?'0.2.0 Nano Live':board==='D1001'?'0.1.1 demo':boards[board][1])));
  show('Connect USB','Choose the boot port for the selected device.',[],true);
  try{
   const port=await navigator.serial.requestPort();
   show('Checking board','Checking chip, security state and flash size.',[],true);
   dev=await connect(port,board);txt('device',dev.description);
-  let target;
+  let target,selectedKey=dev.key;
   if(recover()){
    action=await restore(dev,new Uint8Array(await (await source.getFile()).arrayBuffer()));
   }else if(!slotMode()){
-   const key=board==='L2'?$('release').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
-   target=await assemble(board,dev.rev,await packed(key),(command()||l2remote())?{profile}:group,key,dev.size);
+   selectedKey=board==='L2'?$('release').value:board==='M9'?$('m9release').value:board==='Deck'?$('deckrelease').value:command()?dev.key.replace('D1001-','D1001-command-'):dLive()?dev.key.replace('D1001-','D1001-live-'):dev.key;
+   target=await assemble(board,dev.rev,await packed(selectedKey),(command()||l2remote())?{profile}:group,selectedKey,dev.size);
   }
   show('Reading full flash',board==='M9'?'Reading 16 MB backup over CH340 USB-serial (about 4–7 minutes at 460800 baud). Keep USB connected and this tab in the foreground.':'Allow several minutes. Keep USB connected and this tab in the foreground.',[],true);
   const old=await readAll(dev,rate);
@@ -160,9 +162,10 @@ async function start(){
    if(slotInfo.activeSlot===want)return await finish('Already active','The device is already set to boot '+(want==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)')+'. No changes made.');
    action=buildOtaData(old,want);
   }else if(!recover()){
-   action=board==='L2'?await planL2(old,target,$('release').value):plan(board,old,target);
-   if(action.mode==='install'&&board==='L2')action=await fullL2(action,await packed('L2fs'));
-   if(action.mode==='install'&&board==='M9')action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
+   const isAio=['L2aio','M9aio','DeckAio'].includes(selectedKey);
+   action=(board==='L2'&&!isAio)?await planL2(old,target,selectedKey):plan(board,old,target);
+   if(action.mode==='install'&&board==='L2'&&!isAio)action=await fullL2(action,await packed('L2fs'));
+   if(action.mode==='install'&&board==='M9'&&!isAio)action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
    if(action.mode==='current')return await finish('Already installed','The selected firmware and settings match. No changes made. Reset if needed.');
   }
   backup=await snapshot(dev,old);
@@ -231,7 +234,7 @@ for(const k of order){
  b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':k;history.replaceState(null,'','#'+last)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R · Earlier versions available':k==='M9'?' beta':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R / v0.8.4-aio All-in-One':k==='M9'?' BLE Bridge / v0.8.4-aio All-in-One':k==='Deck'?' / v0.8.4-comm All-in-One':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode('install');$('restore').onclick=()=>mode('restore');
@@ -254,20 +257,24 @@ txt('reason',supported?'Web Serial and local file access are available. The boar
  !isSecureContext?'This connection needs HTTPS or localhost.':'This browser lacks Web Serial or the required local file pickers. You can still explore devices and download apps.');
 if(!supported)txt('starttext','USB requirements');
 $('drelease').onchange=()=>choose('D1001');
+$('m9release').onchange=()=>choose('M9');
+$('deckrelease').onchange=()=>choose('Deck');
 $('release').onchange=()=>{
  choose('L2');
- last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':'L2';
+ last=$('release').value==='L2aio'?'L2-aio':l2remote()?'L2-remote':channelsBuild()?'L2-channels':'L2';
  history.replaceState(null,'','#'+last);
 };
 let last='';
 function route(){
  if(pending){history.replaceState(null,'','#'+last);return}
  const anchor=hash(),low=anchor.toLowerCase();
- const l2Alias=low==='l2-remote'?'L2-remote':low==='l2-channels'?'L2-channels':'';
+ const l2Alias=low==='l2-remote'?'L2-remote':low==='l2-channels'?'L2-channels':low==='l2-aio'?'L2-aio':'';
+ const m9Alias=low==='m9-aio'?'M9-aio':low==='m9-bridge'?'M9-bridge':'';
+ const deckAlias=low==='deck-aio'?'Deck-aio':low==='deck-rx'?'Deck-rx':'';
  const boardHit=order.find(k=>k.toLowerCase()===low)||'';
- const h=l2Alias?'L2':boardHit||low;
+ const h=l2Alias?'L2':m9Alias?'M9':deckAlias?'Deck':boardHit||low;
  const apps=h==='apps',guide=['guide','keys','compat','m9guide'].includes(h),flash=!apps&&!guide;
- last=l2Alias||boardHit||h;visible('apps',apps);visible('guide',guide);visible('station',flash);
+ last=l2Alias||m9Alias||deckAlias||boardHit||h;visible('apps',apps);visible('guide',guide);visible('station',flash);
  for(const [id,active] of [['navflash',flash],['navapps',apps],['navguide',guide]]){
   if(active)$(id).setAttribute('aria-current','page');else $(id).removeAttribute('aria-current');
  }
@@ -275,8 +282,12 @@ function route(){
  txt('subtitle',apps?'Download the Mesh Nexus bridge or connect legacy Nexus GO devices.':guide?'Choose compatible hardware, pair your devices, and recover a backup.':'Install, update, or restore Mesh Nexus and Nexus GO firmware over USB.');
  if(flash){
   if(h==='L2'){
-   $('release').value=l2Alias==='L2-remote'?'L2pinRemote':'L2pin';
+   $('release').value=l2Alias==='L2-remote'?'L2pinRemote':l2Alias==='L2-channels'?'L2pin':'L2aio';
    opMode='install';$('restore').setAttribute('aria-pressed',false);$('install').setAttribute('aria-pressed',true);if($('slotBtn'))$('slotBtn').setAttribute('aria-pressed',false);
+  }else if(h==='M9'){
+   $('m9release').value=m9Alias==='M9-bridge'?'M9':'M9aio';
+  }else if(h==='Deck'){
+   $('deckrelease').value=deckAlias==='Deck-rx'?'Deck':'DeckAio';
   }
   back();selectFilter('All',order.includes(h)?h:board);
  }

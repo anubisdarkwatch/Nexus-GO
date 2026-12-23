@@ -9,12 +9,12 @@
 <link rel="preload" href="./logo.png" as="image" fetchpriority="high">
 <link rel="preload" href="./art/Orbitron.ttf" as="font" type="font/ttf" crossorigin>
 <link rel="preload" href="./art/glyphs.png" as="image">
-<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=190"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=191"></script>
+<link rel="icon" href="./logo.png"><link rel="stylesheet" href="./ui.css?v=190"><link rel="stylesheet" href="./intro.css?v=130"><script type="module" src="./ui.js?v=192"></script>
 </head>
 <body>
 <dialog id="nxIntro" aria-label="Mesh Nexus startup">
   <canvas class="field" aria-hidden="true"></canvas>
-  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.9.1</span></div>
+  <div class="edge"><b>FIRMWARE FLASHER</b><span>V1.9.2</span></div>
   <div class="unit" aria-hidden="true">
     <div class="seal">
       <svg class="wires" viewBox="0 0 1600 300" preserveAspectRatio="none">
@@ -64,7 +64,9 @@
 <div class="switch" id="switch"><button id="install" aria-pressed="true"><i data-i="download"></i>Install</button><button id="restore" aria-pressed="false"><i data-i="restore"></i>Restore</button><button id="slotBtn" aria-pressed="false"><i data-i="sliders"></i>Slot A/B</button></div>
 <div class="model"><h3 id="title"></h3><p id="spec"></p><a id="manual" href="./docs.html">Device guide ↗</a></div>
 <div id="installOptions">
-<div id="l2version"><label for="release">Firmware version</label><div class="select"><select id="release"><option value="L2pin">v0.4.3 · Standalone</option><option value="L2pinRemote">v0.4.3R · D1001 Remote</option><optgroup label="Earlier releases"><option value="L2remote">v0.4.2R · D1001 Remote</option><option value="L2channels">v0.4.1 · Channels</option><option value="L2">v0.4.0 · Link</option><option value="L2stable">v0.3.9 · Link</option></optgroup></select><i data-i="chevron"></i></div></div>
+<div id="l2version"><label for="release">Firmware version</label><div class="select"><select id="release"><option value="L2aio">v0.8.4-aio · All-in-One (No companion)</option><option value="L2pin">v0.4.3 · Standalone BLE Bridge</option><option value="L2pinRemote">v0.4.3R · D1001 Remote</option><optgroup label="Earlier releases"><option value="L2remote">v0.4.2R · D1001 Remote</option><option value="L2channels">v0.4.1 · Channels</option><option value="L2">v0.4.0 · Link</option><option value="L2stable">v0.3.9 · Link</option></optgroup></select><i data-i="chevron"></i></div></div>
+<div id="m9version" hidden><label for="m9release">Firmware version</label><div class="select"><select id="m9release"><option value="M9aio">v0.8.4-aio · All-in-One (No companion)</option><option value="M9">v0.4.1 · BLE Bridge (Meshtastic + MC)</option></select><i data-i="chevron"></i></div></div>
+<div id="deckversion" hidden><label for="deckrelease">Firmware version</label><div class="select"><select id="deckrelease"><option value="DeckAio">v0.8.4-comm · All-in-One Communicator</option><option value="Deck">v0.7.0-dev · Field Receiver (RX + Nano)</option></select><i data-i="chevron"></i></div></div>
 <div id="dversion" hidden><label for="drelease">Firmware version</label><div class="select"><select id="drelease"><option value="command">v0.3.0 · Command Center</option><option value="live">v0.2.0 · Nano Live (legacy)</option><option value="demo">v0.1.1 · Tested offline demo</option></select><i data-i="chevron"></i></div></div>
 <p id="fixedversion" hidden></p></div>
 <div id="provision" hidden><div class="row"><h4 id="profileTitle">Connection profile</h4><a href="./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip" download>Setup kit ↓</a></div><p id="profileState"></p><button id="profileLoad"><i data-i="folder"></i><span id="profileLabel">Load profile or Nano key</span></button><p id="profileHint"></p></div>
@@ -110,7 +112,7 @@
 <details><summary>Supported hardware and releases</summary><div id="versions"></div><p>Browser flashing is in beta. The L2 v0.3.9 bridge was confirmed on hardware. The D1001 offline demo was tested on hardware. The L2 PIN update passed field testing. ThinkNode M9 v0.4.1 beta adds on-device QWERTY Compose &amp; Send (MT, MC, or Both) and upgrades v0.4.0 units app-only while preserving settings. Save a backup before using the browser flasher. No C6 companion firmware is written.</p><a href="./checksums.txt">File checksums</a> · <a href="https://github.com/anubisdarkwatch/Nexus-GO/tree/gh-pages/licenses">Licenses</a></details>
 </section>
 </main>
-<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.9.1</span><a href="./diagnostics.html">Diagnostics</a><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
+<footer><div class="wrap"><span>Mesh Nexus <b>/</b> Anubis Darkwatch <b>/</b> v1.9.2</span><a href="./diagnostics.html">Diagnostics</a><a href="https://github.com/anubisdarkwatch/Mesh-Nexus" target="_blank" rel="noopener">Mesh Nexus</a><a target="_blank" rel="noopener" href="https://github.com/anubisdarkwatch/Nexus-GO">Nexus GO</a><a href="#guide">Help</a></div></footer>
 <dialog id="theme" aria-labelledby="themeTitle">
 <div class="row"><h2 id="themeTitle"><i data-i="palette"></i>Appearance</h2><button id="themeClose" aria-label="Close appearance"><i data-i="close"></i></button></div>
 <label class="checkline"><input type="checkbox" id="nxAuto" checked>Show the intro on startup</label>
