@@ -4,6 +4,8 @@
 #include <Wire.h>
 #include <LovyanGFX.hpp>
 #include <RadioLib.h>
+#include "driver/gpio.h"
+#include "soc/usb_serial_jtag_struct.h"
 
 // Elecrow ThinkNode M9 Hardware Pinout (ESP32-S3-R8, 16MB Flash, 8MB OPI PSRAM)
 #define M9_VEXT_EN       18   // LOW = power on peripherals
@@ -147,6 +149,18 @@ static void m9BoardEarlyInit() {
 static bool m9ProbeKeypad() {
   static bool busesInit = false;
   if (!busesInit) {
+    // CRITICAL on ESP32-S3 + Arduino-ESP32 2.0 (ESP-IDF 4.4):
+    // M9_I2C_SDA is GPIO 20 (native USB D+). Explicitly disable USB Serial/JTAG PHY
+    // and its internal D+ pullup so GPIO 20 is released to the I2C peripheral!
+    USB_SERIAL_JTAG.conf0.usb_pad_enable = 0;
+    USB_SERIAL_JTAG.conf0.pad_pull_override = 1;
+    USB_SERIAL_JTAG.conf0.dp_pullup = 0;
+    USB_SERIAL_JTAG.conf0.dp_pulldown = 0;
+    USB_SERIAL_JTAG.conf0.dm_pullup = 0;
+    USB_SERIAL_JTAG.conf0.dm_pulldown = 0;
+    gpio_reset_pin(GPIO_NUM_20);
+    gpio_reset_pin(GPIO_NUM_21);
+    delay(5);
     Wire.begin(M9_I2C_SDA, M9_I2C_SCL, 100000);
     Wire1.begin(M9_I2C1_SDA, M9_I2C1_SCL, 100000);
     busesInit = true;
@@ -160,6 +174,13 @@ static bool m9ProbeKeypad() {
       if (buses[b]->endTransmission() == 0) {
         g_m9KbBus = buses[b];
         g_m9KbAddr = a;
+        // Official Elecrow M9 variant.cpp long-press threshold (700 ms)
+        const uint16_t lpMs = 700;
+        buses[b]->beginTransmission(a);
+        buses[b]->write(uint8_t(0x03));
+        buses[b]->write(uint8_t((lpMs >> 8) & 0xFF));
+        buses[b]->write(uint8_t(lpMs & 0xFF));
+        buses[b]->endTransmission();
         attachInterrupt(digitalPinToInterrupt(M9_KB_INT), onM9KbInt, RISING);
         Serial.printf("M9 STC8H KB ready: addr=0x%02X bus=%s\n", unsigned(a), bnames[b]);
         return true;
@@ -251,6 +272,7 @@ static uint8_t m9PollRawKey() {
   g_m9KbLastKey = c;
   g_m9KbLastKeyMs = now;
 
+  Serial.printf("M9 KEY: 0x%02X\n", unsigned(c));
   digitalWrite(M9_KB_LED, HIGH);
   g_m9KbLightOffMs = now + 4000u;
   return c;

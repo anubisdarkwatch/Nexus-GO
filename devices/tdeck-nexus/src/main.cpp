@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.10-aio";
+  static constexpr const char* FW_VER        = "0.8.11-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.10-aio";
+  static constexpr const char* FW_VER        = "0.8.11-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.10-comm";
+  static constexpr const char* FW_VER        = "0.8.11-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -1194,7 +1194,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.10", 310, 8);
+  g.drawRightString("V0.8.11", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3326,6 +3326,15 @@ void setup() {
 
   Serial.printf("NEXUS GO %s %s | Node !%08lx (%s) | Radio=%s | Sprite=%d\n",
                 BOARD_SIG, FW_VER, (unsigned long)g_nodeId, g_callsign, g_radioReady ? "OK" : "ERR", int(g_hasSprite));
+#if defined(NEXUS_BOARD_M9)
+  if (g_m9KbAddr) {
+    char kbMsg[40];
+    snprintf(kbMsg, sizeof(kbMsg), "M9 Keypad OK (0x%02X)", unsigned(g_m9KbAddr));
+    showToast(kbMsg, 3200);
+  } else {
+    showToast("M9 Keypad not detected!", 4000);
+  }
+#endif
   renderUi();
 }
 
