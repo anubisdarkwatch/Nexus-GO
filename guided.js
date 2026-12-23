@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=190';
+import {boards,images} from './catalog.js?v=191';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=190';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=191';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
@@ -11,7 +11,7 @@ const devices={
  L2:['Wio Tracker L2 Pro','Bridge Meshtastic and MeshCore','Seeed Studio · L2 Pro with a MeshCore Bluetooth companion','l2',
  'Attach the antenna. Plug the L2 Pro into your computer. Leave the MeshCore companion unplugged from USB.',
  'Hold USER/BOOT, tap RST, then release USER/BOOT.'],
- M9:['Elecrow ThinkNode M9','Bridge Meshtastic and MeshCore · Beta','Elecrow · LR1110 + 37-key keypad · BLE MeshCore companion','m9',
+ M9:['Elecrow ThinkNode M9','Bridge & message MT / MC · Beta','Elecrow · LR1110 + 37-key QWERTY · On-device Compose & BLE MeshCore','m9',
  'Attach the antenna, power on the M9, and connect a USB-C data cable. Leave the MeshCore companion unplugged from USB. First boot may take ~30s to update LR1110 radio firmware.',
  'The M9 uses a WCH CH340 USB-serial chip that enters boot mode automatically. Install the CH340 driver if no port appears, close serial monitors, and retry with a data cable.'],
  Tanmatsu:['Tanmatsu','F1 switches to Meshtastic · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
@@ -64,7 +64,7 @@ const complete={
  Universal:'Use USB setup below to pair both radios. Check the detected flash size there. Forwarding starts paused.',
  Micro:'Open USB setup below to pair both radios. Forwarding starts paused.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
- M9:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), then L → BLE nodes to pair MeshCore and enable the bridge.',
+ M9:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to compose and transmit directly to MT, MC, or both.',
  remote:'On the L2, pair your companion under Channels → BLE nodes → PIN. On the D1001, open Connections → L2 Remote. Check both channels, then tap Channels → D1001 → Allow remote controls on the L2.',
  display:'Choose Connections → L2 Remote on the D1001. On the paired L2, open Channels → D1001 and allow controls when ready.',
  profile:'On the D1001, select the connection you configured in the setup kit. Verify both channels before enabling the bridge.',

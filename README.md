@@ -4,7 +4,7 @@
 
 The ecosystem homepage lives at nexus.html. The root and all previous board links still open the flasher. Choose a setup for your goal, search the 28 chapters and print individual chapters in the guide. See [domain preparation](DEPLOYMENT.md) for the planned subdomain.
 
-## USB Web Flasher v1.9.0
+## USB Web Flasher v1.9.1
 
 Choose your device, select a setup, then connect by USB. The guided flasher shows only the options for that device. [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html) keeps the full version selector, Dual-Boot OTA **Slot A/B** switching, and backup recovery.
 
@@ -24,7 +24,7 @@ For a new L2 Remote pair, choose [Connect to a D1001](https://anubisdarkwatch.gi
 | [Universal Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Universal) | 0.1.0-beta.1 | Generic ESP32-S3, standard SPI flash, automatic 4 / 8 / 16 MB selection |
 | [XIAO S3 Micro Bridge](https://anubisdarkwatch.github.io/Nexus-GO/#Micro) | 0.1.0-beta.1 | Bare 8 MB board, external Meshtastic TCP and MeshCore BLE radios |
 | [Seeed Wio Tracker L2 Pro](https://anubisdarkwatch.github.io/Nexus-GO/#L2) | 0.4.3 Standalone or 0.4.3R D1001 Remote | 16 MB, Meshtastic ↔ MeshCore BLE |
-| [Elecrow ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) | 0.4.0 beta | 16 MB, LR1110 + physical keypad, Meshtastic ↔ MeshCore BLE |
+| [Elecrow ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) | 0.4.1 beta | 16 MB, LR1110 + 37-key QWERTY, MT ↔ MC BLE bridge + on-device Compose |
 | LILYGO T-Deck Plus | 0.7.0-dev | 16 MB, SX1262 |
 | Meshnology W10 LAB | 0.4.0-atlas | 16 MB, E22-900MM22S |
 | Seeed 1.47-inch Nano Vision | 0.7.0 | XIAO ESP32-S3 Plus, 16 MB |
@@ -70,11 +70,11 @@ For [v0.4.3R D1001 Remote](https://anubisdarkwatch.github.io/Nexus-GO/#L2-remote
 
 After restart, verify the Meshtastic region, then open Channels → BLE nodes (Link on v0.3.9 or v0.4.0) and pair a MeshCore companion. Confirm the intended channels before enabling forwarding. Keep other bridges on that channel pair paused. Verify delivery on both receiving devices.
 
-### Elecrow ThinkNode M9 v0.4.0 (Beta)
+### Elecrow ThinkNode M9 v0.4.1 (Beta)
 
 [Flash ThinkNode M9](https://anubisdarkwatch.github.io/Nexus-GO/#M9) · [Advanced & restore](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html#M9) · [Setup & keypad guide](https://anubisdarkwatch.github.io/Nexus-GO/docs.html#m9) · [Quick-start notes](https://anubisdarkwatch.github.io/Nexus-GO/advanced.html#m9guide)
 
-Standalone Meshtastic ↔ MeshCore BLE bridge ported from L2 Pro v0.4.0 for Elecrow’s ESP32-S3-R8 + LR1110 handheld. Connect over USB-C (install the WCH CH340 driver if no port appears) and save the verified 16 MB `.nxb` backup before writing so stock firmware can be restored via **Advanced & restore**. Navigate with **Arrows + Enter + Del**, type BLE pairing PIN digits (`0–9`) directly, press **Mute** for GPIO 9 piezo chimes, and **hold FM (Cancel)** to return to Mesh Nexus from native MT UI. Hardware testing is pending.
+Standalone Meshtastic ↔ MeshCore BLE bridge and on-device QWERTY communicator for Elecrow’s ESP32-S3-R8 + LR1110 handheld. Connect over USB-C (install the WCH CH340 driver if no port appears) and save the verified 16 MB `.nxb` backup before writing so stock firmware can be restored via **Advanced & restore** (existing v0.4.0 units upgrade app-only while preserving settings). Navigate with **Arrows + Enter + Del**, press **W** / **C** (or select **Send**) on Home to compose and transmit directly to **MT**, **MC**, or **BOTH** (works even while bridging is paused), type BLE pairing PIN digits (`0–9`) directly, press **Mute** for GPIO 9 piezo chimes, and **hold FM (Cancel)** to return to Mesh Nexus from native MT UI.
 
 ### Software
 

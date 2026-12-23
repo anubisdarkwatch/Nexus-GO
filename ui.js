@@ -1,6 +1,6 @@
 import {atlasProfile,validateProfile} from './profile.js?v=190';
-import {boards} from './catalog.js?v=190';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=190';
+import {boards} from './catalog.js?v=191';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=191';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
@@ -9,7 +9,7 @@ const info={
  Universal:['BRIDGE · BETA','Generic ESP32-S3 with standard SPI flash • Meshtastic TCP and MeshCore BLE','Plug in only the bridge board. Hold BOOT, tap RESET or EN, release BOOT.','Open Universal Bridge USB setup to pair the two radios.'],
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
- M9:['BRIDGE · BETA','Elecrow ThinkNode M9 • LR1110 • Meshtastic ↔ MeshCore BLE (physical keypad)','Attach the antenna, power on, and connect a USB-C data cable. Auto-boot uses the CH340 USB-serial chip (install WCH CH340 driver if no port appears).','Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), then L → BLE nodes to pair MeshCore.'],
+ M9:['BRIDGE · BETA','Elecrow ThinkNode M9 • LR1110 • Meshtastic ↔ MeshCore BLE + on-device QWERTY Compose','Attach the antenna, power on, and connect a USB-C data cable. Auto-boot uses the CH340 USB-serial chip (install WCH CH340 driver if no port appears).','Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to type and send messages directly to MT, MC, or both.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],

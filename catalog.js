@@ -16,7 +16,7 @@ export const boards={
  ],
  "M9": [
   "ThinkNode M9",
-  "0.4.0",
+  "0.4.1",
   "ESP32-S3",
   [
    16
@@ -244,11 +244,11 @@ export const images={
   "slots": []
  },
  "M9": {
-  "sha": "57f80d04f130f400da12ff604ee09d12f3566e8897b7455a48348a106dd2f528",
-  "len": 2634960,
+  "sha": "5ac3ec10e61790a3b4de20ec96b05e728ed8190b249349b658fa9c41e78b6409",
+  "len": 2637616,
   "slots": [],
-  "version": "0.4.0",
-  "appSHA": "c497b10b5e7f2cbed791a1c91e61aa2c15c3c17776e8630e138bef5c47ff509f"
+  "version": "0.4.1",
+  "appSHA": "7466c350f9cc7b0a5717bfc8b00f76a272ca5ee20049edabcba7818cbd13168c"
  },
  "M9fs": {
   "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",
