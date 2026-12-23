@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=192';
+import {boards,images} from './catalog.js?v=193';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=192';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=193';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
@@ -49,16 +49,16 @@ const options={
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore on one L2 Pro using the on-screen Touch QWERTY keyboard + optional Auto-Relay.','v0.8.4-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore across 4 customizable channel slots per side with Touch QWERTY + optional Auto-Relay.','v0.8.5-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore on one M9 using the 37-key QWERTY + optional Auto-Relay. No BLE radio needed.','v0.8.4-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore across 4 customizable channel slots per side using the 37-key QWERTY + optional Auto-Relay.','v0.8.5-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','Send & receive both Meshtastic and MeshCore directly on one T-Deck Plus + optional Auto-Relay. No pairing key needed.','v0.8.4-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','Send & receive both Meshtastic and MeshCore across 4 customizable channel slots per side + optional Auto-Relay. No pairing key needed.','v0.8.5-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
