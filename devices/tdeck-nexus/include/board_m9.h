@@ -25,13 +25,18 @@
 #define M9_LORA_RST      45
 #define M9_LORA_TCXO     3.3f
 
-// STC8H 37-key QWERTY Keypad (I2C0)
+// STC8H 37-key QWERTY Keypad (I2C0 on SDA 20/SCL 21, or I2C1 on SDA 7/SCL 6 for V1)
 #define M9_I2C_SDA       20
 #define M9_I2C_SCL       21
+#define M9_I2C1_SDA      7
+#define M9_I2C1_SCL      6
 #define M9_KB_INT        12   // Idle LOW, rising edge on key press
 #define M9_KB_LED        46
 #define M9_KB_ADDR_V1    0x6C
 #define M9_KB_ADDR_V2    0x6D
+#define M9_KB_REG_BAT    0x01 // Battery voltage LSB (or key reg on alt STC8H rev)
+#define M9_KB_REG_KEY    0x05 // STC8_REG_ADDR_MATRIX_KEY
+#define M9_KB_REG_STATE  0x06
 
 // Piezo Buzzer & Battery & GPS
 #define M9_BUZZER_PIN    9
@@ -113,16 +118,21 @@ public:
 
 // STC8H I2C Keypad state
 static volatile bool g_m9KbIrq = false;
+static TwoWire* g_m9KbBus = nullptr;
 static uint8_t g_m9KbAddr = 0;
 static bool g_m9Muted = false;
 static uint32_t g_m9KbLightOffMs = 0;
+static uint32_t g_m9KbLastProbeMs = 0;
+static uint32_t g_m9KbLastPollMs = 0;
+static uint32_t g_m9KbLastKeyMs = 0;
+static uint8_t g_m9KbLastKey = 0;
 
 static void IRAM_ATTR onM9KbInt() { g_m9KbIrq = true; }
 
 static void m9BoardEarlyInit() {
   pinMode(M9_VEXT_EN, OUTPUT);
   digitalWrite(M9_VEXT_EN, LOW);
-  delay(50);
+  delay(80);
 
   pinMode(M9_LORA_CS, OUTPUT); digitalWrite(M9_LORA_CS, HIGH);
   pinMode(M9_SD_CS, OUTPUT);   digitalWrite(M9_SD_CS, HIGH);
@@ -131,44 +141,118 @@ static void m9BoardEarlyInit() {
   pinMode(M9_BUZZER_PIN, OUTPUT);    digitalWrite(M9_BUZZER_PIN, LOW);
   pinMode(M9_KB_LED, OUTPUT);        digitalWrite(M9_KB_LED, LOW);
   pinMode(M9_KB_INT, INPUT);
-  delay(80);
+  delay(220); // Allow STC8H 8051 keypad MCU to finish power-on reset
+}
+
+static bool m9ProbeKeypad() {
+  static bool busesInit = false;
+  if (!busesInit) {
+    Wire.begin(M9_I2C_SDA, M9_I2C_SCL, 100000);
+    Wire1.begin(M9_I2C1_SDA, M9_I2C1_SCL, 100000);
+    busesInit = true;
+    delay(20);
+  }
+  TwoWire* buses[2] = {&Wire, &Wire1};
+  const char* bnames[2] = {"Wire(20/21)", "Wire1(7/6)"};
+  for (int b = 0; b < 2; ++b) {
+    for (uint8_t a : {(uint8_t)M9_KB_ADDR_V2, (uint8_t)M9_KB_ADDR_V1}) {
+      buses[b]->beginTransmission(a);
+      if (buses[b]->endTransmission() == 0) {
+        g_m9KbBus = buses[b];
+        g_m9KbAddr = a;
+        attachInterrupt(digitalPinToInterrupt(M9_KB_INT), onM9KbInt, RISING);
+        Serial.printf("M9 STC8H KB ready: addr=0x%02X bus=%s\n", unsigned(a), bnames[b]);
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 static void m9InitKeypad() {
-  Wire.begin(M9_I2C_SDA, M9_I2C_SCL, 100000);
-  for (uint8_t a : {(uint8_t)M9_KB_ADDR_V2, (uint8_t)M9_KB_ADDR_V1}) {
-    Wire.beginTransmission(a);
-    if (Wire.endTransmission() == 0) {
-      g_m9KbAddr = a;
-      break;
+  if (!m9ProbeKeypad()) {
+    // Log full I2C scan once to aid field diagnostics if STC8H is slow to boot
+    Serial.print("M9 KB not ready yet; I2C0 scan:");
+    for (uint8_t a = 8; a < 120; ++a) {
+      Wire.beginTransmission(a);
+      if (Wire.endTransmission() == 0) Serial.printf(" 0x%02X", unsigned(a));
     }
+    Serial.print(" | I2C1 scan:");
+    for (uint8_t a = 8; a < 120; ++a) {
+      Wire1.beginTransmission(a);
+      if (Wire1.endTransmission() == 0) Serial.printf(" 0x%02X", unsigned(a));
+    }
+    Serial.println();
   }
-  if (g_m9KbAddr) {
-    // Configure long-press threshold (700 ms)
-    Wire.beginTransmission(g_m9KbAddr);
-    Wire.write(uint8_t(0x03));
-    Wire.write(uint8_t((700 >> 8) & 0xFF));
-    Wire.write(uint8_t(700 & 0xFF));
-    Wire.endTransmission();
-    attachInterrupt(digitalPinToInterrupt(M9_KB_INT), onM9KbInt, RISING);
+  g_m9KbLastProbeMs = millis();
+}
+
+static uint8_t m9ReadKbReg(uint8_t reg) {
+  if (!g_m9KbBus || !g_m9KbAddr) return 0xFF;
+  g_m9KbBus->beginTransmission(g_m9KbAddr);
+  g_m9KbBus->write(reg);
+  if (g_m9KbBus->endTransmission(false) == 0 && g_m9KbBus->requestFrom(g_m9KbAddr, uint8_t(1)) == 1) {
+    return g_m9KbBus->read();
   }
+  // Fallback with explicit STOP before START (some STC8H I2C slaves prefer stop+start)
+  g_m9KbBus->beginTransmission(g_m9KbAddr);
+  g_m9KbBus->write(reg);
+  if (g_m9KbBus->endTransmission(true) != 0) return 0xFF;
+  delayMicroseconds(200);
+  if (g_m9KbBus->requestFrom(g_m9KbAddr, uint8_t(1)) != 1) return 0xFF;
+  return g_m9KbBus->read();
+}
+
+static bool m9IsValidKey(uint8_t c) {
+  if (c == 0x00 || c == 0xFF || c == 0x88) return false;
+  if (c >= 0x20 && c <= 0x7E) return true;
+  if (c == 0x08 || c == 0x0D || c == 0x0A || c == 0x1B) return true;
+  if (c >= 0x81 && c <= 0x89) return true;
+  if (c >= 0xB4 && c <= 0xB7) return true;
+  return false;
 }
 
 static uint8_t m9PollRawKey() {
-  if (g_m9KbLightOffMs && millis() >= g_m9KbLightOffMs) {
+  uint32_t now = millis();
+  if (g_m9KbLightOffMs && now >= g_m9KbLightOffMs) {
     digitalWrite(M9_KB_LED, LOW);
     g_m9KbLightOffMs = 0;
   }
-  if (!g_m9KbAddr || (!g_m9KbIrq && !digitalRead(M9_KB_INT))) return 0;
+  if (!g_m9KbAddr) {
+    if ((now - g_m9KbLastProbeMs) >= 1000u) {
+      g_m9KbLastProbeMs = now;
+      m9ProbeKeypad();
+    }
+    return 0;
+  }
+
+  bool fromInt = g_m9KbIrq || (digitalRead(M9_KB_INT) == HIGH);
+  bool periodicPoll = ((now - g_m9KbLastPollMs) >= 45u);
+  if (!fromInt && !periodicPoll) return 0;
   g_m9KbIrq = false;
-  Wire.beginTransmission(g_m9KbAddr);
-  Wire.write(uint8_t(0x01));
-  if (Wire.endTransmission(false) != 0) return 0;
-  if (Wire.requestFrom(g_m9KbAddr, uint8_t(1)) != 1) return 0;
-  uint8_t c = Wire.read();
-  if (c == 0 || c == 0xFF || c == 0x88) return 0;
+  g_m9KbLastPollMs = now;
+
+  // Read STC8_REG_ADDR_MATRIX_KEY (0x05) first
+  uint8_t c = m9ReadKbReg(M9_KB_REG_KEY);
+  if (!m9IsValidKey(c) && fromInt) {
+    // Allow STC8H 2ms to latch keycode after raising KB_INT, then retry 0x05
+    delay(2);
+    c = m9ReadKbReg(M9_KB_REG_KEY);
+    if (!m9IsValidKey(c)) {
+      // Fallback for alternate STC8H firmware that maps keycode to reg 0x01
+      uint8_t c1 = m9ReadKbReg(M9_KB_REG_BAT);
+      if (m9IsValidKey(c1)) c = c1;
+    }
+  }
+  if (!m9IsValidKey(c)) return 0;
+
+  // Suppress rapid bounce if KB_INT stays HIGH while key is briefly held
+  if (c == g_m9KbLastKey && (now - g_m9KbLastKeyMs) < 130u) return 0;
+  g_m9KbLastKey = c;
+  g_m9KbLastKeyMs = now;
+
   digitalWrite(M9_KB_LED, HIGH);
-  g_m9KbLightOffMs = millis() + 4000u;
+  g_m9KbLightOffMs = now + 4000u;
   return c;
 }
 
