@@ -36,10 +36,36 @@
 // Battery ADC
 #define TDECK_BAT_ADC    4
 
+// Exact LilyGO T-Deck Plus 2.8" IPS ST7789V init registers (matches stock Deck.nx)
+class Panel_TDeckST7789 : public lgfx::Panel_ST7789 {
+protected:
+  const uint8_t* getInitCommands(uint8_t listno) const override {
+    static constexpr uint8_t list0[] = {
+      CMD_PORCTRL,    5, 0x0C, 0x0C, 0x00, 0x33, 0x33,
+      CMD_GCTRL,      1, 0x75,
+      CMD_VCOMS,      1, 0x1A,
+      CMD_LCMCTRL,    1, 0x2C,
+      CMD_VDVVRHEN,   1, 0x01,
+      CMD_VRHS,       1, 0x13,
+      CMD_VDVSET,     1, 0x20,
+      CMD_FRCTR2,     1, 0x0F,
+      CMD_PWCTRL1,    2, 0xA4, 0xA1,
+      CMD_PVGAMCTRL, 14, 0xD0, 0x09, 0x0F, 0x08, 0x07, 0x14, 0x37,
+                         0x44, 0x4D, 0x38, 0x15, 0x16, 0x2C, 0x3E,
+      CMD_NVGAMCTRL, 14, 0xD0, 0x0D, 0x14, 0x0D, 0x0D, 0x09, 0x38,
+                         0x44, 0x4E, 0x3A, 0x17, 0x18, 0x2F, 0x30,
+      CMD_SLPOUT,     0 + CMD_INIT_DELAY, 120,
+      CMD_IDMOFF,     0,
+      CMD_DISPON,     0,
+      0xFF, 0xFF,
+    };
+    return (listno == 0) ? list0 : nullptr;
+  }
+};
+
 class LGFX_TDeck : public lgfx::LGFX_Device {
   lgfx::Bus_SPI      _bus;
-  lgfx::Light_PWM    _light;
-  lgfx::Panel_ST7789 _panel;
+  Panel_TDeckST7789  _panel;
 public:
   LGFX_TDeck() {
     {
@@ -59,15 +85,6 @@ public:
       _panel.setBus(&_bus);
     }
     {
-      auto cfg = _light.config();
-      cfg.pin_bl      = TDECK_TFT_BL;
-      cfg.invert      = false;
-      cfg.freq        = 12000;
-      cfg.pwm_channel = 7;
-      _light.config(cfg);
-      _panel.setLight(&_light);
-    }
-    {
       auto cfg = _panel.config();
       cfg.pin_cs           = TDECK_TFT_CS;
       cfg.pin_rst          = -1;
@@ -83,7 +100,7 @@ public:
       cfg.dummy_read_bits  = 1;
       cfg.readable         = true;
       cfg.invert           = true;
-      cfg.rgb_order        = false;
+      cfg.rgb_order        = true;
       cfg.dlen_16bit       = false;
       cfg.bus_shared       = true;
       _panel.config(cfg);
@@ -91,3 +108,25 @@ public:
     setPanel(&_panel);
   }
 };
+
+// Official LilyGO T-Deck 16-step single-wire backlight controller (AW9364/SGM31323 on GPIO42)
+// Holding solid HIGH after reset = true 100% hardware brightness (no LEDC PWM dimming glitches).
+static inline void tdeckSetBacklightLevel(uint8_t idx0to3) {
+  static constexpr uint8_t STEPS[4] = {3, 7, 11, 16};
+  uint8_t step = STEPS[idx0to3 & 3];
+  pinMode(TDECK_TFT_BL, OUTPUT);
+  // Reset controller (>= 2.5 ms LOW)
+  digitalWrite(TDECK_TFT_BL, LOW);
+  delay(3);
+  // Enter max brightness (step 16)
+  digitalWrite(TDECK_TFT_BL, HIGH);
+  delayMicroseconds(30);
+  // Step down (16 - step) times; Level 4 sends 0 pulses -> solid HIGH 100% max
+  uint8_t pulses = 16 - step;
+  for (uint8_t i = 0; i < pulses; ++i) {
+    digitalWrite(TDECK_TFT_BL, LOW);
+    delayMicroseconds(2);
+    digitalWrite(TDECK_TFT_BL, HIGH);
+    delayMicroseconds(2);
+  }
+}
