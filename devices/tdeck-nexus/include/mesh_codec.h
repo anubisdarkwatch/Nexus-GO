@@ -282,10 +282,68 @@ struct MtDecoded {
 };
 
 inline uint8_t mtChannelHash(const char* name, const uint8_t psk[16]) {
+  const char* eff = (name && *name) ? name : "LongFast";
   uint8_t h = 0;
-  for (const char* p = name; p && *p; ++p) h ^= uint8_t(*p);
+  for (const char* p = eff; *p; ++p) h ^= uint8_t(*p);
   for (int i = 0; i < 16; ++i) h ^= psk[i];
   return h;
+}
+
+// Official Meshtastic 1-byte simple PSK expansion (pskId 1..10 -> AQ==..Cg==; 0 = unencrypted)
+inline void mtExpandSimplePsk(uint8_t pskId, uint8_t out[16]) {
+  if (pskId == 0) {
+    memset(out, 0, 16);
+    return;
+  }
+  memcpy(out, MT_DEFAULT_PSK, 16);
+  out[15] = uint8_t(MT_DEFAULT_PSK[15] + (pskId - 1));
+}
+
+// Decode 32-char hex string into 16 bytes (returns true on valid 32 hex chars)
+inline bool parseHex16(const char* hex, uint8_t out[16]) {
+  if (!hex || strlen(hex) != 32) return false;
+  auto nib = [](char c) -> int {
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+  };
+  for (int i = 0; i < 16; ++i) {
+    int hi = nib(hex[i * 2]), lo = nib(hex[i * 2 + 1]);
+    if (hi < 0 || lo < 0) return false;
+    out[i] = uint8_t((hi << 4) | lo);
+  }
+  return true;
+}
+
+// Official MeshCore channel key derivation:
+// "Public" (or empty) -> MC_PUBLIC_PSK; "#name" -> SHA256("#lowercase_name")[0..15]; 32-hex -> raw key
+inline void mcDeriveChannelPsk(const char* name, uint8_t out[16]) {
+  if (!name || !*name) {
+    memcpy(out, MC_PUBLIC_PSK, 16);
+    return;
+  }
+  // Case-insensitive check for "Public"
+  if ((name[0] == 'P' || name[0] == 'p') && (name[1] == 'u' || name[1] == 'U') &&
+      (name[2] == 'b' || name[2] == 'B') && (name[3] == 'l' || name[3] == 'L') &&
+      (name[4] == 'i' || name[4] == 'I') && (name[5] == 'c' || name[5] == 'C') && name[6] == '\0') {
+    memcpy(out, MC_PUBLIC_PSK, 16);
+    return;
+  }
+  if (parseHex16(name, out)) return;
+
+  char norm[40];
+  size_t pos = 0;
+  if (name[0] != '#') norm[pos++] = '#';
+  for (size_t i = 0; name[i] && pos < sizeof(norm) - 1; ++i) {
+    char c = name[i];
+    if (c >= 'A' && c <= 'Z') c = char(c + 32);
+    norm[pos++] = c;
+  }
+  norm[pos] = '\0';
+  uint8_t digest[32];
+  detail::sha256(reinterpret_cast<const uint8_t*>(norm), pos, digest);
+  memcpy(out, digest, 16);
 }
 
 inline void mtNonce(uint32_t pktId, uint32_t src, uint8_t nonce[16]) {

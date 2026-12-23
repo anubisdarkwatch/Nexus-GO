@@ -11,14 +11,14 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER       = "0.8.4-aio";
+  static constexpr const char* FW_VER       = "0.8.5-aio";
   static constexpr const char* BOARD_NAME   = "ThinkNode M9";
   static constexpr const char* BOARD_SIG    = "THINKNODE M9";
   static constexpr const char* BOARD_PREFIX = "M9";
   static constexpr const char* RADIO_LABEL  = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER       = "0.8.4-aio";
+  static constexpr const char* FW_VER       = "0.8.5-aio";
   static constexpr const char* BOARD_NAME   = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG    = "L2 PRO";
   static constexpr const char* BOARD_PREFIX = "L2PRO";
@@ -29,7 +29,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER       = "0.8.4-comm";
+  static constexpr const char* FW_VER       = "0.8.5-comm";
   static constexpr const char* BOARD_NAME   = "T-Deck Plus";
   static constexpr const char* BOARD_SIG    = "T-Deck Plus";
   static constexpr const char* BOARD_PREFIX = "TDECK";
@@ -129,7 +129,99 @@ static constexpr RadioProfile PROFILES[2] = {
 
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
-enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4 };
+enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5 };
+enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3 };
+
+// ---------- Multi-Channel Storage (4 MT + 4 MC Slots, Saved to NVS) ----------
+static constexpr int MAX_CH = 4;
+
+struct MtChannelSlot {
+  char name[20];
+  uint8_t pskId;        // 1..10 (AQ==..Cg==), 0 = custom 16-byte key
+  uint8_t customPsk[16];
+};
+
+struct McChannelSlot {
+  char name[24];        // "Public" or "#hashtag" (or 32-hex private key)
+  uint8_t psk[16];
+};
+
+static MtChannelSlot g_mtCh[MAX_CH] = {
+  {"LongFast",  1, {0}},
+  {"Darkwatch", 1, {0}},
+  {"Private",   2, {0}},
+  {"Ops",       1, {0}},
+};
+
+static McChannelSlot g_mcCh[MAX_CH] = {
+  {"Public",     {0}},
+  {"#darkwatch", {0}},
+  {"#test",      {0}},
+  {"#local",     {0}},
+};
+
+static uint8_t g_mtChIdx = 0;
+static uint8_t g_mcChIdx = 0;
+static uint8_t g_chEditNet = 0; // 0 = MT, 1 = MC in SCR_CHANNELS
+static uint8_t g_chEditSlot = 0;
+
+static void mtSlotPsk(uint8_t slot, uint8_t out[16]) {
+  const auto& s = g_mtCh[slot % MAX_CH];
+  if (s.pskId == 0) memcpy(out, s.customPsk, 16);
+  else mtExpandSimplePsk(s.pskId, out);
+}
+
+static void mcRefreshSlot(uint8_t slot) {
+  auto& s = g_mcCh[slot % MAX_CH];
+  mcDeriveChannelPsk(s.name, s.psk);
+}
+
+static void loadChannelsFromPrefs() {
+  g_mtChIdx = prefs.getUChar("mt_idx", 0) % MAX_CH;
+  g_mcChIdx = prefs.getUChar("mc_idx", 0) % MAX_CH;
+  for (uint8_t i = 0; i < MAX_CH; ++i) {
+    char kn[8], kk[8], kc[8], mn[8];
+    snprintf(kn, sizeof(kn), "mt_n%u", i);
+    snprintf(kk, sizeof(kk), "mt_k%u", i);
+    snprintf(kc, sizeof(kc), "mt_c%u", i);
+    snprintf(mn, sizeof(mn), "mc_n%u", i);
+    String sn = prefs.getString(kn, "");
+    if (sn.length() > 0 && sn.length() < sizeof(g_mtCh[i].name)) {
+      strncpy(g_mtCh[i].name, sn.c_str(), sizeof(g_mtCh[i].name) - 1);
+      g_mtCh[i].name[sizeof(g_mtCh[i].name) - 1] = '\0';
+    }
+    uint8_t kid = prefs.getUChar(kk, g_mtCh[i].pskId);
+    if (kid <= 10) g_mtCh[i].pskId = kid;
+    if (g_mtCh[i].pskId == 0) {
+      if (prefs.getBytes(kc, g_mtCh[i].customPsk, 16) != 16) g_mtCh[i].pskId = 1;
+    }
+    String mcSn = prefs.getString(mn, "");
+    if (mcSn.length() > 0 && mcSn.length() < sizeof(g_mcCh[i].name)) {
+      strncpy(g_mcCh[i].name, mcSn.c_str(), sizeof(g_mcCh[i].name) - 1);
+      g_mcCh[i].name[sizeof(g_mcCh[i].name) - 1] = '\0';
+    }
+    mcRefreshSlot(i);
+  }
+}
+
+static void saveMtChannel(uint8_t i) {
+  i %= MAX_CH;
+  char kn[8], kk[8], kc[8];
+  snprintf(kn, sizeof(kn), "mt_n%u", i);
+  snprintf(kk, sizeof(kk), "mt_k%u", i);
+  snprintf(kc, sizeof(kc), "mt_c%u", i);
+  prefs.putString(kn, g_mtCh[i].name);
+  prefs.putUChar(kk, g_mtCh[i].pskId);
+  if (g_mtCh[i].pskId == 0) prefs.putBytes(kc, g_mtCh[i].customPsk, 16);
+}
+
+static void saveMcChannel(uint8_t i) {
+  i %= MAX_CH;
+  mcRefreshSlot(i);
+  char mn[8];
+  snprintf(mn, sizeof(mn), "mc_n%u", i);
+  prefs.putString(mn, g_mcCh[i].name);
+}
 
 // ---------- Ring Buffers for Log & Inbox ----------
 struct LogEntry {
@@ -151,6 +243,7 @@ struct InboxEntry {
   uint32_t upSec;
   float rssi;
   float snr;
+  char chName[16];
   char sender[28];
   char text[124];
 };
@@ -193,10 +286,10 @@ static bool g_relayEnabled = false;
 static uint32_t g_lastRelayMs = 0;
 static bool g_jsonSerial = true;
 
-// Compose & Callsign Edit State
+// Compose & Editor State
 static char g_draft[121] = {0};
 static int g_draftLen = 0;
-static bool g_editCallsign = false;
+static EditMode g_editMode = EDIT_MSG;
 static char g_statusToast[64] = {0};
 static uint32_t g_toastUntilMs = 0;
 
@@ -381,7 +474,7 @@ static void pushLog(uint8_t net, bool isTx, bool isDup, const char* type, uint16
   if (g_logCount < MAX_LOG) g_logCount++;
 }
 
-static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, const char* sender, const char* text, float rssi, float snr) {
+static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, const char* chName, const char* sender, const char* text, float rssi, float snr) {
   int idx = g_inboxHead;
   InboxEntry& e = g_inbox[idx];
   e.net = net;
@@ -391,6 +484,8 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, const char* sender,
   e.upSec = millis() / 1000u;
   e.rssi = rssi;
   e.snr = snr;
+  strncpy(e.chName, chName ? chName : "", sizeof(e.chName) - 1);
+  e.chName[sizeof(e.chName) - 1] = '\0';
   strncpy(e.sender, sender ? sender : "", sizeof(e.sender) - 1);
   e.sender[sizeof(e.sender) - 1] = '\0';
   strncpy(e.text, text ? text : "", sizeof(e.text) - 1);
@@ -535,12 +630,15 @@ static bool transmitOn(uint8_t net, const char* text) {
   size_t len = 0;
   uint32_t pktId = 0;
 
+  const char* activeCh = (net == 0) ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name;
   if (net == 0) {
     pktId = (esp_random() & 0x7FFFFFFFu) | 1u;
-    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, MT_DEFAULT_PSK, "LongFast", 3);
+    uint8_t psk[16];
+    mtSlotPsk(g_mtChIdx, psk);
+    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, 3);
   } else {
     uint32_t ts = 1735689600u + (millis() / 1000u);
-    len = mcEncodeGrpTxt(frame, sizeof(frame), g_callsign, text, ts, MC_PUBLIC_PSK);
+    len = mcEncodeGrpTxt(frame, sizeof(frame), g_callsign, text, ts, g_mcCh[g_mcChIdx].psk);
   }
   if (len == 0) return false;
 
@@ -555,10 +653,10 @@ static bool transmitOn(uint8_t net, const char* text) {
 
   g_txCount[net]++;
   pushLog(net, true, false, "TX", uint16_t(len), float(g_txPower), 0.0f);
-  pushInbox(net, true, pktId, g_callsign, text, float(g_txPower), 0.0f);
+  pushInbox(net, true, pktId, activeCh, g_callsign, text, float(g_txPower), 0.0f);
   seenBefore(net, net == 0 ? pktId : fnv1a(frame, len), millis());
-  Serial.printf("TX %s len=%u id=%08lx text=%s\n",
-                PROFILES[net].shortLabel, unsigned(len), (unsigned long)pktId, text);
+  Serial.printf("TX %s[%s] len=%u id=%08lx text=%s\n",
+                PROFILES[net].shortLabel, activeCh, unsigned(len), (unsigned long)pktId, text);
   enterListenMode();
   return true;
 }
@@ -601,8 +699,21 @@ static void handleReceivedPacket(uint8_t prof) {
   emitJsonRx(prof, buf, len, rssi, snr);
 
   if (prof == 0) {
+    // Try active MT channel first, then remaining 3 saved MT slots
     MtDecoded mt;
-    if (mtDecodeFrame(buf, len, mt)) {
+    bool parsed = false;
+    const char* matchedCh = g_mtCh[g_mtChIdx].name;
+    for (int step = 0; step < MAX_CH; ++step) {
+      uint8_t slot = uint8_t((g_mtChIdx + step) % MAX_CH);
+      uint8_t psk[16];
+      mtSlotPsk(slot, psk);
+      MtDecoded cand;
+      if (mtDecodeFrame(buf, len, cand, psk, g_mtCh[slot].name)) {
+        if (!parsed) { mt = cand; parsed = true; }
+        if (cand.decrypted) { mt = cand; matchedCh = g_mtCh[slot].name; break; }
+      }
+    }
+    if (parsed) {
       bool isEcho = (mt.src == g_nodeId) && markTxEcho(0, mt.pktId, nullptr, rssi, snr);
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
       const char* kind = mt.decrypted
@@ -615,7 +726,7 @@ static void handleReceivedPacket(uint8_t prof) {
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
         char sender[20];
         snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
-        pushInbox(0, false, mt.pktId, sender, mt.text, rssi, snr);
+        pushInbox(0, false, mt.pktId, matchedCh, sender, mt.text, rssi, snr);
         if (g_relayEnabled && strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MT] %s: %s", sender, mt.text);
@@ -627,8 +738,19 @@ static void handleReceivedPacket(uint8_t prof) {
       pushLog(0, false, false, "RAW", uint16_t(len), rssi, snr);
     }
   } else {
+    // Try active MC channel first, then remaining 3 saved MC slots
     McDecoded mc;
-    if (mcDecodeFrame(buf, len, mc)) {
+    bool parsed = false;
+    const char* matchedCh = g_mcCh[g_mcChIdx].name;
+    for (int step = 0; step < MAX_CH; ++step) {
+      uint8_t slot = uint8_t((g_mcChIdx + step) % MAX_CH);
+      McDecoded cand;
+      if (mcDecodeFrame(buf, len, cand, g_mcCh[slot].psk)) {
+        if (!parsed) { mc = cand; parsed = true; }
+        if (cand.decrypted) { mc = cand; matchedCh = g_mcCh[slot].name; break; }
+      }
+    }
+    if (parsed) {
       bool isEcho = (mc.decrypted && mc.hops >= 1 && strcmp(mc.sender, g_callsign) == 0) &&
                     markTxEcho(1, 0, mc.text, rssi, snr);
       uint32_t dk = fnv1a(buf + 2, len > 2 ? len - 2 : len);
@@ -643,7 +765,7 @@ static void handleReceivedPacket(uint8_t prof) {
         showToast("MC repeater echo confirmed!");
       } else if (mc.decrypted && mc.text[0] && !dup && strcmp(mc.sender, g_callsign) != 0) {
         const char* who = mc.sender[0] ? mc.sender : "MeshCore";
-        pushInbox(1, false, 0, who, mc.text, rssi, snr);
+        pushInbox(1, false, 0, matchedCh, who, mc.text, rssi, snr);
         if (g_relayEnabled && strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MC] %s: %s", who, mc.text);
@@ -784,7 +906,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.4", 310, 8);
+  g.drawRightString("V0.8.5", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -973,7 +1095,7 @@ static void drawBottomTabs(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 5; ++i) {
     int x = i * 64;
-    bool act = (int(g_screen) == i);
+    bool act = (int(g_screen) == i) || (g_screen == SCR_CHANNELS && i == 4);
     if (act) {
       g.fillRoundRect(x + 2, 216, 60, 22, 4, C_MAGENTA);
       g.drawRoundRect(x + 2, 216, 60, 22, 4, C_RED_HI);
@@ -1024,16 +1146,23 @@ static void drawHome(GFX& g) {
 
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(C_SOFT);
-    g.drawRightString("RAW RX", x + w - 9, y + 34);
+    g.drawRightString("RAW RX", x + w - 9, y + 29);
     char txStr[20];
     snprintf(txStr, sizeof(txStr), "TX %lu", (unsigned long)g_txCount[i]);
     g.setTextColor(C_GOLD);
-    g.drawRightString(txStr, x + w - 9, y + 46);
+    g.drawRightString(txStr, x + w - 9, y + 40);
 
-    g.drawFastHLine(x + 8, y + 60, w - 16, i == 0 ? 0x1385 : 0x19C9);
+    // Active channel badge inside card
+    char chTag[24];
+    snprintf(chTag, sizeof(chTag), "CH%u %s", unsigned(i == 0 ? g_mtChIdx : g_mcChIdx),
+             i == 0 ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name);
+    g.setTextColor(i == 0 ? C_MT : C_CYAN);
+    g.drawString(chTag, x + 10, y + 51);
+
+    g.drawFastHLine(x + 8, y + 63, w - 16, i == 0 ? 0x1385 : 0x19C9);
     g.setTextColor(C_MUTED);
-    g.drawString("RSSI dBm", x + 10, y + 65);
-    g.drawString("SNR dB",   x + 86, y + 65);
+    g.drawString("RSSI dBm", x + 10, y + 67);
+    g.drawString("SNR dB",   x + 86, y + 67);
 
     char rStr[14], sStr[14];
     if (g_hasRf[i]) {
@@ -1045,8 +1174,8 @@ static void drawHome(GFX& g) {
     }
     g.setFont(&fonts::DejaVu12);
     g.setTextColor(C_TEXT);
-    g.drawString(rStr, x + 10, y + 79);
-    g.drawString(sStr, x + 86, y + 79);
+    g.drawString(rStr, x + 10, y + 80);
+    g.drawString(sStr, x + 86, y + 80);
   }
 
   // Bottom 4-column telemetry strip (matches original T-Deck footer style)
@@ -1090,38 +1219,48 @@ static void drawHome(GFX& g) {
 template <typename GFX>
 static void drawCompose(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
+  bool isMsg = (g_editMode == EDIT_MSG);
+  const char* editHdr = (g_editMode == EDIT_CALLSIGN) ? "EDIT DEVICE NAME  (ENTER / SAVE)"
+                      : (g_editMode == EDIT_MT_CH)    ? "RENAME MT CHANNEL  (ENTER / SAVE)"
+                      :                                 "RENAME MC #CHANNEL  (e.g. #ops or Public)";
 #if defined(NEXUS_BOARD_L2)
-  // L2 Pro Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Presets
-  if (!g_editCallsign) {
-    static constexpr const char* NAMES[3] = {"MT", "MC", "BOTH"};
+  // L2 Pro Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
+  if (isMsg) {
+    char t0[16], t1[16];
+    snprintf(t0, sizeof(t0), "MT:%u", unsigned(g_mtChIdx));
+    snprintf(t1, sizeof(t1), "MC:%u", unsigned(g_mcChIdx));
+    const char* NAMES[3] = {t0, t1, "BOTH"};
     static constexpr uint16_t COLS[3] = {C_MT, C_MC, C_RED};
     g.setFont(&fonts::DejaVu9);
     for (int i = 0; i < 3; ++i) {
-      int x = 6 + i * 62;
+      int x = 6 + i * 58;
       bool sel = (int(g_target) == i);
-      g.fillRoundRect(x, 65, 58, 17, 4, sel ? COLS[i] : C_CARD);
-      g.drawRoundRect(x, 65, 58, 17, 4, COLS[i]);
+      g.fillRoundRect(x, 65, 54, 17, 4, sel ? COLS[i] : C_CARD);
+      g.drawRoundRect(x, 65, 54, 17, 4, COLS[i]);
       g.setTextColor(sel ? C_BG : COLS[i]);
-      g.drawCenterString(NAMES[i], x + 29, 69);
+      g.drawCenterString(NAMES[i], x + 27, 69);
     }
-    // Quick preset buttons right of target pills
-    static constexpr const char* PRESETS[2] = {"PING", "OK"};
-    for (int i = 0; i < 2; ++i) {
-      int x = 198 + i * 58;
-      g.fillRoundRect(x, 65, 54, 17, 4, C_CARD2);
-      g.drawRoundRect(x, 65, 54, 17, 4, C_GOLD);
-      g.setTextColor(C_GOLD);
-      g.drawCenterString(PRESETS[i], x + 27, 69);
-    }
+    // Channel picker + quick PING button
+    g.fillRoundRect(184, 65, 76, 17, 4, C_CARD2);
+    g.drawRoundRect(184, 65, 76, 17, 4, C_CYAN);
+    g.setTextColor(C_CYAN);
+    const char* chLbl = (g_target == TGT_MC) ? g_mcCh[g_mcChIdx].name : g_mtCh[g_mtChIdx].name;
+    char shortCh[11]; strncpy(shortCh, chLbl, 10); shortCh[10] = '\0';
+    g.drawCenterString(shortCh, 222, 69);
+
+    g.fillRoundRect(264, 65, 50, 17, 4, C_CARD2);
+    g.drawRoundRect(264, 65, 50, 17, 4, C_GOLD);
+    g.setTextColor(C_GOLD);
+    g.drawCenterString("PING", 289, 69);
   } else {
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(C_GOLD);
-    g.drawString("EDIT DEVICE NAME  (TAP KEYS, THEN SAVE)", 8, 69);
+    g.drawString(editHdr, 8, 69);
   }
 
   // Single-line scrolling draft box
   g.fillRoundRect(6, 85, 308, 22, 4, C_CARD2);
-  g.drawRoundRect(6, 85, 308, 22, 4, g_editCallsign ? C_GOLD : C_RED);
+  g.drawRoundRect(6, 85, 308, 22, 4, !isMsg ? C_GOLD : C_RED);
   char shown[38];
   int start = max(0, g_draftLen - 33);
   int n = min(33, g_draftLen - start);
@@ -1137,8 +1276,8 @@ static void drawCompose(GFX& g) {
   static constexpr const char* R1_ABC = "ASDFGHJKL";
   static constexpr const char* R2_ABC = "ZXCVBNM";
   static constexpr const char* R0_SYM = "1234567890";
-  static constexpr const char* R1_SYM = "-/:;!?.,@";
-  static constexpr const char* R2_SYM = "+=#$%&*";
+  static constexpr const char* R1_SYM = "#-/:!?.,@";
+  static constexpr const char* R2_SYM = "+=_$%&*";
   const char* r0 = g_vkSymbols ? R0_SYM : R0_ABC;
   const char* r1 = g_vkSymbols ? R1_SYM : R1_ABC;
   const char* r2 = g_vkSymbols ? R2_SYM : R2_ABC;
@@ -1160,11 +1299,10 @@ static void drawCompose(GFX& g) {
     g.setTextColor(C_TEXT);
     g.drawCenterString(k, x + 14, 143);
   }
-  // Row 2: [123/ABC] + 7 keys + [DEL]
   g.fillRoundRect(5, 162, 42, 23, 4, C_CARD);
   g.drawRoundRect(5, 162, 42, 23, 4, C_CYAN);
   g.setTextColor(C_CYAN);
-  g.drawCenterString(g_vkSymbols ? "ABC" : "123", 26, 169);
+  g.drawCenterString(g_vkSymbols ? "ABC" : "#123", 26, 169);
   for (int i = 0; i < 7; ++i) {
     int x = 51 + i * 31;
     g.fillRoundRect(x, 162, 29, 23, 4, C_CARD2);
@@ -1178,7 +1316,6 @@ static void drawCompose(GFX& g) {
   g.setTextColor(C_TEXT);
   g.drawCenterString("DEL", 292, 169);
 
-  // Row 3: [CANCEL] [SPACE] [SEND/SAVE]
   g.fillRoundRect(5, 188, 72, 23, 4, C_CARD);
   g.drawRoundRect(5, 188, 72, 23, 4, C_LINE);
   g.setTextColor(C_SOFT);
@@ -1189,18 +1326,26 @@ static void drawCompose(GFX& g) {
   g.setTextColor(C_MUTED);
   g.drawCenterString("SPACE", 155, 195);
 
-  uint16_t actCol = g_editCallsign ? C_GOLD : C_MT;
+  uint16_t actCol = !isMsg ? C_GOLD : C_MT;
   g.fillRoundRect(233, 188, 82, 23, 4, g_draftLen > 0 ? actCol : C_CARD);
   g.drawRoundRect(233, 188, 82, 23, 4, actCol);
   g.setTextColor(g_draftLen > 0 ? C_BG : C_MUTED);
-  g.drawCenterString(g_editCallsign ? "SAVE" : "SEND", 274, 195);
+  g.drawCenterString(!isMsg ? "SAVE" : "SEND", 274, 195);
   drawToast(g);
 #else
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  g.drawString(g_editCallsign ? "EDIT CALLSIGN  (ENTER TO SAVE)" : "COMPOSE MESSAGE  (TAP OR L/R FOR TARGET)", 8, 67);
+  if (isMsg) {
+    char chHdr[56];
+    snprintf(chHdr, sizeof(chHdr), "MT:%s  |  MC:%s", g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name);
+    g.drawString(chHdr, 8, 67);
+    g.setTextColor(C_CYAN);
+    g.drawRightString("[CH]", 312, 67);
+  } else {
+    g.drawString(editHdr, 8, 67);
+  }
 
-  if (!g_editCallsign) {
+  if (isMsg) {
     static constexpr const char* NAMES[3] = {"MESHTASTIC", "MESHCORE", "BOTH (MT+MC)"};
     static constexpr uint16_t COLS[3] = {C_MT, C_MC, C_RED};
     g.setFont(&fonts::DejaVu9);
@@ -1217,7 +1362,7 @@ static void drawCompose(GFX& g) {
   }
 
   g.fillRoundRect(8, 108, 304, 72, 7, C_CARD2);
-  g.drawRoundRect(8, 108, 304, 72, 7, g_editCallsign ? C_GOLD : C_RED);
+  g.drawRoundRect(8, 108, 304, 72, 7, !isMsg ? C_GOLD : C_RED);
   g.setFont(&fonts::DejaVu12);
   g.setTextColor(C_TEXT);
   const char* src = g_draft;
@@ -1233,23 +1378,30 @@ static void drawCompose(GFX& g) {
     g.drawString(line, 16, 116 + row * 19);
   }
 
-  // Bottom action row: char count + tappable CANCEL and SAVE/SEND buttons
-  char meta[28];
-  snprintf(meta, sizeof(meta), "%d / %d", g_draftLen, g_editCallsign ? 16 : 120);
+  // Bottom action row: char count + CH switch + CANCEL + SAVE/SEND
+  char meta[20];
+  snprintf(meta, sizeof(meta), "%d/%d", g_draftLen, isMsg ? 120 : 18);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_MUTED);
   g.drawString(meta, 10, 193);
+
+  if (isMsg) {
+    g.fillRoundRect(60, 185, 76, 23, 5, C_CARD2);
+    g.drawRoundRect(60, 185, 76, 23, 5, C_CYAN);
+    g.setTextColor(C_CYAN);
+    g.drawCenterString("CHANNELS", 98, 192);
+  }
 
   g.fillRoundRect(142, 185, 78, 23, 5, C_CARD2);
   g.drawRoundRect(142, 185, 78, 23, 5, C_LINE);
   g.setTextColor(C_SOFT);
   g.drawCenterString("CANCEL", 181, 192);
 
-  uint16_t actCol = g_editCallsign ? C_GOLD : C_MT;
+  uint16_t actCol = !isMsg ? C_GOLD : C_MT;
   g.fillRoundRect(228, 185, 84, 23, 5, g_draftLen > 0 ? actCol : C_CARD);
   g.drawRoundRect(228, 185, 84, 23, 5, actCol);
   g.setTextColor(g_draftLen > 0 ? C_BG : C_MUTED);
-  g.drawCenterString(g_editCallsign ? "SAVE (ENT)" : "SEND (ENT)", 270, 192);
+  g.drawCenterString(!isMsg ? "SAVE (ENT)" : "SEND (ENT)", 270, 192);
   drawToast(g);
 #endif
 }
@@ -1286,12 +1438,13 @@ static void drawInbox(GFX& g) {
 
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(border);
-    char meta[48];
+    char meta[56];
+    const char* ch = e.chName[0] ? e.chName : (e.net == 0 ? "LongFast" : "Public");
     if (e.isTx) {
-      snprintf(meta, sizeof(meta), "%s TX  ·  %s", PROFILES[e.net].shortLabel,
+      snprintf(meta, sizeof(meta), "%s:%s TX  ·  %s", PROFILES[e.net].shortLabel, ch,
                e.echoed ? "ECHO CONFIRMED" : "SENT");
     } else {
-      snprintf(meta, sizeof(meta), "%s  ·  %s  (%.0fdBm)", PROFILES[e.net].shortLabel, e.sender, e.rssi);
+      snprintf(meta, sizeof(meta), "%s:%s  ·  %s (%.0f)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
     }
     g.drawString(meta, 12, y + 3);
 
@@ -1356,44 +1509,115 @@ static void drawSettings(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  g.drawString("SETTINGS  ·  TAP ROW, TRACKBALL, OR KEY", 8, 66);
+  g.drawString("SETTINGS  ·  TAP ROW, TRACKBALL, OR KEY", 8, 65);
 
-  char v0[36], v1[24], v2[24], v3[24], v4[24];
+  char v0[32], v1[32], v2[32], v3[24], v4[24], v5[28];
   snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
-  snprintf(v1, sizeof(v1), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
-  snprintf(v2, sizeof(v2), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
-  snprintf(v3, sizeof(v3), "%d dBm >", int(g_txPower));
-  snprintf(v4, sizeof(v4), "Level %u / 4 >", unsigned(g_brightIdx + 1));
+  if (g_mtCh[g_mtChIdx].pskId == 0)
+    snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+  else
+    snprintf(v1, sizeof(v1), "CH%u %s (K%u) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name, unsigned(g_mtCh[g_mtChIdx].pskId));
+  snprintf(v2, sizeof(v2), "CH%u %s >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name);
+  snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
+  snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
+  snprintf(v5, sizeof(v5), "%d dBm  |  Brt %u/4 >", int(g_txPower), unsigned(g_brightIdx + 1));
 
-  const char* labels[5] = {
+  const char* labels[6] = {
     "[N] Device Name",
+    "[K] MT Channel",
+    "[J] MC Channel",
     "[D] Radio Mode",
     "[B] Auto-Relay",
-    "[P] TX Power",
-    "[1-4] Brightness"
+    "[P/1-4] Pwr / Brt"
   };
-  const char* vals[5] = { v0, v1, v2, v3, v4 };
-  uint16_t vCols[5] = { C_GOLD, C_CYAN, g_relayEnabled ? C_MT : C_RED_HI, C_TEXT, C_SOFT };
+  const char* vals[6] = { v0, v1, v2, v3, v4, v5 };
+  uint16_t vCols[6] = { C_GOLD, C_MT, C_CYAN, C_TEXT, g_relayEnabled ? C_MT : C_RED_HI, C_SOFT };
 
-  for (int i = 0; i < 5; ++i) {
-    int y = 78 + i * 25;
+  for (int i = 0; i < 6; ++i) {
+    int y = 76 + i * 22;
     bool sel = (g_setRow == i);
-    g.fillRoundRect(8, y, 304, 22, 5, sel ? C_CARD2 : C_CARD);
-    g.drawRoundRect(8, y, 304, 22, 5, sel ? C_RED : C_LINE);
-    if (sel) g.fillRect(8, y + 3, 3, 16, C_RED);
+    g.fillRoundRect(8, y, 304, 20, 4, sel ? C_CARD2 : C_CARD);
+    g.drawRoundRect(8, y, 304, 20, 4, sel ? C_RED : C_LINE);
+    if (sel) g.fillRect(8, y + 3, 3, 14, C_RED);
 
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(sel ? C_TEXT : C_SOFT);
-    g.drawString(labels[i], 16, y + 6);
+    g.drawString(labels[i], 15, y + 5);
     g.setTextColor(vCols[i]);
-    g.drawRightString(vals[i], 304, y + 6);
+    g.drawRightString(vals[i], 304, y + 5);
+  }
+  drawToast(g);
+}
+
+template <typename GFX>
+static void drawChannels(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  // Top network tabs: [MT CHANNELS] [MC CHANNELS] [BACK]
+  g.setFont(&fonts::DejaVu9);
+  bool isMt = (g_chEditNet == 0);
+  g.fillRoundRect(8, 65, 118, 19, 4, isMt ? C_MT : C_CARD);
+  g.drawRoundRect(8, 65, 118, 19, 4, C_MT);
+  g.setTextColor(isMt ? C_BG : C_MT);
+  g.drawCenterString("MT CHANNELS", 67, 70);
+
+  g.fillRoundRect(130, 65, 118, 19, 4, !isMt ? C_MC : C_CARD);
+  g.drawRoundRect(130, 65, 118, 19, 4, C_MC);
+  g.setTextColor(!isMt ? C_BG : C_MC);
+  g.drawCenterString("MC CHANNELS", 189, 70);
+
+  g.fillRoundRect(254, 65, 58, 19, 4, C_CARD2);
+  g.drawRoundRect(254, 65, 58, 19, 4, C_LINE);
+  g.setTextColor(C_SOFT);
+  g.drawCenterString("DONE", 283, 70);
+
+  // 4 Channel slot rows (y = 88..184)
+  uint8_t activeIdx = isMt ? g_mtChIdx : g_mcChIdx;
+  for (int i = 0; i < MAX_CH; ++i) {
+    int y = 88 + i * 24;
+    bool sel = (g_chEditSlot == i);
+    bool act = (activeIdx == i);
+    uint16_t border = sel ? C_RED : (act ? (isMt ? C_MT : C_MC) : C_LINE);
+    g.fillRoundRect(8, y, 304, 21, 4, sel ? C_CARD2 : C_CARD);
+    g.drawRoundRect(8, y, 304, 21, 4, border);
+    if (act) g.fillRect(8, y + 3, 4, 15, isMt ? C_MT : C_MC);
+
+    char left[32], right[28];
+    if (isMt) {
+      snprintf(left, sizeof(left), "CH%d  %s", i, g_mtCh[i].name);
+      if (g_mtCh[i].pskId == 0) snprintf(right, sizeof(right), "%sHEX", act ? "ACTIVE · " : "");
+      else snprintf(right, sizeof(right), "%sK%u", act ? "ACTIVE · " : "", unsigned(g_mtCh[i].pskId));
+    } else {
+      snprintf(left, sizeof(left), "CH%d  %s", i, g_mcCh[i].name);
+      snprintf(right, sizeof(right), "%s#%02X", act ? "ACTIVE · " : "", unsigned(mcChannelHash(g_mcCh[i].psk)));
+    }
+    g.setTextColor(sel ? C_TEXT : C_SOFT);
+    g.drawString(left, 18, y + 6);
+    g.setTextColor(act ? (isMt ? C_MT : C_CYAN) : C_MUTED);
+    g.drawRightString(right, 304, y + 6);
   }
 
-  g.setFont(&fonts::DejaVu9);
-  g.setTextColor(C_MUTED);
-  char foot[60];
-  snprintf(foot, sizeof(foot), "Node !%08lx  ·  FW %s  ·  US915", (unsigned long)g_nodeId, FW_VER);
-  g.drawCenterString(foot, 160, 204);
+  // Bottom action buttons: [RENAME] [KEY / RESET] [SET ACTIVE]
+  g.fillRoundRect(8, 188, 98, 22, 4, C_CARD2);
+  g.drawRoundRect(8, 188, 98, 22, 4, C_GOLD);
+  g.setTextColor(C_GOLD);
+  g.drawCenterString("[E] RENAME", 57, 194);
+
+  g.fillRoundRect(111, 188, 102, 22, 4, C_CARD2);
+  g.drawRoundRect(111, 188, 102, 22, 4, C_CYAN);
+  g.setTextColor(C_CYAN);
+  if (isMt) {
+    char kLbl[18];
+    if (g_mtCh[g_chEditSlot].pskId == 0) strcpy(kLbl, "[K] KEY: HEX");
+    else snprintf(kLbl, sizeof(kLbl), "[K] KEY: K%u", unsigned(g_mtCh[g_chEditSlot].pskId));
+    g.drawCenterString(kLbl, 162, 194);
+  } else {
+    g.drawCenterString("[K] PUBLIC", 162, 194);
+  }
+
+  g.fillRoundRect(218, 188, 94, 22, 4, isMt ? C_MT : C_MC);
+  g.drawRoundRect(218, 188, 94, 22, 4, C_TEXT);
+  g.setTextColor(C_BG);
+  g.drawCenterString("USE CH", 265, 194);
   drawToast(g);
 }
 
@@ -1406,6 +1630,7 @@ static void renderScene(GFX& g) {
     case SCR_INBOX:    drawInbox(g); break;
     case SCR_LOG:      drawLog(g); break;
     case SCR_SETTINGS: drawSettings(g); break;
+    case SCR_CHANNELS: drawChannels(g); break;
   }
   drawBottomTabs(g);
 }
@@ -1422,10 +1647,18 @@ static void renderUi() {
 }
 
 // ---------- Input Handling (QWERTY + Trackball + GT911 Touch + USB JSON) ----------
-static void openCompose(bool editName = false) {
-  g_editCallsign = editName;
-  if (editName) {
+static void openEditor(EditMode mode) {
+  g_editMode = mode;
+  if (mode == EDIT_CALLSIGN) {
     strncpy(g_draft, g_callsign, sizeof(g_draft) - 1);
+    g_draft[sizeof(g_draft) - 1] = '\0';
+    g_draftLen = int(strlen(g_draft));
+  } else if (mode == EDIT_MT_CH) {
+    strncpy(g_draft, g_mtCh[g_chEditSlot].name, sizeof(g_draft) - 1);
+    g_draft[sizeof(g_draft) - 1] = '\0';
+    g_draftLen = int(strlen(g_draft));
+  } else if (mode == EDIT_MC_CH) {
+    strncpy(g_draft, g_mcCh[g_chEditSlot].name, sizeof(g_draft) - 1);
     g_draft[sizeof(g_draft) - 1] = '\0';
     g_draftLen = int(strlen(g_draft));
   } else {
@@ -1436,14 +1669,91 @@ static void openCompose(bool editName = false) {
   g_dirty = true;
 }
 
+static void openCompose(bool editName = false) {
+  openEditor(editName ? EDIT_CALLSIGN : EDIT_MSG);
+}
+
+static void openChannels(uint8_t net) {
+  g_chEditNet = (net == 1) ? 1 : 0;
+  g_chEditSlot = (g_chEditNet == 0) ? g_mtChIdx : g_mcChIdx;
+  g_screen = SCR_CHANNELS;
+  g_dirty = true;
+}
+
+static void selectChannelSlot(uint8_t net, uint8_t slot) {
+  slot %= MAX_CH;
+  if (net == 0) {
+    g_mtChIdx = slot;
+    prefs.putUChar("mt_idx", g_mtChIdx);
+    char msg[44];
+    snprintf(msg, sizeof(msg), "MT -> CH%u %s", unsigned(slot), g_mtCh[slot].name);
+    showToast(msg);
+  } else {
+    g_mcChIdx = slot;
+    prefs.putUChar("mc_idx", g_mcChIdx);
+    char msg[44];
+    snprintf(msg, sizeof(msg), "MC -> CH%u %s", unsigned(slot), g_mcCh[slot].name);
+    showToast(msg);
+  }
+  g_dirty = true;
+}
+
+static void cycleChannelKey(uint8_t net, uint8_t slot) {
+  slot %= MAX_CH;
+  if (net == 0) {
+    g_mtCh[slot].pskId = (g_mtCh[slot].pskId >= 10) ? 1 : uint8_t(g_mtCh[slot].pskId + 1);
+    saveMtChannel(slot);
+    char msg[44];
+    snprintf(msg, sizeof(msg), "MT CH%u Key -> K%u", unsigned(slot), unsigned(g_mtCh[slot].pskId));
+    showToast(msg);
+  } else {
+    strncpy(g_mcCh[slot].name, "Public", sizeof(g_mcCh[slot].name) - 1);
+    g_mcCh[slot].name[sizeof(g_mcCh[slot].name) - 1] = '\0';
+    saveMcChannel(slot);
+    showToast("MC slot set to Public");
+  }
+  g_dirty = true;
+}
+
 static void submitCompose() {
   if (g_draftLen <= 0) return;
-  if (g_editCallsign) {
+  if (g_editMode == EDIT_CALLSIGN) {
     strncpy(g_callsign, g_draft, sizeof(g_callsign) - 1);
     g_callsign[sizeof(g_callsign) - 1] = '\0';
     prefs.putString("callsign", g_callsign);
     showToast("Device name saved!");
     g_screen = SCR_SETTINGS;
+  } else if (g_editMode == EDIT_MT_CH) {
+    strncpy(g_mtCh[g_chEditSlot].name, g_draft, sizeof(g_mtCh[g_chEditSlot].name) - 1);
+    g_mtCh[g_chEditSlot].name[sizeof(g_mtCh[g_chEditSlot].name) - 1] = '\0';
+    saveMtChannel(g_chEditSlot);
+    g_mtChIdx = g_chEditSlot;
+    prefs.putUChar("mt_idx", g_mtChIdx);
+    showToast("MT channel saved!");
+    g_screen = SCR_CHANNELS;
+  } else if (g_editMode == EDIT_MC_CH) {
+    // Normalize non-Public names with leading '#' unless 32-char hex
+    char norm[24];
+    uint8_t dummy[16];
+    bool isPub = (strcasecmp(g_draft, "Public") == 0);
+    if (isPub) {
+      strcpy(norm, "Public");
+    } else if (parseHex16(g_draft, dummy)) {
+      strncpy(norm, g_draft, sizeof(norm) - 1);
+      norm[sizeof(norm) - 1] = '\0';
+    } else if (g_draft[0] == '#') {
+      strncpy(norm, g_draft, sizeof(norm) - 1);
+      norm[sizeof(norm) - 1] = '\0';
+    } else {
+      snprintf(norm, sizeof(norm), "#%s", g_draft);
+    }
+    strncpy(g_mcCh[g_chEditSlot].name, norm, sizeof(g_mcCh[g_chEditSlot].name) - 1);
+    g_mcCh[g_chEditSlot].name[sizeof(g_mcCh[g_chEditSlot].name) - 1] = '\0';
+    saveMcChannel(g_chEditSlot);
+    g_mcChIdx = g_chEditSlot;
+    prefs.putUChar("mc_idx", g_mcChIdx);
+    showToast("MC channel saved!");
+    g_screen = SCR_CHANNELS;
   } else {
     sendCompose(g_target, g_draft);
     g_draft[0] = '\0';
@@ -1454,35 +1764,42 @@ static void submitCompose() {
   g_dirty = true;
 }
 
-static void activateSettingRow(int row) {
-  g_setRow = constrain(row, 0, 4);
+static void activateSettingRow(int row, int touchX = -1) {
+  g_setRow = constrain(row, 0, 5);
   switch (g_setRow) {
     case 0:
-      openCompose(true);
+      openEditor(EDIT_CALLSIGN);
       break;
     case 1:
+      openChannels(0);
+      break;
+    case 2:
+      openChannels(1);
+      break;
+    case 3:
       g_mode = RxMode((int(g_mode) + 1) % 3);
       prefs.putUChar("mode", uint8_t(g_mode));
       enterListenMode();
       showToast(g_mode == MODE_EDF_CAD ? "Mode: EDF CAD (MT + MC)"
               : (g_mode == MODE_MT_FIXED ? "Mode: MT LongFast Fixed" : "Mode: MC US Fixed"));
       break;
-    case 2:
+    case 4:
       g_relayEnabled = !g_relayEnabled;
       showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
       break;
-    case 3:
-      g_txPower = (g_txPower == 10) ? 17 : ((g_txPower == 17) ? 22 : 10);
-      prefs.putChar("txpwr", g_txPower);
-      g_tunedProfile = -1;
-      enterListenMode();
-      showToast(g_txPower == 22 ? "TX Power: 22 dBm" : (g_txPower == 17 ? "TX Power: 17 dBm" : "TX Power: 10 dBm"));
-      break;
-    case 4:
-      g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
-      prefs.putUChar("bright", g_brightIdx);
-      applyBrightness();
-      g_dirty = true;
+    case 5:
+      if (touchX >= 225) {
+        g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
+        prefs.putUChar("bright", g_brightIdx);
+        applyBrightness();
+        g_dirty = true;
+      } else {
+        g_txPower = (g_txPower == 10) ? 17 : ((g_txPower == 17) ? 22 : 10);
+        prefs.putChar("txpwr", g_txPower);
+        g_tunedProfile = -1;
+        enterListenMode();
+        showToast(g_txPower == 22 ? "TX Power: 22 dBm" : (g_txPower == 17 ? "TX Power: 17 dBm" : "TX Power: 10 dBm"));
+      }
       break;
   }
 }
@@ -1506,34 +1823,58 @@ static void handleTouchAt(int x, int y) {
     openCompose(false);
     return;
   }
-  if (g_screen == SCR_SETTINGS && y >= 76 && y <= 203) {
-    int row = (y - 78) / 25;
-    if (row >= 0 && row < 5) activateSettingRow(row);
+  if (g_screen == SCR_SETTINGS && y >= 74 && y <= 208) {
+    int row = (y - 76) / 22;
+    if (row >= 0 && row < 6) activateSettingRow(row, x);
+    return;
+  }
+  if (g_screen == SCR_CHANNELS) {
+    if (y >= 63 && y <= 85) {
+      if (x < 128) { g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true; }
+      else if (x < 250) { g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true; }
+      else { g_screen = SCR_SETTINGS; g_dirty = true; }
+      return;
+    }
+    if (y >= 86 && y < 184) {
+      int slot = (y - 88) / 24;
+      if (slot >= 0 && slot < MAX_CH) {
+        g_chEditSlot = uint8_t(slot);
+        selectChannelSlot(g_chEditNet, g_chEditSlot);
+      }
+      return;
+    }
+    if (y >= 186 && y <= 210) {
+      if (x < 108) openEditor(g_chEditNet == 0 ? EDIT_MT_CH : EDIT_MC_CH);
+      else if (x < 215) cycleChannelKey(g_chEditNet, g_chEditSlot);
+      else selectChannelSlot(g_chEditNet, g_chEditSlot);
+      return;
+    }
     return;
   }
   if (g_screen == SCR_COMPOSE) {
+    bool isMsg = (g_editMode == EDIT_MSG);
 #if defined(NEXUS_BOARD_L2)
-    // Target pills + Quick presets (y = 63..84)
-    if (!g_editCallsign && y >= 63 && y <= 84) {
-      if (x < 192) {
-        g_target = TxTarget(constrain((x - 6) / 62, 0, 2));
+    // Target pills + Channel picker + Quick PING (y = 63..84)
+    if (isMsg && y >= 63 && y <= 84) {
+      if (x < 180) {
+        g_target = TxTarget(constrain((x - 6) / 58, 0, 2));
         g_dirty = true;
+      } else if (x < 262) {
+        openChannels(g_target == TGT_MC ? 1 : 0);
       } else {
-        const char* preset = (x < 254) ? "PING" : "OK";
-        strncpy(g_draft, preset, sizeof(g_draft) - 1);
-        g_draftLen = int(strlen(g_draft));
+        strncpy(g_draft, "PING", sizeof(g_draft) - 1);
+        g_draftLen = 4;
         g_dirty = true;
       }
       return;
     }
-    // On-screen QWERTY keyboard rows (y = 109..212)
     static constexpr const char* R0_ABC = "QWERTYUIOP";
     static constexpr const char* R1_ABC = "ASDFGHJKL";
     static constexpr const char* R2_ABC = "ZXCVBNM";
     static constexpr const char* R0_SYM = "1234567890";
-    static constexpr const char* R1_SYM = "-/:;!?.,@";
-    static constexpr const char* R2_SYM = "+=#$%&*";
-    int maxLen = g_editCallsign ? 16 : 120;
+    static constexpr const char* R1_SYM = "#-/:!?.,@";
+    static constexpr const char* R2_SYM = "+=_$%&*";
+    int maxLen = isMsg ? 120 : 18;
     if (y >= 109 && y < 135) {
       int col = (x - 5) / 31;
       if (col >= 0 && col < 10 && g_draftLen < maxLen) {
@@ -1570,7 +1911,8 @@ static void handleTouchAt(int x, int y) {
     }
     if (y >= 187 && y <= 212) {
       if (x < 78) {
-        g_screen = g_editCallsign ? SCR_SETTINGS : SCR_HOME;
+        g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+                 : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x < 230) {
         if (g_draftLen < maxLen) { g_draft[g_draftLen++] = ' '; g_draft[g_draftLen] = '\0'; g_dirty = true; }
@@ -1580,14 +1922,21 @@ static void handleTouchAt(int x, int y) {
       return;
     }
 #else
-    if (!g_editCallsign && y >= 78 && y <= 106) {
+    if (isMsg && y >= 63 && y <= 80 && x >= 250) {
+      openChannels(g_target == TGT_MC ? 1 : 0);
+      return;
+    }
+    if (isMsg && y >= 80 && y <= 106) {
       g_target = TxTarget(constrain((x - 8) / 102, 0, 2));
       g_dirty = true;
       return;
     }
     if (y >= 182 && y <= 210) {
-      if (x >= 140 && x <= 222) {
-        g_screen = g_editCallsign ? SCR_SETTINGS : SCR_HOME;
+      if (isMsg && x >= 56 && x <= 138) {
+        openChannels(g_target == TGT_MC ? 1 : 0);
+      } else if (x >= 140 && x <= 222) {
+        g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+                 : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x >= 226) {
         submitCompose();
@@ -1596,7 +1945,7 @@ static void handleTouchAt(int x, int y) {
     }
 #endif
   }
-  // Touch scroll for Inbox & Log (tap upper half = older/up, lower half = newer/down)
+  // Touch scroll for Inbox & Log
   if ((g_screen == SCR_INBOX || g_screen == SCR_LOG) && y >= 70 && y < 210) {
     if (y < 140) {
       if (g_screen == SCR_INBOX && g_inboxScroll > 0) { g_inboxScroll--; g_dirty = true; }
@@ -1610,9 +1959,15 @@ static void handleTouchAt(int x, int y) {
 
 static void handleKey(char c) {
   if (g_screen == SCR_COMPOSE) {
-    if (c == 0x1B) { g_screen = SCR_HOME; g_dirty = true; return; }
+    bool isMsg = (g_editMode == EDIT_MSG);
+    if (c == 0x1B) {
+      g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+               : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
+      g_dirty = true;
+      return;
+    }
     if (c == '\t') {
-      if (!g_editCallsign) { g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true; }
+      if (isMsg) { g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true; }
       return;
     }
     if (c == '\b' || c == 0x7F) {
@@ -1623,7 +1978,7 @@ static void handleKey(char c) {
       submitCompose();
       return;
     }
-    int maxLen = g_editCallsign ? 16 : 120;
+    int maxLen = isMsg ? 120 : 18;
     if (c >= 32 && c <= 126 && g_draftLen < maxLen) {
       g_draft[g_draftLen++] = c;
       g_draft[g_draftLen] = '\0';
@@ -1633,6 +1988,16 @@ static void handleKey(char c) {
   }
 
   char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+  if (g_screen == SCR_CHANNELS) {
+    if (c == 0x1B || c == '\b') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
+    if (lc == 'e') { openEditor(g_chEditNet == 0 ? EDIT_MT_CH : EDIT_MC_CH); return; }
+    if (lc == 'k') { cycleChannelKey(g_chEditNet, g_chEditSlot); return; }
+    if (lc == 'm') { g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true; return; }
+    if (lc == 'c') { g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true; return; }
+    if (lc >= '0' && lc <= '3') { g_chEditSlot = uint8_t(lc - '0'); selectChannelSlot(g_chEditNet, g_chEditSlot); return; }
+    if (c == '\r' || c == '\n') { selectChannelSlot(g_chEditNet, g_chEditSlot); return; }
+  }
+
   switch (lc) {
     case 'h': g_screen = SCR_HOME; g_dirty = true; break;
     case 'w': openCompose(false); break;
@@ -1644,7 +2009,9 @@ static void handleKey(char c) {
     case 'i': g_screen = SCR_INBOX; g_inboxScroll = 0; g_dirty = true; break;
     case 'l': g_screen = SCR_LOG;   g_logScroll = 0;   g_dirty = true; break;
     case 's': g_screen = SCR_SETTINGS; g_dirty = true; break;
-    case 'n': openCompose(true); break;
+    case 'n': openEditor(EDIT_CALLSIGN); break;
+    case 'k': openChannels(0); break;
+    case 'j': openChannels(1); break;
     case 'd':
       g_mode = MODE_EDF_CAD;
       prefs.putUChar("mode", uint8_t(g_mode));
@@ -1687,33 +2054,58 @@ static void handleKey(char c) {
 static void handleNavEvent(uint8_t ev) {
   // 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT, 5=CLICK/SELECT, 6=HOME, 7=CANCEL
   if (ev == 1) {
-    if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 4) % 5; g_dirty = true; }
+    if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 5) % 6; g_dirty = true; }
+    else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH); g_dirty = true; }
+    else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
+      if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + MAX_CH - 1) % MAX_CH));
+      else selectChannelSlot(0, uint8_t((g_mtChIdx + MAX_CH - 1) % MAX_CH));
+    }
     else if (g_screen == SCR_INBOX && g_inboxScroll > 0) { g_inboxScroll--; g_dirty = true; }
     else if (g_screen == SCR_LOG && g_logScroll > 0) { g_logScroll--; g_dirty = true; }
   } else if (ev == 2) {
-    if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 1) % 5; g_dirty = true; }
+    if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 1) % 6; g_dirty = true; }
+    else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + 1) % MAX_CH); g_dirty = true; }
+    else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
+      if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + 1) % MAX_CH));
+      else selectChannelSlot(0, uint8_t((g_mtChIdx + 1) % MAX_CH));
+    }
     else if (g_screen == SCR_INBOX) { g_inboxScroll++; g_dirty = true; }
     else if (g_screen == SCR_LOG) { g_logScroll++; g_dirty = true; }
   } else if (ev == 3) {
-    if (g_screen == SCR_COMPOSE && !g_editCallsign) {
+    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       g_target = TxTarget((int(g_target) + 2) % 3); g_dirty = true;
+    } else if (g_screen == SCR_CHANNELS) {
+      g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
       g_screen = Screen((int(g_screen) + 4) % 5); g_dirty = true;
     }
   } else if (ev == 4) {
-    if (g_screen == SCR_COMPOSE && !g_editCallsign) {
+    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true;
+    } else if (g_screen == SCR_CHANNELS) {
+      g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
       g_screen = Screen((int(g_screen) + 1) % 5); g_dirty = true;
     }
   } else if (ev == 5) {
-    if (g_screen == SCR_COMPOSE) { g_screen = g_editCallsign ? SCR_SETTINGS : SCR_HOME; g_dirty = true; }
-    else if (g_screen == SCR_SETTINGS) { activateSettingRow(g_setRow); }
-    else openCompose(false);
+    if (g_screen == SCR_COMPOSE) {
+      g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+               : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
+      g_dirty = true;
+    } else if (g_screen == SCR_CHANNELS) {
+      selectChannelSlot(g_chEditNet, g_chEditSlot);
+    } else if (g_screen == SCR_SETTINGS) {
+      activateSettingRow(g_setRow);
+    } else {
+      openCompose(false);
+    }
   } else if (ev == 6) {
     g_screen = SCR_HOME; g_dirty = true;
   } else if (ev == 7) {
-    g_screen = g_editCallsign ? SCR_SETTINGS : SCR_HOME; g_dirty = true;
+    g_screen = (g_screen == SCR_CHANNELS) ? SCR_SETTINGS
+             : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+             : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
+    g_dirty = true;
   }
 }
 
@@ -1764,11 +2156,47 @@ static void handleRawKey(uint8_t raw) {
   if (raw < 0x80) handleKey(char(raw));
 }
 
+static String extractJsonStr(const String& line, const char* key) {
+  String pat = String("\"") + key + "\":\"";
+  int i = line.indexOf(pat);
+  if (i < 0) return "";
+  i += pat.length();
+  int j = line.indexOf('"', i);
+  return (j > i) ? line.substring(i, j) : "";
+}
+
 static void handleSerialLine(const String& line) {
   if (line.indexOf("\"cmd\":\"state\"") >= 0 || line.indexOf("\"cmd\": \"state\"") >= 0) {
-    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"profile\":\"%s\",\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu}\n",
+    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"profile\":\"%s\",\"mt_ch\":\"%s\",\"mc_ch\":\"%s\",\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu}\n",
                   BOARD_NAME, FW_VER, g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT LongFast" : "MC US"),
+                  g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name,
                   g_radioReady ? "true" : "false", (unsigned long)g_rxCount[0], (unsigned long)g_rxCount[1]);
+  } else if (line.indexOf("\"cmd\":\"set_ch\"") >= 0) {
+    String net = extractJsonStr(line, "net");
+    String name = extractJsonStr(line, "name");
+    String psk = extractJsonStr(line, "psk");
+    int si = line.indexOf("\"slot\":");
+    uint8_t slot = (si >= 0) ? uint8_t(constrain(line.substring(si + 7).toInt(), 0, MAX_CH - 1)) : 0;
+    if (net == "mt" && name.length() > 0) {
+      strncpy(g_mtCh[slot].name, name.c_str(), sizeof(g_mtCh[slot].name) - 1);
+      g_mtCh[slot].name[sizeof(g_mtCh[slot].name) - 1] = '\0';
+      if (psk.length() == 32 && parseHex16(psk.c_str(), g_mtCh[slot].customPsk)) {
+        g_mtCh[slot].pskId = 0;
+      } else if (psk.length() > 0) {
+        g_mtCh[slot].pskId = uint8_t(constrain(psk.toInt(), 1, 10));
+      }
+      saveMtChannel(slot);
+      selectChannelSlot(0, slot);
+      Serial.printf("{\"ok\":true,\"net\":\"mt\",\"slot\":%u,\"name\":\"%s\"}\n", unsigned(slot), g_mtCh[slot].name);
+    } else if (net == "mc" && name.length() > 0) {
+      strncpy(g_mcCh[slot].name, name.c_str(), sizeof(g_mcCh[slot].name) - 1);
+      g_mcCh[slot].name[sizeof(g_mcCh[slot].name) - 1] = '\0';
+      saveMcChannel(slot);
+      selectChannelSlot(1, slot);
+      Serial.printf("{\"ok\":true,\"net\":\"mc\",\"slot\":%u,\"name\":\"%s\"}\n", unsigned(slot), g_mcCh[slot].name);
+    } else {
+      Serial.println("{\"ok\":false,\"error\":\"invalid set_ch\"}");
+    }
   } else if (line.indexOf("\"cmd\":\"json\"") >= 0) {
     g_jsonSerial = (line.indexOf("false") < 0);
     Serial.printf("{\"ok\":true,\"json_stream\":%s}\n", g_jsonSerial ? "true" : "false");
@@ -1833,6 +2261,7 @@ void setup() {
   g_txPower = prefs.getChar("txpwr", 17);
   if (g_txPower != 10 && g_txPower != 17 && g_txPower != 22) g_txPower = 17;
   g_brightIdx = prefs.getUChar("bright", 3) & 3;
+  loadChannelsFromPrefs();
 #if defined(NEXUS_BOARD_M9)
   g_m9Muted = prefs.getBool("muted", false);
   m9InitKeypad();
