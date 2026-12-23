@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.9
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.12
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.11-aio";
+  static constexpr const char* FW_VER        = "0.8.12-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.11-aio";
+  static constexpr const char* FW_VER        = "0.8.12-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.11-comm";
+  static constexpr const char* FW_VER        = "0.8.12-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -296,7 +296,14 @@ static DedupSlot g_dedup[24];
 static int g_dedupIdx = 0;
 
 // ---------- Global State ----------
-static EdfCadScheduler g_edf;
+static EdfCadScheduler::Config makeEdfConfig() {
+  EdfCadScheduler::Config c;
+  c.lockMarginSyms = 4;
+  c.verifySyms = 12; // catches PREAMBLE_DETECTED or HEADER_VALID even on late CAD handoff
+  c.earlyAbort = true;
+  return c;
+}
+static EdfCadScheduler g_edf(makeEdfConfig());
 static RxMode g_mode = MODE_EDF_CAD;
 static TxTarget g_target = TGT_MT;
 static Screen g_screen = SCR_HOME;
@@ -606,7 +613,6 @@ static bool tuneProfile(uint8_t idx) {
   if (st == RADIOLIB_ERR_NONE) st = radio.setSyncWord(p.sync);
   if (st == RADIOLIB_ERR_NONE) st = radio.setPreambleLength(p.preamble);
   if (st == RADIOLIB_ERR_NONE) st = radio.setCRC(true);
-  if (st == RADIOLIB_ERR_NONE) st = radio.setOutputPower(g_txPower);
   g_retuneUs = micros() - t0;
   if (st != RADIOLIB_ERR_NONE) {
     g_radioErrors++;
@@ -614,6 +620,27 @@ static bool tuneProfile(uint8_t idx) {
     return false;
   }
   g_tunedProfile = int8_t(idx);
+  return true;
+}
+
+static constexpr RadioLibIrqFlags_t LOCK_RX_IRQ =
+  (1UL << RADIOLIB_IRQ_RX_DONE) |
+  (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) |
+  (1UL << RADIOLIB_IRQ_HEADER_VALID) |
+  (1UL << RADIOLIB_IRQ_HEADER_ERR) |
+  (1UL << RADIOLIB_IRQ_CRC_ERR);
+
+static bool startLockReceive() {
+  g_dio1Irq = false;
+#if defined(NEXUS_BOARD_M9)
+  int16_t st = radio.startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, LOCK_RX_IRQ, LOCK_RX_IRQ, 0);
+#else
+  int16_t st = radio.startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, LOCK_RX_IRQ, LOCK_RX_IRQ, 0);
+#endif
+  if (st != RADIOLIB_ERR_NONE) {
+    g_radioErrors++;
+    return false;
+  }
   return true;
 }
 
@@ -834,6 +861,7 @@ static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 28
   if (len == 0) return false;
 
   if (!tuneProfile(net)) return false;
+  radio.setOutputPower(g_txPower);
   g_dio1Irq = false;
   int16_t st = radio.transmit(frame, len);
   if (st != RADIOLIB_ERR_NONE) {
@@ -863,19 +891,19 @@ static void sendCompose(TxTarget tgt, const char* text) {
   if (!text || !*text) return;
   bool okMt = true, okMc = true;
   if (tgt == TGT_MT) {
-    okMt = transmitOn(0, text, 2800);
+    okMt = transmitOn(0, text, 3200);
   } else if (tgt == TGT_MC) {
-    okMc = transmitOn(1, text, 2800);
+    okMc = transmitOn(1, text, 3200);
   } else {
-    okMt = transmitOn(0, text, 1100);
+    okMt = transmitOn(0, text, 1800);
     if (okMt) {
-      uint32_t tEnd = millis() + 1100u;
+      uint32_t tEnd = millis() + 1800u;
       while (g_ackWaitNet == 0 && int32_t(millis() - tEnd) < 0) {
         serviceRadio();
         delay(2);
       }
     }
-    okMc = transmitOn(1, text, 2600);
+    okMc = transmitOn(1, text, 2800);
   }
   if (okMt && okMc) {
     showToast(tgt == TGT_BOTH ? "Sent MT+MC · listening..." : (tgt == TGT_MT ? "Sent MT · awaiting ACK..." : "Sent MC · awaiting echo..."));
@@ -1092,10 +1120,7 @@ static void serviceRadio() {
       bool detected = (res == RADIOLIB_LORA_DETECTED);
       EdfAction act = g_edf.onCadDone(detected, nowUs);
       if (detected) {
-        g_dio1Irq = false;
-        int16_t st = radio.startReceive();
-        if (st != RADIOLIB_ERR_NONE) {
-          g_radioErrors++;
+        if (!startLockReceive()) {
           executeEdfAction(g_edf.onRxDone(false, micros()));
         }
       } else {
@@ -1104,31 +1129,57 @@ static void serviceRadio() {
       return;
     }
   } else if (g_edf.state() == EdfState::Lock) {
-    if (g_dio1Irq) {
-      g_dio1Irq = false;
-      uint32_t irq = radio.getIrqFlags();
+    // Poll hardware IRQ flags directly while locked so PREAMBLE_DETECTED and
+    // HEADER_VALID are never missed and are cleared immediately for DIO1 edges.
+    g_dio1Irq = false;
+    uint32_t irq = radio.getIrqFlags();
 #if defined(NEXUS_BOARD_M9)
-      if (irq & RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED)       g_edf.onPreamble(nowUs);
-      if (irq & RADIOLIB_LR11X0_IRQ_SYNC_WORD_HEADER_VALID)  g_edf.onHeader(nowUs);
-      if (irq & (RADIOLIB_LR11X0_IRQ_RX_DONE | RADIOLIB_LR11X0_IRQ_CRC_ERR)) {
-        uint8_t prof = g_edf.activeProfile();
-        bool ok = !(irq & RADIOLIB_LR11X0_IRQ_CRC_ERR);
-        if (ok) { handleReceivedPacket(prof); m9Beep(prof == 0 ? 1046 : 1568, 35); }
-        executeEdfAction(g_edf.onRxDone(ok, micros()));
-        return;
-      }
-#else
-      if (irq & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) g_edf.onPreamble(nowUs);
-      if (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID)      g_edf.onHeader(nowUs);
-      if (irq & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_CRC_ERR)) {
-        uint8_t prof = g_edf.activeProfile();
-        bool ok = !(irq & RADIOLIB_SX126X_IRQ_CRC_ERR);
-        if (ok) handleReceivedPacket(prof);
-        executeEdfAction(g_edf.onRxDone(ok, micros()));
-        return;
-      }
-#endif
+    if (irq & RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED) {
+      g_edf.onPreamble(nowUs);
+      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_PREAMBLE_DETECTED);
     }
+    if (irq & RADIOLIB_LR11X0_IRQ_SYNC_WORD_HEADER_VALID) {
+      g_edf.onHeader(nowUs);
+      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_SYNC_WORD_HEADER_VALID);
+    }
+    if (irq & (RADIOLIB_LR11X0_IRQ_RX_DONE | RADIOLIB_LR11X0_IRQ_CRC_ERR)) {
+      uint8_t prof = g_edf.activeProfile();
+      bool ok = (irq & RADIOLIB_LR11X0_IRQ_RX_DONE) && !(irq & RADIOLIB_LR11X0_IRQ_CRC_ERR);
+      if (ok) { handleReceivedPacket(prof); m9Beep(prof == 0 ? 1046 : 1568, 35); }
+      else { radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_RX_DONE | RADIOLIB_LR11X0_IRQ_CRC_ERR); }
+      EdfAction nextAct = g_edf.onRxDone(ok, micros());
+      if (g_ackWaitNet < 0) executeEdfAction(nextAct);
+      return;
+    }
+    if (irq & RADIOLIB_LR11X0_IRQ_HEADER_ERR) {
+      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_HEADER_ERR);
+      executeEdfAction(g_edf.onRxDone(false, micros()));
+      return;
+    }
+#else
+    if (irq & RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED) {
+      g_edf.onPreamble(nowUs);
+      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_PREAMBLE_DETECTED);
+    }
+    if (irq & RADIOLIB_SX126X_IRQ_HEADER_VALID) {
+      g_edf.onHeader(nowUs);
+      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_VALID);
+    }
+    if (irq & (RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_CRC_ERR)) {
+      uint8_t prof = g_edf.activeProfile();
+      bool ok = (irq & RADIOLIB_SX126X_IRQ_RX_DONE) && !(irq & RADIOLIB_SX126X_IRQ_CRC_ERR);
+      if (ok) handleReceivedPacket(prof);
+      else radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_RX_DONE | RADIOLIB_SX126X_IRQ_CRC_ERR);
+      EdfAction nextAct = g_edf.onRxDone(ok, micros());
+      if (g_ackWaitNet < 0) executeEdfAction(nextAct);
+      return;
+    }
+    if (irq & RADIOLIB_SX126X_IRQ_HEADER_ERR) {
+      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_ERR);
+      executeEdfAction(g_edf.onRxDone(false, micros()));
+      return;
+    }
+#endif
   }
 
   executeEdfAction(g_edf.tick(micros()));
@@ -1194,7 +1245,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.11", 310, 8);
+  g.drawRightString("V0.8.12", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3354,11 +3405,11 @@ void loop() {
   if (rawKey) handleRawKey(rawKey);
 
   uint32_t now = millis();
-  // Expire pending TX delivery confirmations after 4.5s -> NO ECHO (enables [R] RETRY)
+  // Expire pending TX delivery confirmations after 6.0s -> NO ECHO (enables [R] RETRY)
   for (int i = 0; i < g_inboxCount; ++i) {
     int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
     InboxEntry& e = g_inbox[idx];
-    if (e.isTx && e.status == DLV_WAIT && (now - e.txMs) >= 4500u) {
+    if (e.isTx && e.status == DLV_WAIT && (now - e.txMs) >= 6000u) {
       e.status = DLV_TIMEOUT;
       g_dirty = true;
     }
@@ -3368,9 +3419,15 @@ void loop() {
     g_statusToast[0] = '\0';
     g_dirty = true;
   }
-  if (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u)) {
+  bool rxLocked = (g_screen != SCR_OTA && g_mode == MODE_EDF_CAD && g_edf.state() == EdfState::Lock);
+  if (!rxLocked && (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u))) {
     g_pulseStep++;
     renderUi();
   }
-  delay(2);
+  if (g_screen == SCR_OTA || g_mode != MODE_EDF_CAD) {
+    delay(2);
+  } else if (!g_dio1Irq && g_edf.state() != EdfState::Lock) {
+    delayMicroseconds(250);
+    yield();
+  }
 }

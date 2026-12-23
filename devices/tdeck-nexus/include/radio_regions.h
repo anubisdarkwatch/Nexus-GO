@@ -62,8 +62,8 @@ static constexpr uint8_t MC_PRESET_COUNT = 7;
 static constexpr McPresetDef MC_PRESETS[MC_PRESET_COUNT] = {
   {"US/CA Narrow",  "US",    910.525f,  62.5f,  7, 5, 32},
   {"EU/UK Narrow",  "EU-N",  869.618f,  62.5f,  8, 8, 32},
-  {"EU/UK Long",    "EU-L",  869.525f, 250.0f, 11, 5, 32},
-  {"AU/NZ Narrow",  "ANZ",   915.800f, 250.0f, 10, 5, 32},
+  {"EU/UK Long",    "EU-L",  869.525f, 250.0f, 11, 5, 16},
+  {"AU/NZ Narrow",  "ANZ",   915.800f, 250.0f, 10, 5, 16},
   {"NZ Narrow",     "NZ",    864.625f,  62.5f,  7, 5, 32},
   {"EU 433 Narrow", "EU433", 433.650f,  62.5f,  8, 8, 32},
   {"US/CA SF8",     "US8",   910.525f,  62.5f,  8, 8, 32},
