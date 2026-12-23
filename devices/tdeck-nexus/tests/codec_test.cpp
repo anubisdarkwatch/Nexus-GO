@@ -4,6 +4,7 @@
 #include <string>
 
 #include "../include/mesh_codec.h"
+#include "../include/radio_regions.h"
 
 using namespace nexus::codec;
 
@@ -125,6 +126,22 @@ int main() {
   MtDecoded ackOut;
   assert(mtDecodeFrame(ackFrame, 16 + ap, ackOut));
   assert(ackOut.decrypted && ackOut.portnum == 5 && ackOut.requestId == pktId && ackOut.routingErr == 0 && ackOut.hops == 1);
+
+  // 9. Regional LoRa band plans & Meshtastic djb2 slot derivation (US, EU_868, ANZ, EU_433)
+  uint16_t slot = 0, nSlots = 0;
+  float fUs = nexus::regions::mtCalcFreqMhz(0, 0, 0, slot, nSlots);
+  assert(slot == 20 && nSlots == 104 && fUs > 906.87f && fUs < 906.88f);
+  float fEu = nexus::regions::mtCalcFreqMhz(1, 0, 0, slot, nSlots);
+  assert(slot == 1 && nSlots == 1 && fEu > 869.52f && fEu < 869.53f);
+  float fEuLm = nexus::regions::mtCalcFreqMhz(1, 5, 0, slot, nSlots);
+  assert(slot == 1 && nSlots == 2 && fEuLm > 869.46f && fEuLm < 869.47f);
+  float fAnz = nexus::regions::mtCalcFreqMhz(3, 0, 0, slot, nSlots);
+  assert(slot == 20 && nSlots == 52 && fAnz > 919.87f && fAnz < 919.88f);
+  float f433 = nexus::regions::mtCalcFreqMhz(5, 0, 0, slot, nSlots);
+  assert(slot == 4 && nSlots == 4 && f433 > 433.87f && f433 < 433.88f);
+  // EU/UK Narrow MeshCore preset
+  assert(nexus::regions::MC_PRESETS[1].sf == 8 && nexus::regions::MC_PRESETS[1].cr == 8);
+  assert(nexus::regions::MC_PRESETS[1].freqMhz > 869.61f && nexus::regions::MC_PRESETS[1].freqMhz < 869.62f);
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore

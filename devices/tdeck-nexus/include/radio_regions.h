@@ -1,0 +1,126 @@
+#pragma once
+// Official Meshtastic & MeshCore regional LoRa band plans and modem presets.
+// Header-only & host-testable (identical math runs on ESP32-S3 and C++20 tests).
+
+#include <stdint.h>
+#include <stddef.h>
+#include <string.h>
+
+namespace nexus::regions {
+
+struct RegionDef {
+  const char* code;       // e.g. "US", "EU_868"
+  const char* label;      // short UI display label
+  float freqStartMhz;     // Meshtastic sub-band start
+  float freqEndMhz;       // Meshtastic sub-band end
+  int8_t maxTxDbm;        // regulatory cap (clamped to SX1262/LR1110 22 dBm)
+  uint8_t defaultMcPreset;
+};
+
+struct MtPresetDef {
+  const char* name;
+  const char* shortName;
+  float bwKhz;
+  uint8_t sf;
+  uint8_t cr;             // RadioLib denominator: 5 = 4/5, 8 = 4/8
+};
+
+struct McPresetDef {
+  const char* name;
+  const char* shortName;
+  float freqMhz;
+  float bwKhz;
+  uint8_t sf;
+  uint8_t cr;             // RadioLib denominator: 5 = 4/5, 8 = 4/8
+  uint16_t preamble;
+};
+
+static constexpr uint8_t REGION_COUNT = 6;
+static constexpr RegionDef REGIONS[REGION_COUNT] = {
+  // code,     label,            start,   end,     maxDbm, defaultMc
+  {"US",      "US (902-928)",    902.0f,  928.0f,  22,     0},
+  {"EU_868",  "EU_868 (869.5)",  869.4f,  869.65f, 22,     1},
+  {"UK_868",  "UK_868 (869.5)",  869.4f,  869.65f, 22,     1},
+  {"ANZ",     "ANZ (915-928)",   915.0f,  928.0f,  22,     3},
+  {"NZ_865",  "NZ_865 (864-868)",864.0f,  868.0f,  22,     4},
+  {"EU_433",  "EU_433 (433-434)",433.0f,  434.0f,  10,     5},
+};
+
+static constexpr uint8_t MT_PRESET_COUNT = 6;
+static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
+  {"LongFast",     "LF",  250.0f, 11, 5},
+  {"MediumFast",   "MF",  250.0f,  9, 5},
+  {"MediumSlow",   "MS",  250.0f, 10, 5},
+  {"ShortFast",    "SF",  250.0f,  7, 5},
+  {"ShortSlow",    "SS",  250.0f,  8, 5},
+  {"LongModerate", "LM",  125.0f, 11, 8},
+};
+
+static constexpr uint8_t MC_PRESET_COUNT = 6;
+static constexpr McPresetDef MC_PRESETS[MC_PRESET_COUNT] = {
+  {"US/CA Narrow",  "US",    910.525f,  62.5f,  7, 5, 32},
+  {"EU/UK Narrow",  "EU-N",  869.618f,  62.5f,  8, 8, 32},
+  {"EU/UK Long",    "EU-L",  869.525f, 250.0f, 11, 5, 32},
+  {"AU/NZ Narrow",  "ANZ",   915.800f, 250.0f, 10, 5, 32},
+  {"NZ Narrow",     "NZ",    864.625f,  62.5f,  7, 5, 32},
+  {"EU 433 Narrow", "EU433", 433.650f,  62.5f,  8, 8, 32},
+};
+
+// Official Meshtastic djb2 hash for default frequency slot derivation
+inline uint32_t djb2(const char* s) {
+  uint32_t h = 5381u;
+  if (!s) return h;
+  while (*s) {
+    h = ((h << 5) + h) + uint8_t(*s++);
+  }
+  return h;
+}
+
+inline uint16_t mtNumSlots(uint8_t regionIdx, uint8_t presetIdx) {
+  const auto& r = REGIONS[regionIdx % REGION_COUNT];
+  const auto& p = MT_PRESETS[presetIdx % MT_PRESET_COUNT];
+  float bwMhz = p.bwKhz / 1000.0f;
+  int n = int((r.freqEndMhz - r.freqStartMhz) / bwMhz + 0.0001f);
+  return uint16_t(n < 1 ? 1 : n);
+}
+
+// Compute Meshtastic center frequency (MHz). customSlot == 0 means AUTO (djb2 preset hash).
+inline float mtCalcFreqMhz(uint8_t regionIdx, uint8_t presetIdx, uint16_t customSlot,
+                           uint16_t& outSlot, uint16_t& outNumSlots) {
+  const auto& r = REGIONS[regionIdx % REGION_COUNT];
+  const auto& p = MT_PRESETS[presetIdx % MT_PRESET_COUNT];
+  float bwMhz = p.bwKhz / 1000.0f;
+  outNumSlots = mtNumSlots(regionIdx, presetIdx);
+  if (customSlot >= 1 && customSlot <= outNumSlots) {
+    outSlot = customSlot;
+  } else {
+    outSlot = uint16_t((djb2(p.name) % outNumSlots) + 1u);
+  }
+  return r.freqStartMhz + (bwMhz * 0.5f) + float(outSlot - 1u) * bwMhz;
+}
+
+inline int8_t findRegionByCode(const char* code) {
+  if (!code || !*code) return -1;
+  for (uint8_t i = 0; i < REGION_COUNT; ++i) {
+    if (strcmp(REGIONS[i].code, code) == 0) return int8_t(i);
+  }
+  return -1;
+}
+
+inline int8_t findMtPresetByName(const char* name) {
+  if (!name || !*name) return -1;
+  for (uint8_t i = 0; i < MT_PRESET_COUNT; ++i) {
+    if (strcmp(MT_PRESETS[i].name, name) == 0) return int8_t(i);
+  }
+  return -1;
+}
+
+inline int8_t findMcPresetByName(const char* name) {
+  if (!name || !*name) return -1;
+  for (uint8_t i = 0; i < MC_PRESET_COUNT; ++i) {
+    if (strcmp(MC_PRESETS[i].name, name) == 0) return int8_t(i);
+  }
+  return -1;
+}
+
+} // namespace nexus::regions
