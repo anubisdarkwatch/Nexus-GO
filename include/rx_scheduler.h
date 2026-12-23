@@ -236,7 +236,11 @@ private:
     active_ = best;
     state_ = EdfState::Cad;
     cadSinceUs_ = nowUs;
-    return {kind, best, slots_[best].cad};
+    EdfAction act;
+    act.kind = kind;
+    act.profile = best;
+    act.cad = slots_[best].cad;
+    return act;
   }
 
   Config cfg_;
