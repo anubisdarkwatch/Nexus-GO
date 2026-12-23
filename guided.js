@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=194';
+import {boards,images} from './catalog.js?v=195';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=194';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=195';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
@@ -49,16 +49,16 @@ const options={
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore (4 ch/side, 1B/2B/3B MC path, live ACK/echo delivery confirm, Wi-Fi OTA) with Touch QWERTY + Auto-Relay.','v0.8.6-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','US / EU_868 / UK_868 / ANZ / NZ_865 / EU_433 · 4 ch/side, MT presets, 1B/2B/3B MC path, ACK/echo confirm, Wi-Fi OTA, Touch QWERTY + Auto-Relay.','v0.8.7-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','Send & receive both Meshtastic and MeshCore (4 ch/side, 1B/2B/3B MC path, live ACK/echo delivery confirm, Wi-Fi OTA) using 37-key QWERTY + Auto-Relay.','v0.8.6-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','US / EU_868 / UK_868 / ANZ / NZ_865 / EU_433 · 4 ch/side, MT presets, 1B/2B/3B MC path, ACK/echo confirm, Wi-Fi OTA, 37-key QWERTY + Auto-Relay.','v0.8.7-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','Send & receive both Meshtastic and MeshCore (4 ch/side, 1B/2B/3B MC path, live ACK/echo delivery confirm, Wi-Fi OTA) + Auto-Relay. No pairing key needed.','v0.8.6-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','US / EU_868 / UK_868 / ANZ / NZ_865 / EU_433 · 4 ch/side, MT presets, 1B/2B/3B MC path, ACK/echo confirm, Wi-Fi OTA + Auto-Relay.','v0.8.7-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
