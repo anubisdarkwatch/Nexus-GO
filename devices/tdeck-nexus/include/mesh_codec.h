@@ -211,19 +211,76 @@ inline void aes128DecryptBlock(const uint8_t rk[176], const uint8_t in[16], uint
   memcpy(out, s, 16);
 }
 
-inline void aes128Ctr(const uint8_t key[16], const uint8_t nonce[16], const uint8_t* in, uint8_t* out, size_t len) {
-  uint8_t rk[176], ctr[16], ks[16];
-  aes128Expand(key, rk);
+inline void aes256Expand(const uint8_t key[32], uint8_t rk[240]) {
+  static constexpr uint8_t RCON[10] = {0x01,0x02,0x04,0x08,0x10,0x20,0x40,0x80,0x1b,0x36};
+  memcpy(rk, key, 32);
+  for (int i = 8; i < 60; ++i) {
+    uint8_t t[4] = {rk[(i - 1) * 4], rk[(i - 1) * 4 + 1], rk[(i - 1) * 4 + 2], rk[(i - 1) * 4 + 3]};
+    if (i % 8 == 0) {
+      uint8_t tmp = t[0];
+      t[0] = SBOX[t[1]] ^ RCON[i / 8 - 1];
+      t[1] = SBOX[t[2]];
+      t[2] = SBOX[t[3]];
+      t[3] = SBOX[tmp];
+    } else if (i % 8 == 4) {
+      t[0] = SBOX[t[0]];
+      t[1] = SBOX[t[1]];
+      t[2] = SBOX[t[2]];
+      t[3] = SBOX[t[3]];
+    }
+    for (int j = 0; j < 4; ++j) rk[i * 4 + j] = rk[(i - 8) * 4 + j] ^ t[j];
+  }
+}
+
+inline void aes256EncryptBlock(const uint8_t rk[240], const uint8_t in[16], uint8_t out[16]) {
+  uint8_t s[16];
+  for (int i = 0; i < 16; ++i) s[i] = in[i] ^ rk[i];
+  for (int r = 1; r <= 14; ++r) {
+    for (int i = 0; i < 16; ++i) s[i] = SBOX[s[i]];
+    uint8_t t = s[1]; s[1] = s[5]; s[5] = s[9]; s[9] = s[13]; s[13] = t;
+    t = s[2]; s[2] = s[10]; s[10] = t; t = s[6]; s[6] = s[14]; s[14] = t;
+    t = s[15]; s[15] = s[11]; s[11] = s[7]; s[7] = s[3]; s[3] = t;
+    if (r < 14) {
+      for (int c = 0; c < 4; ++c) {
+        uint8_t a0 = s[c * 4], a1 = s[c * 4 + 1], a2 = s[c * 4 + 2], a3 = s[c * 4 + 3];
+        uint8_t x = a0 ^ a1 ^ a2 ^ a3;
+        s[c * 4]     = a0 ^ x ^ xtime(a0 ^ a1);
+        s[c * 4 + 1] = a1 ^ x ^ xtime(a1 ^ a2);
+        s[c * 4 + 2] = a2 ^ x ^ xtime(a2 ^ a3);
+        s[c * 4 + 3] = a3 ^ x ^ xtime(a3 ^ a0);
+      }
+    }
+    for (int i = 0; i < 16; ++i) s[i] ^= rk[r * 16 + i];
+  }
+  memcpy(out, s, 16);
+}
+
+inline void aesCtr(const uint8_t* key, size_t keyLen, const uint8_t nonce[16], const uint8_t* in, uint8_t* out, size_t len) {
+  uint8_t ctr[16], ks[16];
   memcpy(ctr, nonce, 16);
+  if (keyLen == 32) {
+    uint8_t rk[240];
+    aes256Expand(key, rk);
+    for (size_t off = 0; off < len; off += 16) {
+      aes256EncryptBlock(rk, ctr, ks);
+      size_t n = (len - off < 16) ? (len - off) : 16;
+      for (size_t i = 0; i < n; ++i) out[off + i] = in[off + i] ^ ks[i];
+      for (int j = 15; j >= 0; --j) { if (++ctr[j] != 0) break; }
+    }
+    return;
+  }
+  uint8_t rk[176];
+  aes128Expand(key, rk);
   for (size_t off = 0; off < len; off += 16) {
     aes128EncryptBlock(rk, ctr, ks);
     size_t n = (len - off < 16) ? (len - off) : 16;
     for (size_t i = 0; i < n; ++i) out[off + i] = in[off + i] ^ ks[i];
-    // Big-endian 128-bit counter increment (matches cryptography/mbedtls AES-CTR)
-    for (int j = 15; j >= 0; --j) {
-      if (++ctr[j] != 0) break;
-    }
+    for (int j = 15; j >= 0; --j) { if (++ctr[j] != 0) break; }
   }
+}
+
+inline void aes128Ctr(const uint8_t key[16], const uint8_t nonce[16], const uint8_t* in, uint8_t* out, size_t len) {
+  aesCtr(key, 16, nonce, in, out, len);
 }
 
 inline uint32_t rd32(const uint8_t* p) {
@@ -284,11 +341,11 @@ struct MtDecoded {
   char text[160] = {0};
 };
 
-inline uint8_t mtChannelHash(const char* name, const uint8_t psk[16]) {
+inline uint8_t mtChannelHash(const char* name, const uint8_t* psk, size_t pskLen = 16) {
   const char* eff = (name && *name) ? name : "LongFast";
   uint8_t h = 0;
   for (const char* p = eff; *p; ++p) h ^= uint8_t(*p);
-  for (int i = 0; i < 16; ++i) h ^= psk[i];
+  for (size_t i = 0; i < pskLen; ++i) h ^= psk[i];
   return h;
 }
 
@@ -302,25 +359,83 @@ inline void mtExpandSimplePsk(uint8_t pskId, uint8_t out[16]) {
   out[15] = uint8_t(MT_DEFAULT_PSK[15] + (pskId - 1));
 }
 
-// Decode 32-char hex string into 16 bytes (returns true on valid 32 hex chars)
-inline bool parseHex16(const char* hex, uint8_t out[16]) {
-  if (!hex || strlen(hex) != 32) return false;
+// Decode 32-char (16B) or 64-char (32B) hex key string
+inline bool parseHexKey(const char* hex, uint8_t out[32], uint8_t& outLen) {
+  outLen = 0;
+  if (!hex) return false;
+  size_t n = strlen(hex);
+  if (n != 32 && n != 64) return false;
   auto nib = [](char c) -> int {
     if (c >= '0' && c <= '9') return c - '0';
     if (c >= 'a' && c <= 'f') return c - 'a' + 10;
     if (c >= 'A' && c <= 'F') return c - 'A' + 10;
     return -1;
   };
-  for (int i = 0; i < 16; ++i) {
+  size_t bytes = n / 2;
+  for (size_t i = 0; i < bytes; ++i) {
     int hi = nib(hex[i * 2]), lo = nib(hex[i * 2 + 1]);
     if (hi < 0 || lo < 0) return false;
     out[i] = uint8_t((hi << 4) | lo);
   }
+  outLen = uint8_t(bytes);
   return true;
 }
 
+// Decode 32-char hex string into 16 bytes (returns true on valid 32 hex chars)
+inline bool parseHex16(const char* hex, uint8_t out[16]) {
+  uint8_t tmp[32];
+  uint8_t n = 0;
+  if (!parseHexKey(hex, tmp, n) || n != 16) return false;
+  memcpy(out, tmp, 16);
+  return true;
+}
+
+// Decode standard or URL-safe Base64 key into 16 or 32 bytes (Meshtastic / MeshCore private keys)
+inline bool parseBase64Key(const char* b64, uint8_t out[32], uint8_t& outLen) {
+  outLen = 0;
+  if (!b64) return false;
+  size_t len = strlen(b64);
+  if (len < 22 || len > 48) return false;
+  auto val = [](char c) -> int {
+    if (c >= 'A' && c <= 'Z') return c - 'A';
+    if (c >= 'a' && c <= 'z') return c - 'a' + 26;
+    if (c >= '0' && c <= '9') return c - '0' + 52;
+    if (c == '+' || c == '-') return 62;
+    if (c == '/' || c == '_') return 63;
+    return -1;
+  };
+  uint8_t buf[36];
+  size_t bi = 0;
+  uint32_t acc = 0;
+  int bits = 0;
+  for (size_t i = 0; i < len; ++i) {
+    char c = b64[i];
+    if (c == '=') break;
+    int v = val(c);
+    if (v < 0) return false;
+    acc = (acc << 6) | uint32_t(v);
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      if (bi >= sizeof(buf)) return false;
+      buf[bi++] = uint8_t((acc >> bits) & 0xFF);
+    }
+  }
+  if (bi != 16 && bi != 32) return false;
+  memcpy(out, buf, bi);
+  outLen = uint8_t(bi);
+  return true;
+}
+
+// Parse either Hex (32/64 chars) or Base64 (16B/32B) private key
+inline bool parsePrivateKey(const char* s, uint8_t out[32], uint8_t& outLen) {
+  if (parseHexKey(s, out, outLen)) return true;
+  if (parseBase64Key(s, out, outLen)) return true;
+  return false;
+}
+
 // Official MeshCore channel key derivation:
-// "Public" (or empty) -> MC_PUBLIC_PSK; "#name" -> SHA256("#lowercase_name")[0..15]; 32-hex -> raw key
+// "Public" (or empty) -> MC_PUBLIC_PSK; 32-hex or 16B Base64 -> raw key; "#name" -> SHA256("#lowercase")[0..15]
 inline void mcDeriveChannelPsk(const char* name, uint8_t out[16]) {
   if (!name || !*name) {
     memcpy(out, MC_PUBLIC_PSK, 16);
@@ -333,9 +448,14 @@ inline void mcDeriveChannelPsk(const char* name, uint8_t out[16]) {
     memcpy(out, MC_PUBLIC_PSK, 16);
     return;
   }
-  if (parseHex16(name, out)) return;
+  uint8_t rawKey[32];
+  uint8_t rawLen = 0;
+  if (parsePrivateKey(name, rawKey, rawLen) && rawLen == 16) {
+    memcpy(out, rawKey, 16);
+    return;
+  }
 
-  char norm[40];
+  char norm[48];
   size_t pos = 0;
   if (name[0] != '#') norm[pos++] = '#';
   for (size_t i = 0; name[i] && pos < sizeof(norm) - 1; ++i) {
@@ -361,10 +481,11 @@ inline size_t mtEncodeText(
     uint32_t srcNodeId,
     uint32_t pktId,
     const char* text,
-    const uint8_t psk[16] = MT_DEFAULT_PSK,
+    const uint8_t* psk = MT_DEFAULT_PSK,
     const char* channelName = "LongFast",
     uint8_t hopLimit = 3,
-    bool wantAck = true) {
+    bool wantAck = true,
+    size_t pskLen = 16) {
   if (!out || !text || srcNodeId == 0 || srcNodeId == 0xFFFFFFFFu) return 0;
   size_t textLen = strlen(text);
   if (textLen == 0 || textLen > 180) return 0;
@@ -387,13 +508,13 @@ inline size_t mtEncodeText(
   detail::wr32(out + 8, pktId);
   uint8_t hl = hopLimit & 0x07;
   out[12] = uint8_t((hl << 5) | (wantAck ? 0x08 : 0x00) | hl); // hop_start=hl, want_ack, hop_limit=hl
-  out[13] = mtChannelHash(channelName, psk);
+  out[13] = mtChannelHash(channelName, psk, pskLen);
   out[14] = 0; // next_hop
   out[15] = 0; // relay_node
 
   uint8_t nonce[16];
   mtNonce(pktId, srcNodeId, nonce);
-  detail::aes128Ctr(psk, nonce, pb, out + 16, pbLen);
+  detail::aesCtr(psk, pskLen, nonce, pb, out + 16, pbLen);
   return 16 + pbLen;
 }
 
@@ -401,8 +522,9 @@ inline bool mtDecodeFrame(
     const uint8_t* raw,
     size_t len,
     MtDecoded& out,
-    const uint8_t psk[16] = MT_DEFAULT_PSK,
-    const char* channelName = "LongFast") {
+    const uint8_t* psk = MT_DEFAULT_PSK,
+    const char* channelName = "LongFast",
+    size_t pskLen = 16) {
   out = MtDecoded{};
   if (!raw || len <= 16) return false;
   out.dest = detail::rd32(raw + 0);
@@ -417,14 +539,14 @@ inline bool mtDecodeFrame(
   out.channelHash = raw[13];
   out.isBroadcast = (out.dest == 0xFFFFFFFFu);
 
-  if (out.channelHash != mtChannelHash(channelName, psk)) return true;
+  if (out.channelHash != mtChannelHash(channelName, psk, pskLen)) return true;
 
   size_t ctLen = len - 16;
   if (ctLen > 240) return true;
   uint8_t plain[240];
   uint8_t nonce[16];
   mtNonce(out.pktId, out.src, nonce);
-  detail::aes128Ctr(psk, nonce, raw + 16, plain, ctLen);
+  detail::aesCtr(psk, pskLen, nonce, raw + 16, plain, ctLen);
 
   // Parse protobuf meshtastic.Data fields (1=portnum, 2=payload, 6=request_id fixed32)
   size_t pos = 0;

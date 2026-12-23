@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.13
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.14
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.13-aio";
+  static constexpr const char* FW_VER        = "0.8.14-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.13-aio";
+  static constexpr const char* FW_VER        = "0.8.14-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.13-comm";
+  static constexpr const char* FW_VER        = "0.8.14-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -141,7 +141,7 @@ static RadioProfile PROFILES[2] = {
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
 enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8 };
-enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4 };
+enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
 // Region & Modem Preset State (persisted to NVS)
@@ -164,20 +164,21 @@ static constexpr int MAX_CH = 4;
 
 struct MtChannelSlot {
   char name[20];
-  uint8_t pskId;        // 1..10 (AQ==..Cg==), 0 = custom 16-byte key
-  uint8_t customPsk[16];
+  uint8_t pskId;        // 1..10 (AQ==..Cg==), 0 = custom 16B or 32B key
+  uint8_t customPsk[32];
+  uint8_t customPskLen; // 16 (AES-128) or 32 (AES-256)
 };
 
 struct McChannelSlot {
-  char name[24];        // "Public" or "#hashtag" (or 32-hex private key)
+  char name[48];        // "Public", "#hashtag", 32-hex, or 16B Base64 key
   uint8_t psk[16];
 };
 
 static MtChannelSlot g_mtCh[MAX_CH] = {
-  {"LongFast",  1, {0}},
-  {"Darkwatch", 1, {0}},
-  {"Private",   2, {0}},
-  {"Ops",       1, {0}},
+  {"LongFast",  1, {0}, 16},
+  {"Darkwatch", 1, {0}, 16},
+  {"Private",   2, {0}, 16},
+  {"Ops",       1, {0}, 16},
 };
 
 static McChannelSlot g_mcCh[MAX_CH] = {
@@ -193,10 +194,15 @@ static uint8_t g_mcPathBytes = 1; // 1, 2, or 3 bytes per hop (MeshCore v1.14+)
 static uint8_t g_chEditNet = 0; // 0 = MT, 1 = MC in SCR_CHANNELS
 static uint8_t g_chEditSlot = 0;
 
-static void mtSlotPsk(uint8_t slot, uint8_t out[16]) {
+static uint8_t mtSlotPsk(uint8_t slot, uint8_t out[32]) {
   const auto& s = g_mtCh[slot % MAX_CH];
-  if (s.pskId == 0) memcpy(out, s.customPsk, 16);
-  else mtExpandSimplePsk(s.pskId, out);
+  if (s.pskId == 0) {
+    uint8_t n = (s.customPskLen == 32) ? 32 : 16;
+    memcpy(out, s.customPsk, n);
+    return n;
+  }
+  mtExpandSimplePsk(s.pskId, out);
+  return 16;
 }
 
 static void mcRefreshSlot(uint8_t slot) {
@@ -210,10 +216,11 @@ static void loadChannelsFromPrefs() {
   g_mcPathBytes = prefs.getUChar("mc_path", 1);
   if (g_mcPathBytes < 1 || g_mcPathBytes > 3) g_mcPathBytes = 1;
   for (uint8_t i = 0; i < MAX_CH; ++i) {
-    char kn[8], kk[8], kc[8], mn[8];
+    char kn[8], kk[8], kc[8], kl[8], mn[8];
     snprintf(kn, sizeof(kn), "mt_n%u", i);
     snprintf(kk, sizeof(kk), "mt_k%u", i);
     snprintf(kc, sizeof(kc), "mt_c%u", i);
+    snprintf(kl, sizeof(kl), "mt_l%u", i);
     snprintf(mn, sizeof(mn), "mc_n%u", i);
     String sn = prefs.getString(kn, "");
     if (sn.length() > 0 && sn.length() < sizeof(g_mtCh[i].name)) {
@@ -223,7 +230,11 @@ static void loadChannelsFromPrefs() {
     uint8_t kid = prefs.getUChar(kk, g_mtCh[i].pskId);
     if (kid <= 10) g_mtCh[i].pskId = kid;
     if (g_mtCh[i].pskId == 0) {
-      if (prefs.getBytes(kc, g_mtCh[i].customPsk, 16) != 16) g_mtCh[i].pskId = 1;
+      uint8_t reqLen = prefs.getUChar(kl, 16);
+      if (reqLen != 16 && reqLen != 32) reqLen = 16;
+      size_t got = prefs.getBytes(kc, g_mtCh[i].customPsk, reqLen);
+      if (got == 16 || got == 32) g_mtCh[i].customPskLen = uint8_t(got);
+      else { g_mtCh[i].pskId = 1; g_mtCh[i].customPskLen = 16; }
     }
     String mcSn = prefs.getString(mn, "");
     if (mcSn.length() > 0 && mcSn.length() < sizeof(g_mcCh[i].name)) {
@@ -236,13 +247,18 @@ static void loadChannelsFromPrefs() {
 
 static void saveMtChannel(uint8_t i) {
   i %= MAX_CH;
-  char kn[8], kk[8], kc[8];
+  char kn[8], kk[8], kc[8], kl[8];
   snprintf(kn, sizeof(kn), "mt_n%u", i);
   snprintf(kk, sizeof(kk), "mt_k%u", i);
   snprintf(kc, sizeof(kc), "mt_c%u", i);
+  snprintf(kl, sizeof(kl), "mt_l%u", i);
   prefs.putString(kn, g_mtCh[i].name);
   prefs.putUChar(kk, g_mtCh[i].pskId);
-  if (g_mtCh[i].pskId == 0) prefs.putBytes(kc, g_mtCh[i].customPsk, 16);
+  if (g_mtCh[i].pskId == 0) {
+    uint8_t n = (g_mtCh[i].customPskLen == 32) ? 32 : 16;
+    prefs.putUChar(kl, n);
+    prefs.putBytes(kc, g_mtCh[i].customPsk, n);
+  }
 }
 
 static void saveMcChannel(uint8_t i) {
@@ -852,9 +868,9 @@ static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 28
   const char* activeCh = (net == 0) ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name;
   if (net == 0) {
     pktId = (esp_random() & 0x7FFFFFFFu) | 1u;
-    uint8_t psk[16];
-    mtSlotPsk(g_mtChIdx, psk);
-    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, g_mtHopLimit, true);
+    uint8_t psk[32];
+    uint8_t pskLen = mtSlotPsk(g_mtChIdx, psk);
+    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, g_mtHopLimit, true, pskLen);
   } else {
     txTs = 1735689600u + (millis() / 1000u);
     len = mcEncodeGrpTxt(frame, sizeof(frame), g_callsign, text, txTs, g_mcCh[g_mcChIdx].psk, g_mcPathBytes);
@@ -970,15 +986,16 @@ static void handleReceivedPacket(uint8_t prof) {
     // Try active MT channel first, then remaining 3 saved MT slots
     MtDecoded mt;
     bool parsed = false;
+    uint8_t matchedSlot = g_mtChIdx;
     const char* matchedCh = g_mtCh[g_mtChIdx].name;
     for (int step = 0; step < MAX_CH; ++step) {
       uint8_t slot = uint8_t((g_mtChIdx + step) % MAX_CH);
-      uint8_t psk[16];
-      mtSlotPsk(slot, psk);
+      uint8_t psk[32];
+      uint8_t pskLen = mtSlotPsk(slot, psk);
       MtDecoded cand;
-      if (mtDecodeFrame(buf, len, cand, psk, g_mtCh[slot].name)) {
+      if (mtDecodeFrame(buf, len, cand, psk, g_mtCh[slot].name, pskLen)) {
         if (!parsed) { mt = cand; parsed = true; }
-        if (cand.decrypted) { mt = cand; matchedCh = g_mtCh[slot].name; break; }
+        if (cand.decrypted) { mt = cand; matchedSlot = slot; matchedCh = g_mtCh[slot].name; break; }
       }
     }
     if (parsed) {
@@ -1020,8 +1037,10 @@ static void handleReceivedPacket(uint8_t prof) {
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
         char sender[20];
         snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
-        pushInbox(0, false, mt.pktId, 0, g_mtChIdx, matchedCh, sender, mt.text, rssi, snr);
-        if (g_relayEnabled && strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
+        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr);
+        // Strict channel & DM isolation: ONLY relay broadcasts from the active MT channel
+        if (g_relayEnabled && mt.isBroadcast && matchedSlot == g_mtChIdx &&
+            strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MT] %s: %s", sender, mt.text);
           g_lastRelayMs = nowMs;
@@ -1035,13 +1054,14 @@ static void handleReceivedPacket(uint8_t prof) {
     // Try active MC channel first, then remaining 3 saved MC slots
     McDecoded mc;
     bool parsed = false;
+    uint8_t matchedSlot = g_mcChIdx;
     const char* matchedCh = g_mcCh[g_mcChIdx].name;
     for (int step = 0; step < MAX_CH; ++step) {
       uint8_t slot = uint8_t((g_mcChIdx + step) % MAX_CH);
       McDecoded cand;
       if (mcDecodeFrame(buf, len, cand, g_mcCh[slot].psk)) {
         if (!parsed) { mc = cand; parsed = true; }
-        if (cand.decrypted) { mc = cand; matchedCh = g_mcCh[slot].name; break; }
+        if (cand.decrypted) { mc = cand; matchedSlot = slot; matchedCh = g_mcCh[slot].name; break; }
       }
     }
     if (parsed) {
@@ -1065,8 +1085,10 @@ static void handleReceivedPacket(uint8_t prof) {
 #endif
       } else if (mc.decrypted && mc.text[0] && !dup && strcmp(mc.sender, g_callsign) != 0) {
         const char* who = mc.sender[0] ? mc.sender : "MeshCore";
-        pushInbox(1, false, 0, mc.timestamp, g_mcChIdx, matchedCh, who, mc.text, rssi, snr);
-        if (g_relayEnabled && strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
+        pushInbox(1, false, 0, mc.timestamp, matchedSlot, matchedCh, who, mc.text, rssi, snr);
+        // Strict channel isolation: ONLY relay GRP_TXT from the active MC channel
+        if (g_relayEnabled && mc.payloadType == 5 && matchedSlot == g_mcChIdx &&
+            strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MC] %s: %s", who, mc.text);
           g_lastRelayMs = nowMs;
@@ -1246,7 +1268,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.13", 310, 8);
+  g.drawRightString("V0.8.14", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1576,8 +1598,9 @@ static void drawCompose(GFX& g) {
   bool isMsg = (g_editMode == EDIT_MSG);
   const char* editHdr = (g_editMode == EDIT_CALLSIGN) ? "EDIT DEVICE NAME  (ENTER / SAVE)"
                       : (g_editMode == EDIT_MT_CH)    ? "RENAME MT CHANNEL  (ENTER / SAVE)"
+                      : (g_editMode == EDIT_MT_KEY)   ? "MT PSK KEY (Base64 / 32 or 64 Hex)"
                       : (g_editMode == EDIT_FREQ)     ? "ENTER FREQ MHz  (e.g. 910.525)"
-                      :                                 "RENAME MC #CHANNEL  (e.g. #ops or Public)";
+                      :                                 "MC #CHANNEL or 16B KEY (Hex/Base64)";
 #if defined(NEXUS_BOARD_L2)
   // L2 Pro Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
   if (isMsg) {
@@ -1599,8 +1622,13 @@ static void drawCompose(GFX& g) {
     g.fillRoundRect(184, 65, 76, 17, 4, C_CARD2);
     g.drawRoundRect(184, 65, 76, 17, 4, C_CYAN);
     g.setTextColor(C_CYAN);
-    const char* chLbl = (g_target == TGT_MC) ? g_mcCh[g_mcChIdx].name : g_mtCh[g_mtChIdx].name;
-    char shortCh[11]; strncpy(shortCh, chLbl, 10); shortCh[10] = '\0';
+    char shortCh[14];
+    if (g_target == TGT_BOTH) {
+      snprintf(shortCh, sizeof(shortCh), "%.4s/%.4s", g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name);
+    } else {
+      const char* chLbl = (g_target == TGT_MC) ? g_mcCh[g_mcChIdx].name : g_mtCh[g_mtChIdx].name;
+      strncpy(shortCh, chLbl, 10); shortCh[10] = '\0';
+    }
     g.drawCenterString(shortCh, 222, 69);
 
     g.fillRoundRect(264, 65, 50, 17, 4, C_CARD2);
@@ -1998,10 +2026,10 @@ static void drawChannels(GFX& g) {
     char left[32], right[28];
     if (isMt) {
       snprintf(left, sizeof(left), "CH%d  %s", i, g_mtCh[i].name);
-      if (g_mtCh[i].pskId == 0) snprintf(right, sizeof(right), "%sHEX", act ? "ACTIVE · " : "");
+      if (g_mtCh[i].pskId == 0) snprintf(right, sizeof(right), "%sAES%u", act ? "ACTIVE · " : "", g_mtCh[i].customPskLen == 32 ? 256 : 128);
       else snprintf(right, sizeof(right), "%sK%u", act ? "ACTIVE · " : "", unsigned(g_mtCh[i].pskId));
     } else {
-      snprintf(left, sizeof(left), "CH%d  %s", i, g_mcCh[i].name);
+      snprintf(left, sizeof(left), "CH%d  %.16s", i, g_mcCh[i].name);
       snprintf(right, sizeof(right), "%s#%02X", act ? "ACTIVE · " : "", unsigned(mcChannelHash(g_mcCh[i].psk)));
     }
     g.setTextColor(sel ? C_TEXT : C_SOFT);
@@ -2010,7 +2038,7 @@ static void drawChannels(GFX& g) {
     g.drawRightString(right, 304, y + 6);
   }
 
-  // Bottom action buttons: [RENAME] [KEY / RESET] [SET ACTIVE]
+  // Bottom action buttons: [RENAME] [KEY / PATH] [SET PSK / USE CH]
   g.fillRoundRect(8, 188, 98, 22, 4, C_CARD2);
   g.drawRoundRect(8, 188, 98, 22, 4, C_GOLD);
   g.setTextColor(C_GOLD);
@@ -2021,7 +2049,7 @@ static void drawChannels(GFX& g) {
   g.setTextColor(C_CYAN);
   if (isMt) {
     char kLbl[18];
-    if (g_mtCh[g_chEditSlot].pskId == 0) strcpy(kLbl, "[K] KEY: HEX");
+    if (g_mtCh[g_chEditSlot].pskId == 0) snprintf(kLbl, sizeof(kLbl), "[K] AES%u", g_mtCh[g_chEditSlot].customPskLen == 32 ? 256 : 128);
     else snprintf(kLbl, sizeof(kLbl), "[K] KEY: K%u", unsigned(g_mtCh[g_chEditSlot].pskId));
     g.drawCenterString(kLbl, 162, 194);
   } else {
@@ -2033,7 +2061,7 @@ static void drawChannels(GFX& g) {
   g.fillRoundRect(218, 188, 94, 22, 4, isMt ? C_MT : C_MC);
   g.drawRoundRect(218, 188, 94, 22, 4, C_TEXT);
   g.setTextColor(C_BG);
-  g.drawCenterString("USE CH", 265, 194);
+  g.drawCenterString(isMt ? "[P] SET PSK" : "USE CH", 265, 194);
   drawToast(g);
 }
 
@@ -2276,6 +2304,9 @@ static void openEditor(EditMode mode) {
     strncpy(g_draft, g_mtCh[g_chEditSlot].name, sizeof(g_draft) - 1);
     g_draft[sizeof(g_draft) - 1] = '\0';
     g_draftLen = int(strlen(g_draft));
+  } else if (mode == EDIT_MT_KEY) {
+    g_draft[0] = '\0';
+    g_draftLen = 0;
   } else if (mode == EDIT_MC_CH) {
     strncpy(g_draft, g_mcCh[g_chEditSlot].name, sizeof(g_draft) - 1);
     g_draft[sizeof(g_draft) - 1] = '\0';
@@ -2387,14 +2418,30 @@ static void submitCompose() {
     prefs.putUChar("mt_idx", g_mtChIdx);
     showToast("MT channel saved!");
     g_screen = SCR_CHANNELS;
+  } else if (g_editMode == EDIT_MT_KEY) {
+    uint8_t keyBuf[32];
+    uint8_t keyLen = 0;
+    if (parsePrivateKey(g_draft, keyBuf, keyLen)) {
+      memcpy(g_mtCh[g_chEditSlot].customPsk, keyBuf, keyLen);
+      g_mtCh[g_chEditSlot].customPskLen = keyLen;
+      g_mtCh[g_chEditSlot].pskId = 0;
+      saveMtChannel(g_chEditSlot);
+      g_mtChIdx = g_chEditSlot;
+      prefs.putUChar("mt_idx", g_mtChIdx);
+      showToast(keyLen == 32 ? "MT AES-256 key saved!" : "MT AES-128 key saved!");
+      g_screen = SCR_CHANNELS;
+    } else {
+      showToast("Need 16B/32B Base64 or Hex");
+    }
   } else if (g_editMode == EDIT_MC_CH) {
-    // Normalize non-Public names with leading '#' unless 32-char hex
-    char norm[24];
-    uint8_t dummy[16];
+    // Normalize non-Public names with leading '#' unless 32-char hex or 16B Base64 key
+    char norm[48];
+    uint8_t dummy[32];
+    uint8_t dummyLen = 0;
     bool isPub = (strcasecmp(g_draft, "Public") == 0);
     if (isPub) {
       strcpy(norm, "Public");
-    } else if (parseHex16(g_draft, dummy)) {
+    } else if (parsePrivateKey(g_draft, dummy, dummyLen) && dummyLen == 16) {
       strncpy(norm, g_draft, sizeof(norm) - 1);
       norm[sizeof(norm) - 1] = '\0';
     } else if (g_draft[0] == '#') {
@@ -2708,6 +2755,7 @@ static void handleTouchAt(int x, int y) {
     if (y >= 186 && y <= 210) {
       if (x < 108) openEditor(g_chEditNet == 0 ? EDIT_MT_CH : EDIT_MC_CH);
       else if (x < 215) cycleChannelKey(g_chEditNet, g_chEditSlot);
+      else if (g_chEditNet == 0) openEditor(EDIT_MT_KEY);
       else selectChannelSlot(g_chEditNet, g_chEditSlot);
       return;
     }
@@ -2740,7 +2788,7 @@ static void handleTouchAt(int x, int y) {
     static constexpr const char* R1_SYM = "#-/:!?.,@";
     static constexpr const char* R2_SYM = "+=_$%&*";
     bool upper = (g_vkCase != 0);
-    int maxLen = isMsg ? 120 : 18;
+    int maxLen = isMsg ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
     auto pushVkChar = [&](char ch) {
       if (g_draftLen < maxLen) {
         g_draft[g_draftLen++] = ch;
@@ -2782,7 +2830,7 @@ static void handleTouchAt(int x, int y) {
       if (x < 50) {
         g_vkSymbols = false;
         g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
-                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) ? SCR_CHANNELS
                  : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x < 101) {
@@ -2810,7 +2858,7 @@ static void handleTouchAt(int x, int y) {
         openChannels(g_target == TGT_MC ? 1 : 0);
       } else if (x >= 140 && x <= 222) {
         g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
-                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) ? SCR_CHANNELS
                  : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x >= 226) {
@@ -2858,7 +2906,7 @@ static void handleKey(char c) {
     if (c == 0x1B) {
       g_vkSymbols = false;
       g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
-               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) ? SCR_CHANNELS
                : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
       g_dirty = true;
       return;
@@ -2875,7 +2923,7 @@ static void handleKey(char c) {
       submitCompose();
       return;
     }
-    int maxLen = isMsg ? 120 : 18;
+    int maxLen = isMsg ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
     if (c >= 32 && c <= 126 && g_draftLen < maxLen) {
       g_draft[g_draftLen++] = c;
       g_draft[g_draftLen] = '\0';
@@ -2914,6 +2962,7 @@ static void handleKey(char c) {
   if (g_screen == SCR_CHANNELS) {
     if (c == 0x1B || c == '\b') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
     if (lc == 'e') { openEditor(g_chEditNet == 0 ? EDIT_MT_CH : EDIT_MC_CH); return; }
+    if (lc == 'p' && g_chEditNet == 0) { openEditor(EDIT_MT_KEY); return; }
     if (lc == 'k') { cycleChannelKey(g_chEditNet, g_chEditSlot); return; }
     if (lc == 'm') { g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true; return; }
     if (lc == 'c') { g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true; return; }
@@ -2994,7 +3043,10 @@ static void handleNavEvent(uint8_t ev) {
     if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 5) % 6; g_dirty = true; }
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 4) % 5); g_dirty = true; }
     else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 4) % 5); g_dirty = true; }
-    else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH); g_dirty = true; }
+    else if (g_screen == SCR_CHANNELS) {
+      g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH);
+      selectChannelSlot(g_chEditNet, g_chEditSlot);
+    }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + MAX_CH - 1) % MAX_CH));
       else selectChannelSlot(0, uint8_t((g_mtChIdx + MAX_CH - 1) % MAX_CH));
@@ -3005,7 +3057,10 @@ static void handleNavEvent(uint8_t ev) {
     if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 1) % 6; g_dirty = true; }
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 1) % 5); g_dirty = true; }
     else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 1) % 5); g_dirty = true; }
-    else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + 1) % MAX_CH); g_dirty = true; }
+    else if (g_screen == SCR_CHANNELS) {
+      g_chEditSlot = uint8_t((g_chEditSlot + 1) % MAX_CH);
+      selectChannelSlot(g_chEditNet, g_chEditSlot);
+    }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + 1) % MAX_CH));
       else selectChannelSlot(0, uint8_t((g_mtChIdx + 1) % MAX_CH));
@@ -3040,7 +3095,7 @@ static void handleNavEvent(uint8_t ev) {
     if (g_screen == SCR_COMPOSE) {
       g_vkSymbols = false;
       g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
-               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) ? SCR_CHANNELS
                : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
       g_dirty = true;
     } else if (g_screen == SCR_REGION) {
@@ -3060,7 +3115,7 @@ static void handleNavEvent(uint8_t ev) {
     g_screen = (g_screen == SCR_CUSTOM_RF) ? SCR_REGION
              : (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
              : (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
-             : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+             : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) ? SCR_CHANNELS
              : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
     g_dirty = true;
   }
@@ -3192,14 +3247,20 @@ static void handleSerialLine(const String& line) {
     if (net == "mt" && name.length() > 0) {
       strncpy(g_mtCh[slot].name, name.c_str(), sizeof(g_mtCh[slot].name) - 1);
       g_mtCh[slot].name[sizeof(g_mtCh[slot].name) - 1] = '\0';
-      if (psk.length() == 32 && parseHex16(psk.c_str(), g_mtCh[slot].customPsk)) {
+      uint8_t keyBuf[32];
+      uint8_t keyLen = 0;
+      if (psk.length() > 0 && parsePrivateKey(psk.c_str(), keyBuf, keyLen)) {
+        memcpy(g_mtCh[slot].customPsk, keyBuf, keyLen);
+        g_mtCh[slot].customPskLen = keyLen;
         g_mtCh[slot].pskId = 0;
       } else if (psk.length() > 0) {
         g_mtCh[slot].pskId = uint8_t(constrain(psk.toInt(), 1, 10));
       }
       saveMtChannel(slot);
       selectChannelSlot(0, slot);
-      Serial.printf("{\"ok\":true,\"net\":\"mt\",\"slot\":%u,\"name\":\"%s\"}\n", unsigned(slot), g_mtCh[slot].name);
+      Serial.printf("{\"ok\":true,\"net\":\"mt\",\"slot\":%u,\"name\":\"%s\",\"psk_bits\":%u}\n",
+                    unsigned(slot), g_mtCh[slot].name,
+                    g_mtCh[slot].pskId == 0 ? unsigned(g_mtCh[slot].customPskLen * 8) : 128u);
     } else if (net == "mc" && name.length() > 0) {
       strncpy(g_mcCh[slot].name, name.c_str(), sizeof(g_mcCh[slot].name) - 1);
       g_mcCh[slot].name[sizeof(g_mcCh[slot].name) - 1] = '\0';
