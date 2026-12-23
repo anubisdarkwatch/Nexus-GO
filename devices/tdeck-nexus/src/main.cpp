@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.12
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.13
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.12-aio";
+  static constexpr const char* FW_VER        = "0.8.13-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.12-aio";
+  static constexpr const char* FW_VER        = "0.8.13-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.12-comm";
+  static constexpr const char* FW_VER        = "0.8.13-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -107,6 +107,7 @@ static uint32_t g_lastTouchMs = 0;
 static uint32_t g_touchUpMs = 0;
 static bool g_touchDown = false;
 static bool g_vkSymbols = false;
+static uint8_t g_vkCase = 0; // 0=abc (lowercase), 1=SHFT (one-shot upper), 2=CAPS (locked upper)
 
 // ---------- Dynamic Regional Profiles (0 = MT, 1 = MC) ----------
 struct RadioProfile {
@@ -1245,7 +1246,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.12", 310, 8);
+  g.drawRightString("V0.8.13", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1625,16 +1626,20 @@ static void drawCompose(GFX& g) {
   g.setTextColor(C_TEXT);
   g.drawString(shown, 12, 89);
 
-  // 4-row On-Screen Touch QWERTY Keyboard (y = 110..211)
-  static constexpr const char* R0_ABC = "QWERTYUIOP";
-  static constexpr const char* R1_ABC = "ASDFGHJKL";
-  static constexpr const char* R2_ABC = "ZXCVBNM";
+  // 4-row On-Screen Touch QWERTY Keyboard (y = 110..211) with lowercase, Shift & Caps Lock
+  static constexpr const char* R0_LOW = "qwertyuiop";
+  static constexpr const char* R1_LOW = "asdfghjkl";
+  static constexpr const char* R2_LOW = "zxcvbnm";
+  static constexpr const char* R0_UP  = "QWERTYUIOP";
+  static constexpr const char* R1_UP  = "ASDFGHJKL";
+  static constexpr const char* R2_UP  = "ZXCVBNM";
   static constexpr const char* R0_SYM = "1234567890";
   static constexpr const char* R1_SYM = "#-/:!?.,@";
   static constexpr const char* R2_SYM = "+=_$%&*";
-  const char* r0 = g_vkSymbols ? R0_SYM : R0_ABC;
-  const char* r1 = g_vkSymbols ? R1_SYM : R1_ABC;
-  const char* r2 = g_vkSymbols ? R2_SYM : R2_ABC;
+  bool upper = (g_vkCase != 0);
+  const char* r0 = g_vkSymbols ? R0_SYM : (upper ? R0_UP : R0_LOW);
+  const char* r1 = g_vkSymbols ? R1_SYM : (upper ? R1_UP : R1_LOW);
+  const char* r2 = g_vkSymbols ? R2_SYM : (upper ? R2_UP : R2_LOW);
 
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 10; ++i) {
@@ -1653,10 +1658,15 @@ static void drawCompose(GFX& g) {
     g.setTextColor(C_TEXT);
     g.drawCenterString(k, x + 14, 143);
   }
-  g.fillRoundRect(5, 162, 42, 23, 4, C_CARD);
-  g.drawRoundRect(5, 162, 42, 23, 4, C_CYAN);
-  g.setTextColor(C_CYAN);
-  g.drawCenterString(g_vkSymbols ? "ABC" : "#123", 26, 169);
+  // Row 2 Left: Shift / Caps Lock key (or ABC when in symbols)
+  uint16_t shFill = g_vkSymbols ? C_CARD : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_CARD));
+  uint16_t shBrd  = g_vkSymbols ? C_CYAN : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_SOFT));
+  uint16_t shTxt  = g_vkSymbols ? C_CYAN : (g_vkCase != 0 ? C_BG : C_SOFT);
+  const char* shLbl = g_vkSymbols ? "abc" : (g_vkCase == 2 ? "CAPS" : (g_vkCase == 1 ? "SHFT" : "abc"));
+  g.fillRoundRect(5, 162, 42, 23, 4, shFill);
+  g.drawRoundRect(5, 162, 42, 23, 4, shBrd);
+  g.setTextColor(shTxt);
+  g.drawCenterString(shLbl, 26, 169);
   for (int i = 0; i < 7; ++i) {
     int x = 51 + i * 31;
     g.fillRoundRect(x, 162, 29, 23, 4, C_CARD2);
@@ -1670,15 +1680,21 @@ static void drawCompose(GFX& g) {
   g.setTextColor(C_TEXT);
   g.drawCenterString("DEL", 292, 169);
 
-  g.fillRoundRect(5, 188, 72, 23, 4, C_CARD);
-  g.drawRoundRect(5, 188, 72, 23, 4, C_LINE);
+  // Row 3: ESC | #123/ABC | SPACE | SEND/SAVE
+  g.fillRoundRect(5, 188, 44, 23, 4, C_CARD);
+  g.drawRoundRect(5, 188, 44, 23, 4, C_LINE);
   g.setTextColor(C_SOFT);
-  g.drawCenterString("CANCEL", 41, 195);
+  g.drawCenterString("ESC", 27, 195);
 
-  g.fillRoundRect(82, 188, 146, 23, 4, C_CARD2);
-  g.drawRoundRect(82, 188, 146, 23, 4, C_LINE);
+  g.fillRoundRect(53, 188, 46, 23, 4, g_vkSymbols ? C_CYAN : C_CARD);
+  g.drawRoundRect(53, 188, 46, 23, 4, C_CYAN);
+  g.setTextColor(g_vkSymbols ? C_BG : C_CYAN);
+  g.drawCenterString(g_vkSymbols ? "ABC" : "#123", 76, 195);
+
+  g.fillRoundRect(103, 188, 126, 23, 4, C_CARD2);
+  g.drawRoundRect(103, 188, 126, 23, 4, C_LINE);
   g.setTextColor(C_MUTED);
-  g.drawCenterString("SPACE", 155, 195);
+  g.drawCenterString("SPACE", 166, 195);
 
   uint16_t actCol = !isMsg ? C_GOLD : C_MT;
   g.fillRoundRect(233, 188, 82, 23, 4, g_draftLen > 0 ? actCol : C_CARD);
@@ -2250,6 +2266,8 @@ static void renderUi() {
 // ---------- Input Handling (QWERTY + Trackball + GT911 Touch + USB JSON) ----------
 static void openEditor(EditMode mode) {
   g_editMode = mode;
+  g_vkSymbols = false;
+  g_vkCase = (mode == EDIT_CALLSIGN) ? 2 : 0; // CAPS for callsigns, lowercase abc for messages/channels
   if (mode == EDIT_CALLSIGN) {
     strncpy(g_draft, g_callsign, sizeof(g_draft) - 1);
     g_draft[sizeof(g_draft) - 1] = '\0';
@@ -2712,55 +2730,65 @@ static void handleTouchAt(int x, int y) {
       }
       return;
     }
-    static constexpr const char* R0_ABC = "QWERTYUIOP";
-    static constexpr const char* R1_ABC = "ASDFGHJKL";
-    static constexpr const char* R2_ABC = "ZXCVBNM";
+    static constexpr const char* R0_LOW = "qwertyuiop";
+    static constexpr const char* R1_LOW = "asdfghjkl";
+    static constexpr const char* R2_LOW = "zxcvbnm";
+    static constexpr const char* R0_UP  = "QWERTYUIOP";
+    static constexpr const char* R1_UP  = "ASDFGHJKL";
+    static constexpr const char* R2_UP  = "ZXCVBNM";
     static constexpr const char* R0_SYM = "1234567890";
     static constexpr const char* R1_SYM = "#-/:!?.,@";
     static constexpr const char* R2_SYM = "+=_$%&*";
+    bool upper = (g_vkCase != 0);
     int maxLen = isMsg ? 120 : 18;
+    auto pushVkChar = [&](char ch) {
+      if (g_draftLen < maxLen) {
+        g_draft[g_draftLen++] = ch;
+        g_draft[g_draftLen] = '\0';
+        if (!g_vkSymbols && g_vkCase == 1) g_vkCase = 0; // one-shot Shift drops back to lowercase
+        g_dirty = true;
+      }
+    };
     if (y >= 109 && y < 135) {
       int col = (x - 5) / 31;
-      if (col >= 0 && col < 10 && g_draftLen < maxLen) {
-        g_draft[g_draftLen++] = (g_vkSymbols ? R0_SYM : R0_ABC)[col];
-        g_draft[g_draftLen] = '\0';
-        g_dirty = true;
+      if (col >= 0 && col < 10) {
+        pushVkChar((g_vkSymbols ? R0_SYM : (upper ? R0_UP : R0_LOW))[col]);
       }
       return;
     }
     if (y >= 135 && y < 161) {
       int col = (x - 20) / 31;
-      if (col >= 0 && col < 9 && g_draftLen < maxLen) {
-        g_draft[g_draftLen++] = (g_vkSymbols ? R1_SYM : R1_ABC)[col];
-        g_draft[g_draftLen] = '\0';
-        g_dirty = true;
+      if (col >= 0 && col < 9) {
+        pushVkChar((g_vkSymbols ? R1_SYM : (upper ? R1_UP : R1_LOW))[col]);
       }
       return;
     }
     if (y >= 161 && y < 187) {
       if (x < 48) {
-        g_vkSymbols = !g_vkSymbols;
+        if (g_vkSymbols) { g_vkSymbols = false; }
+        else { g_vkCase = (g_vkCase + 1) % 3; } // abc -> SHFT -> CAPS -> abc
         g_dirty = true;
       } else if (x >= 268) {
         if (g_draftLen > 0) { g_draft[--g_draftLen] = '\0'; g_dirty = true; }
       } else {
         int col = (x - 51) / 31;
-        if (col >= 0 && col < 7 && g_draftLen < maxLen) {
-          g_draft[g_draftLen++] = (g_vkSymbols ? R2_SYM : R2_ABC)[col];
-          g_draft[g_draftLen] = '\0';
-          g_dirty = true;
+        if (col >= 0 && col < 7) {
+          pushVkChar((g_vkSymbols ? R2_SYM : (upper ? R2_UP : R2_LOW))[col]);
         }
       }
       return;
     }
     if (y >= 187 && y <= 212) {
-      if (x < 78) {
+      if (x < 50) {
         g_vkSymbols = false;
         g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
                  : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
                  : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
-      } else if (x < 230) {
+      } else if (x < 101) {
+        g_vkSymbols = !g_vkSymbols;
+        g_dirty = true;
+      } else if (x < 231) {
         if (g_draftLen < maxLen) { g_draft[g_draftLen++] = ' '; g_draft[g_draftLen] = '\0'; g_dirty = true; }
       } else {
         submitCompose();
