@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.8
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.9
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Multi-Region (US/EU_868/UK_868/ANZ/NZ_865/EU_433), EDF CAD TX/RX, Delivery ACK/Echo, MC 1B/2B/3B, Cloud & Local Wi-Fi OTA
+// Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.8-aio";
+  static constexpr const char* FW_VER        = "0.8.9-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.8-aio";
+  static constexpr const char* FW_VER        = "0.8.9-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.8-comm";
+  static constexpr const char* FW_VER        = "0.8.9-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -139,19 +139,24 @@ static RadioProfile PROFILES[2] = {
 
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
-enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7 };
-enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3 };
+enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8 };
+enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
 // Region & Modem Preset State (persisted to NVS)
 static uint8_t g_regionIdx = 0;       // 0=US, 1=EU_868, 2=UK_868, 3=ANZ, 4=NZ_865, 5=EU_433
-static uint8_t g_mtPresetIdx = 0;     // 0=LongFast .. 5=LongModerate
+static uint8_t g_mtPresetIdx = 0;     // 0=LongFast .. 7=ShortTurbo
 static uint16_t g_mtCustomSlot = 0;   // 0=AUTO (djb2), else 1..numSlots
 static uint16_t g_mtEffSlot = 20;
 static uint16_t g_mtNumSlots = 104;
 static uint8_t g_mtHopLimit = 3;      // 1..7
-static uint8_t g_mcPresetIdx = 0;     // 0=US/CA Narrow .. 5=EU 433 Narrow
+static uint8_t g_mcPresetIdx = 0;     // 0=US/CA Narrow .. 6=US/CA SF8
 static uint8_t g_regRow = 0;
+
+// Per-network Custom RF Overrides (0=MT, 1=MC, persisted to NVS)
+static CustomRfOverride g_customRf[2];
+static uint8_t g_crfNet = 1;          // 0=MT, 1=MC (default MC since SF/CR varies often)
+static uint8_t g_crfRow = 0;
 
 // ---------- Multi-Channel Storage (4 MT + 4 MC Slots, Saved to NVS) ----------
 static constexpr int MAX_CH = 4;
@@ -709,28 +714,70 @@ static void rebuildRadioProfiles(bool applyNow) {
   snprintf(g_mcProfLabel, sizeof(g_mcProfLabel), "MC %s", mcp.name);
 
   PROFILES[0].label = g_mtProfLabel;
-  PROFILES[0].freqMhz = mtFreq;
-  PROFILES[0].bwKhz = mtp.bwKhz;
-  PROFILES[0].sf = mtp.sf;
-  PROFILES[0].cr = mtp.cr;
-  PROFILES[0].sync = 0x2B;
-  PROFILES[0].preamble = 16;
-  PROFILES[0].phy = {g_mtProfLabel, mtFreq, mtp.bwKhz, mtp.sf, mtp.cr, 0x2B, 16, 0, true, false};
+  if (g_customRf[0].enabled) {
+    snprintf(g_mtProfLabel, sizeof(g_mtProfLabel), "MT CUSTOM SF%u", unsigned(g_customRf[0].sf));
+    PROFILES[0].freqMhz  = clampRfFreq(g_customRf[0].freqMhz);
+    PROFILES[0].bwKhz    = g_customRf[0].bwKhz;
+    PROFILES[0].sf       = constrain(g_customRf[0].sf, uint8_t(7), uint8_t(12));
+    PROFILES[0].cr       = constrain(g_customRf[0].cr, uint8_t(5), uint8_t(8));
+    PROFILES[0].sync     = 0x2B;
+    PROFILES[0].preamble = g_customRf[0].preamble;
+  } else {
+    PROFILES[0].freqMhz  = mtFreq;
+    PROFILES[0].bwKhz    = mtp.bwKhz;
+    PROFILES[0].sf       = mtp.sf;
+    PROFILES[0].cr       = mtp.cr;
+    PROFILES[0].sync     = 0x2B;
+    PROFILES[0].preamble = 16;
+  }
+  PROFILES[0].phy = {g_mtProfLabel, PROFILES[0].freqMhz, PROFILES[0].bwKhz,
+                     PROFILES[0].sf, PROFILES[0].cr, 0x2B, PROFILES[0].preamble, 0, true, false};
 
   PROFILES[1].label = g_mcProfLabel;
-  PROFILES[1].freqMhz = mcp.freqMhz;
-  PROFILES[1].bwKhz = mcp.bwKhz;
-  PROFILES[1].sf = mcp.sf;
-  PROFILES[1].cr = mcp.cr;
-  PROFILES[1].sync = 0x12;
-  PROFILES[1].preamble = mcp.preamble;
-  PROFILES[1].phy = {g_mcProfLabel, mcp.freqMhz, mcp.bwKhz, mcp.sf, mcp.cr, 0x12, mcp.preamble, 0, true, false};
+  if (g_customRf[1].enabled) {
+    snprintf(g_mcProfLabel, sizeof(g_mcProfLabel), "MC CUSTOM SF%u", unsigned(g_customRf[1].sf));
+    PROFILES[1].freqMhz  = clampRfFreq(g_customRf[1].freqMhz);
+    PROFILES[1].bwKhz    = g_customRf[1].bwKhz;
+    PROFILES[1].sf       = constrain(g_customRf[1].sf, uint8_t(7), uint8_t(12));
+    PROFILES[1].cr       = constrain(g_customRf[1].cr, uint8_t(5), uint8_t(8));
+    PROFILES[1].sync     = 0x12;
+    PROFILES[1].preamble = g_customRf[1].preamble;
+  } else {
+    PROFILES[1].freqMhz  = mcp.freqMhz;
+    PROFILES[1].bwKhz    = mcp.bwKhz;
+    PROFILES[1].sf       = mcp.sf;
+    PROFILES[1].cr       = mcp.cr;
+    PROFILES[1].sync     = 0x12;
+    PROFILES[1].preamble = mcp.preamble;
+  }
+  PROFILES[1].phy = {g_mcProfLabel, PROFILES[1].freqMhz, PROFILES[1].bwKhz,
+                     PROFILES[1].sf, PROFILES[1].cr, 0x12, PROFILES[1].preamble, 0, true, false};
 
   if (g_txPower > reg.maxTxDbm) g_txPower = reg.maxTxDbm;
   if (applyNow && g_radioReady) {
     g_tunedProfile = -1;
     enterListenMode();
   }
+}
+
+static void saveCustomRf(uint8_t net) {
+  net &= 1;
+  char k[12];
+  snprintf(k, sizeof(k), "crf_en%u", unsigned(net)); prefs.putBool(k, g_customRf[net].enabled);
+  snprintf(k, sizeof(k), "crf_f%u",  unsigned(net)); prefs.putFloat(k, g_customRf[net].freqMhz);
+  snprintf(k, sizeof(k), "crf_bw%u", unsigned(net)); prefs.putFloat(k, g_customRf[net].bwKhz);
+  snprintf(k, sizeof(k), "crf_sf%u", unsigned(net)); prefs.putUChar(k, g_customRf[net].sf);
+  snprintf(k, sizeof(k), "crf_cr%u", unsigned(net)); prefs.putUChar(k, g_customRf[net].cr);
+  snprintf(k, sizeof(k), "crf_pr%u", unsigned(net)); prefs.putUShort(k, g_customRf[net].preamble);
+}
+
+static void seedCustomRfFromActive(uint8_t net) {
+  net &= 1;
+  g_customRf[net].freqMhz  = PROFILES[net].freqMhz;
+  g_customRf[net].bwKhz    = PROFILES[net].bwKhz;
+  g_customRf[net].sf       = PROFILES[net].sf;
+  g_customRf[net].cr       = PROFILES[net].cr;
+  g_customRf[net].preamble = PROFILES[net].preamble;
 }
 
 static void saveRegionToPrefs() {
@@ -748,6 +795,17 @@ static void loadRegionFromPrefs() {
   g_mtHopLimit = prefs.getUChar("mt_hops", 3);
   if (g_mtHopLimit < 1 || g_mtHopLimit > 7) g_mtHopLimit = 3;
   g_mcPresetIdx = prefs.getUChar("mc_pre", REGIONS[g_regionIdx].defaultMcPreset) % MC_PRESET_COUNT;
+  for (uint8_t n = 0; n < 2; ++n) {
+    char k[12];
+    snprintf(k, sizeof(k), "crf_en%u", unsigned(n)); g_customRf[n].enabled = prefs.getBool(k, false);
+    if (g_customRf[n].enabled) {
+      snprintf(k, sizeof(k), "crf_f%u",  unsigned(n)); g_customRf[n].freqMhz  = clampRfFreq(prefs.getFloat(k, n == 0 ? 906.875f : 910.525f));
+      snprintf(k, sizeof(k), "crf_bw%u", unsigned(n)); g_customRf[n].bwKhz    = prefs.getFloat(k, n == 0 ? 250.0f : 62.5f);
+      snprintf(k, sizeof(k), "crf_sf%u", unsigned(n)); g_customRf[n].sf       = constrain(prefs.getUChar(k, n == 0 ? 11 : 7), uint8_t(7), uint8_t(12));
+      snprintf(k, sizeof(k), "crf_cr%u", unsigned(n)); g_customRf[n].cr       = constrain(prefs.getUChar(k, 5), uint8_t(5), uint8_t(8));
+      snprintf(k, sizeof(k), "crf_pr%u", unsigned(n)); g_customRf[n].preamble = prefs.getUShort(k, n == 0 ? 16 : 32);
+    }
+  }
   rebuildRadioProfiles(false);
 }
 
@@ -1136,7 +1194,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.8", 310, 8);
+  g.drawRightString("V0.8.9", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1333,7 +1391,7 @@ static void drawBottomTabs(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 5; ++i) {
     int x = i * 64;
-    bool act = (int(g_screen) == i) || ((g_screen == SCR_CHANNELS || g_screen == SCR_OTA || g_screen == SCR_REGION) && i == 4);
+    bool act = (int(g_screen) == i) || ((g_screen == SCR_CHANNELS || g_screen == SCR_OTA || g_screen == SCR_REGION || g_screen == SCR_CUSTOM_RF) && i == 4);
     if (act) {
       g.fillRoundRect(x + 2, 216, 60, 22, 4, C_MAGENTA);
       g.drawRoundRect(x + 2, 216, 60, 22, 4, C_RED_HI);
@@ -1466,6 +1524,7 @@ static void drawCompose(GFX& g) {
   bool isMsg = (g_editMode == EDIT_MSG);
   const char* editHdr = (g_editMode == EDIT_CALLSIGN) ? "EDIT DEVICE NAME  (ENTER / SAVE)"
                       : (g_editMode == EDIT_MT_CH)    ? "RENAME MT CHANNEL  (ENTER / SAVE)"
+                      : (g_editMode == EDIT_FREQ)     ? "ENTER FREQ MHz  (e.g. 910.525)"
                       :                                 "RENAME MC #CHANNEL  (e.g. #ops or Public)";
 #if defined(NEXUS_BOARD_L2)
   // L2 Pro Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
@@ -1976,7 +2035,14 @@ static void drawRegion(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_MT);
-  g.drawString("REGION & MODEM PRESETS (SAVED)", 8, 66);
+  g.drawString("REGION & PRESETS", 8, 66);
+
+  // [X] CUSTOM RF pill next to DONE
+  bool anyCrf = g_customRf[0].enabled || g_customRf[1].enabled;
+  g.fillRoundRect(160, 63, 90, 15, 4, anyCrf ? C_RED_DK : C_CARD2);
+  g.drawRoundRect(160, 63, 90, 15, 4, anyCrf ? C_GOLD : C_CYAN);
+  g.setTextColor(anyCrf ? C_GOLD : C_CYAN);
+  g.drawCenterString("[X] CUSTOM RF", 205, 66);
 
   g.fillRoundRect(254, 63, 58, 15, 4, C_CARD2);
   g.drawRoundRect(254, 63, 58, 15, 4, C_LINE);
@@ -2033,17 +2099,88 @@ static void drawRegion(GFX& g) {
 }
 
 template <typename GFX>
+static void drawCustomRf(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  bool isMt = (g_crfNet == 0);
+  const auto& c = g_customRf[g_crfNet];
+  const auto& p = PROFILES[g_crfNet];
+
+  // Header tabs: [MT RF] [MC RF] [RESET] [DONE]
+  g.setFont(&fonts::DejaVu9);
+  g.fillRoundRect(8, 64, 96, 15, 4, isMt ? C_MT : C_CARD);
+  g.drawRoundRect(8, 64, 96, 15, 4, C_MT);
+  g.setTextColor(isMt ? C_BG : C_MT);
+  g.drawCenterString("MT CUSTOM", 56, 67);
+
+  g.fillRoundRect(108, 64, 96, 15, 4, !isMt ? C_MC : C_CARD);
+  g.drawRoundRect(108, 64, 96, 15, 4, C_MC);
+  g.setTextColor(!isMt ? C_BG : C_MC);
+  g.drawCenterString("MC CUSTOM", 156, 67);
+
+  g.fillRoundRect(210, 64, 50, 15, 4, C_CARD2);
+  g.drawRoundRect(210, 64, 50, 15, 4, C_GOLD);
+  g.setTextColor(C_GOLD);
+  g.drawCenterString("RST", 235, 67);
+
+  g.fillRoundRect(264, 64, 48, 15, 4, C_CARD2);
+  g.drawRoundRect(264, 64, 48, 15, 4, C_LINE);
+  g.setTextColor(C_SOFT);
+  g.drawCenterString("DONE", 288, 67);
+
+  char v0[24], v1[30], v2[24], v3[24], v4[32];
+  snprintf(v0, sizeof(v0), "%s >", c.enabled ? "CUSTOM ON" : "PRESET (AUTO)");
+  snprintf(v1, sizeof(v1), "%.3f MHz  [E] >", p.freqMhz);
+  snprintf(v2, sizeof(v2), "SF%u (7-12) >", unsigned(p.sf));
+  snprintf(v3, sizeof(v3), "%.1f kHz >", p.bwKhz);
+  snprintf(v4, sizeof(v4), "CR 4/%u  |  Pre %u >", unsigned(p.cr), unsigned(p.preamble));
+
+  const char* labels[5] = {
+    "[1] Override",
+    "[2] Freq MHz",
+    "[3] Spread SF",
+    "[4] Bandwidth",
+    "[5/6] CR / Pre"
+  };
+  const char* vals[5] = { v0, v1, v2, v3, v4 };
+  uint16_t vCols[5] = { c.enabled ? C_GOLD : C_MUTED, C_CYAN, C_MT, C_TEXT, C_SOFT };
+
+  for (int i = 0; i < 5; ++i) {
+    int y = 82 + i * 21;
+    bool sel = (g_crfRow == i);
+    g.fillRoundRect(8, y, 304, 19, 4, sel ? C_CARD2 : C_CARD);
+    g.drawRoundRect(8, y, 304, 19, 4, sel ? C_RED : C_LINE);
+    if (sel) g.fillRect(8, y + 3, 3, 13, C_RED);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(sel ? C_TEXT : C_SOFT);
+    g.drawString(labels[i], 15, y + 5);
+    g.setTextColor(vCols[i]);
+    g.drawRightString(vals[i], 304, y + 5);
+  }
+
+  // Bottom live RF bar
+  char sum[64];
+  snprintf(sum, sizeof(sum), "%s %.3f · SF%u · %.1fk · CR4/%u · P%u",
+           isMt ? "MT" : "MC", p.freqMhz, unsigned(p.sf), p.bwKhz, unsigned(p.cr), unsigned(p.preamble));
+  g.fillRoundRect(8, 189, 304, 19, 4, C_CARD2);
+  g.drawRoundRect(8, 189, 304, 19, 4, c.enabled ? C_GOLD : C_LINE);
+  g.setTextColor(c.enabled ? C_GOLD : C_CYAN);
+  g.drawCenterString(sum, 160, 194);
+  drawToast(g);
+}
+
+template <typename GFX>
 static void renderScene(GFX& g) {
   drawTopBar(g);
   switch (g_screen) {
-    case SCR_HOME:     drawHome(g); break;
-    case SCR_COMPOSE:  drawCompose(g); break;
-    case SCR_INBOX:    drawInbox(g); break;
-    case SCR_LOG:      drawLog(g); break;
-    case SCR_SETTINGS: drawSettings(g); break;
-    case SCR_CHANNELS: drawChannels(g); break;
-    case SCR_OTA:      drawOta(g); break;
-    case SCR_REGION:   drawRegion(g); break;
+    case SCR_HOME:      drawHome(g); break;
+    case SCR_COMPOSE:   drawCompose(g); break;
+    case SCR_INBOX:     drawInbox(g); break;
+    case SCR_LOG:       drawLog(g); break;
+    case SCR_SETTINGS:  drawSettings(g); break;
+    case SCR_CHANNELS:  drawChannels(g); break;
+    case SCR_OTA:       drawOta(g); break;
+    case SCR_REGION:    drawRegion(g); break;
+    case SCR_CUSTOM_RF: drawCustomRf(g); break;
   }
   drawBottomTabs(g);
 }
@@ -2074,6 +2211,10 @@ static void openEditor(EditMode mode) {
     strncpy(g_draft, g_mcCh[g_chEditSlot].name, sizeof(g_draft) - 1);
     g_draft[sizeof(g_draft) - 1] = '\0';
     g_draftLen = int(strlen(g_draft));
+  } else if (mode == EDIT_FREQ) {
+    snprintf(g_draft, sizeof(g_draft), "%.3f", PROFILES[g_crfNet].freqMhz);
+    g_draftLen = int(strlen(g_draft));
+    g_vkSymbols = true; // L2 Pro opens directly on numeric row for frequency entry!
   } else {
     g_draft[0] = '\0';
     g_draftLen = 0;
@@ -2200,6 +2341,22 @@ static void submitCompose() {
     prefs.putUChar("mc_idx", g_mcChIdx);
     showToast("MC channel saved!");
     g_screen = SCR_CHANNELS;
+  } else if (g_editMode == EDIT_FREQ) {
+    float f = strtof(g_draft, nullptr);
+    if (f >= 410.0f && f <= 930.0f) {
+      if (!g_customRf[g_crfNet].enabled) seedCustomRfFromActive(g_crfNet);
+      g_customRf[g_crfNet].enabled = true;
+      g_customRf[g_crfNet].freqMhz = f;
+      rebuildRadioProfiles(true);
+      saveCustomRf(g_crfNet);
+      char msg[40];
+      snprintf(msg, sizeof(msg), "%s Freq -> %.3f MHz", g_crfNet == 0 ? "MT" : "MC", f);
+      showToast(msg);
+    } else {
+      showToast("Freq must be 410-930 MHz");
+    }
+    g_vkSymbols = false;
+    g_screen = SCR_CUSTOM_RF;
   } else {
     sendCompose(g_target, g_draft);
     g_draft[0] = '\0';
@@ -2207,6 +2364,67 @@ static void submitCompose() {
     g_screen = SCR_INBOX;
     g_inboxScroll = 0;
   }
+  g_dirty = true;
+}
+
+static void activateCustomRfRow(int row, int dir = 1, bool preambleField = false) {
+  g_crfRow = uint8_t(constrain(row, 0, 4));
+  auto& c = g_customRf[g_crfNet];
+  if (g_crfRow == 0) {
+    if (!c.enabled) {
+      seedCustomRfFromActive(g_crfNet);
+      c.enabled = true;
+      showToast(g_crfNet == 0 ? "MT Custom RF ON" : "MC Custom RF ON");
+    } else {
+      c.enabled = false;
+      showToast(g_crfNet == 0 ? "MT reverted to Preset" : "MC reverted to Preset");
+    }
+    rebuildRadioProfiles(true);
+    saveCustomRf(g_crfNet);
+    g_dirty = true;
+    return;
+  }
+  // Auto-enable custom override from current preset values on first parameter tweak
+  if (!c.enabled) {
+    seedCustomRfFromActive(g_crfNet);
+    c.enabled = true;
+  }
+  if (g_crfRow == 1) {
+    c.freqMhz = clampRfFreq(c.freqMhz + float(dir) * 0.025f);
+    char msg[40];
+    snprintf(msg, sizeof(msg), "%s Freq %.3f MHz", g_crfNet == 0 ? "MT" : "MC", c.freqMhz);
+    showToast(msg);
+  } else if (g_crfRow == 2) {
+    int nsf = int(c.sf) + dir;
+    if (nsf < 7) nsf = 12;
+    else if (nsf > 12) nsf = 7;
+    c.sf = uint8_t(nsf);
+    char msg[36];
+    snprintf(msg, sizeof(msg), "%s Spread -> SF%u", g_crfNet == 0 ? "MT" : "MC", unsigned(c.sf));
+    showToast(msg);
+  } else if (g_crfRow == 3) {
+    c.bwKhz = stepRfBw(c.bwKhz, dir);
+    char msg[36];
+    snprintf(msg, sizeof(msg), "%s BW -> %.1f kHz", g_crfNet == 0 ? "MT" : "MC", c.bwKhz);
+    showToast(msg);
+  } else if (g_crfRow == 4) {
+    if (preambleField) {
+      c.preamble = stepRfPreamble(c.preamble, dir);
+      char msg[36];
+      snprintf(msg, sizeof(msg), "%s Preamble -> %u", g_crfNet == 0 ? "MT" : "MC", unsigned(c.preamble));
+      showToast(msg);
+    } else {
+      int ncr = int(c.cr) + dir;
+      if (ncr < 5) ncr = 8;
+      else if (ncr > 8) ncr = 5;
+      c.cr = uint8_t(ncr);
+      char msg[36];
+      snprintf(msg, sizeof(msg), "%s CR -> 4/%u", g_crfNet == 0 ? "MT" : "MC", unsigned(c.cr));
+      showToast(msg);
+    }
+  }
+  rebuildRadioProfiles(true);
+  saveCustomRf(g_crfNet);
   g_dirty = true;
 }
 
@@ -2357,7 +2575,12 @@ static void handleTouchAt(int x, int y) {
     }
   }
   if (g_screen == SCR_REGION) {
-    if (y >= 60 && y <= 80 && x >= 248) {
+    if (y >= 60 && y <= 80 && x >= 156 && x <= 250) {
+      g_screen = SCR_CUSTOM_RF;
+      g_dirty = true;
+      return;
+    }
+    if (y >= 60 && y <= 80 && x >= 251) {
       g_screen = SCR_SETTINGS;
       g_dirty = true;
       return;
@@ -2365,6 +2588,35 @@ static void handleTouchAt(int x, int y) {
     if (y >= 80 && y < 186) {
       int row = (y - 81) / 21;
       if (row >= 0 && row < 5) activateRegionRow(row, (x < 120) ? -1 : 1);
+      return;
+    }
+    return;
+  }
+  if (g_screen == SCR_CUSTOM_RF) {
+    if (y >= 60 && y <= 81) {
+      if (x < 106) { g_crfNet = 0; g_dirty = true; }
+      else if (x < 208) { g_crfNet = 1; g_dirty = true; }
+      else if (x < 262) {
+        g_customRf[g_crfNet].enabled = false;
+        rebuildRadioProfiles(true);
+        saveCustomRf(g_crfNet);
+        showToast(g_crfNet == 0 ? "MT reset to Preset" : "MC reset to Preset");
+        g_dirty = true;
+      } else {
+        g_screen = SCR_REGION;
+        g_dirty = true;
+      }
+      return;
+    }
+    if (y >= 81 && y < 188) {
+      int row = (y - 82) / 21;
+      if (row == 1 && x >= 230) {
+        openEditor(EDIT_FREQ);
+      } else if (row == 4 && x >= 220) {
+        activateCustomRfRow(4, 1, true);
+      } else if (row >= 0 && row < 5) {
+        activateCustomRfRow(row, (x < 120) ? -1 : 1, false);
+      }
       return;
     }
     return;
@@ -2452,7 +2704,9 @@ static void handleTouchAt(int x, int y) {
     }
     if (y >= 187 && y <= 212) {
       if (x < 78) {
-        g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+        g_vkSymbols = false;
+        g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
+                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
                  : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x < 230) {
@@ -2476,7 +2730,8 @@ static void handleTouchAt(int x, int y) {
       if (isMsg && x >= 56 && x <= 138) {
         openChannels(g_target == TGT_MC ? 1 : 0);
       } else if (x >= 140 && x <= 222) {
-        g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+        g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
+                 : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
                  : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
         g_dirty = true;
       } else if (x >= 226) {
@@ -2522,7 +2777,9 @@ static void handleKey(char c) {
   if (g_screen == SCR_COMPOSE) {
     bool isMsg = (g_editMode == EDIT_MSG);
     if (c == 0x1B) {
-      g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+      g_vkSymbols = false;
+      g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
+               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
                : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
       g_dirty = true;
       return;
@@ -2549,8 +2806,28 @@ static void handleKey(char c) {
   }
 
   char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+  if (g_screen == SCR_CUSTOM_RF) {
+    if (c == 0x1B || c == '\b' || lc == 'g') { g_screen = SCR_REGION; g_dirty = true; return; }
+    if (lc == 's') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
+    if (lc == 'm') { g_crfNet = 0; g_dirty = true; return; }
+    if (lc == 'c') { g_crfNet = 1; g_dirty = true; return; }
+    if (lc == 'e') { openEditor(EDIT_FREQ); return; }
+    if (lc == 'r') {
+      g_customRf[g_crfNet].enabled = false;
+      rebuildRadioProfiles(true);
+      saveCustomRf(g_crfNet);
+      showToast(g_crfNet == 0 ? "MT reset to Preset" : "MC reset to Preset");
+      g_dirty = true;
+      return;
+    }
+    if (lc >= '1' && lc <= '5') { activateCustomRfRow(int(lc - '1'), 1, false); return; }
+    if (lc == '6') { activateCustomRfRow(4, 1, true); return; }
+    if (c == '-' || c == '_') { activateCustomRfRow(g_crfRow, -1, false); return; }
+    if (c == '+' || c == '=' || c == '\r' || c == '\n') { activateCustomRfRow(g_crfRow, 1, false); return; }
+  }
   if (g_screen == SCR_REGION) {
     if (c == 0x1B || c == '\b' || lc == 's') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
+    if (lc == 'x') { g_screen = SCR_CUSTOM_RF; g_dirty = true; return; }
     if (lc >= '1' && lc <= '5') { activateRegionRow(int(lc - '1'), 1); return; }
     if (c == '-' || c == '_') { activateRegionRow(g_regRow, -1); return; }
     if (c == '+' || c == '=' || c == '\r' || c == '\n') { activateRegionRow(g_regRow, 1); return; }
@@ -2580,6 +2857,7 @@ static void handleKey(char c) {
     case 'k': openChannels(0); break;
     case 'j': openChannels(1); break;
     case 'g': g_screen = SCR_REGION; g_dirty = true; break;
+    case 'x': g_screen = SCR_CUSTOM_RF; g_dirty = true; break;
     case 'o': enterOtaMode(); break;
     case 'r':
       if (g_screen == SCR_INBOX) retryLatestUnconfirmed();
@@ -2636,6 +2914,7 @@ static void handleNavEvent(uint8_t ev) {
   if (ev == 1) {
     if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 5) % 6; g_dirty = true; }
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 4) % 5); g_dirty = true; }
+    else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 4) % 5); g_dirty = true; }
     else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH); g_dirty = true; }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + MAX_CH - 1) % MAX_CH));
@@ -2646,6 +2925,7 @@ static void handleNavEvent(uint8_t ev) {
   } else if (ev == 2) {
     if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 1) % 6; g_dirty = true; }
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 1) % 5); g_dirty = true; }
+    else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 1) % 5); g_dirty = true; }
     else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + 1) % MAX_CH); g_dirty = true; }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + 1) % MAX_CH));
@@ -2658,6 +2938,8 @@ static void handleNavEvent(uint8_t ev) {
       g_target = TxTarget((int(g_target) + 2) % 3); g_dirty = true;
     } else if (g_screen == SCR_REGION) {
       activateRegionRow(g_regRow, -1);
+    } else if (g_screen == SCR_CUSTOM_RF) {
+      activateCustomRfRow(g_crfRow, -1, false);
     } else if (g_screen == SCR_CHANNELS) {
       g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
@@ -2668,6 +2950,8 @@ static void handleNavEvent(uint8_t ev) {
       g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true;
     } else if (g_screen == SCR_REGION) {
       activateRegionRow(g_regRow, 1);
+    } else if (g_screen == SCR_CUSTOM_RF) {
+      activateCustomRfRow(g_crfRow, 1, false);
     } else if (g_screen == SCR_CHANNELS) {
       g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true;
     } else if (g_screen != SCR_COMPOSE) {
@@ -2675,11 +2959,15 @@ static void handleNavEvent(uint8_t ev) {
     }
   } else if (ev == 5) {
     if (g_screen == SCR_COMPOSE) {
-      g_screen = (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
+      g_vkSymbols = false;
+      g_screen = (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
+               : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
                : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
       g_dirty = true;
     } else if (g_screen == SCR_REGION) {
       activateRegionRow(g_regRow, 1);
+    } else if (g_screen == SCR_CUSTOM_RF) {
+      activateCustomRfRow(g_crfRow, 1, false);
     } else if (g_screen == SCR_CHANNELS) {
       selectChannelSlot(g_chEditNet, g_chEditSlot);
     } else if (g_screen == SCR_SETTINGS) {
@@ -2690,7 +2978,9 @@ static void handleNavEvent(uint8_t ev) {
   } else if (ev == 6) {
     g_screen = SCR_HOME; g_dirty = true;
   } else if (ev == 7) {
-    g_screen = (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
+    g_screen = (g_screen == SCR_CUSTOM_RF) ? SCR_REGION
+             : (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
+             : (g_editMode == EDIT_FREQ) ? SCR_CUSTOM_RF
              : (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH) ? SCR_CHANNELS
              : (g_editMode == EDIT_CALLSIGN ? SCR_SETTINGS : SCR_HOME);
     g_dirty = true;
@@ -2787,6 +3077,27 @@ static void handleSerialLine(const String& line) {
     g_dirty = true;
     Serial.printf("{\"ok\":true,\"region\":\"%s\",\"mt_freq\":%.3f,\"mc_freq\":%.3f,\"hops\":%u}\n",
                   REGIONS[g_regionIdx].code, PROFILES[0].freqMhz, PROFILES[1].freqMhz, unsigned(g_mtHopLimit));
+  } else if (line.indexOf("\"cmd\":\"set_rf\"") >= 0) {
+    String net = extractJsonStr(line, "net");
+    uint8_t idx = (net == "mt") ? 0 : 1;
+    auto& c = g_customRf[idx];
+    if (line.indexOf("\"custom\":false") >= 0) {
+      c.enabled = false;
+    } else {
+      if (!c.enabled) seedCustomRfFromActive(idx);
+      c.enabled = true;
+      int fi = line.indexOf("\"freq\":"); if (fi >= 0) c.freqMhz = clampRfFreq(line.substring(fi + 7).toFloat());
+      int si = line.indexOf("\"sf\":");   if (si >= 0) c.sf = uint8_t(constrain(line.substring(si + 5).toInt(), 7, 12));
+      int bi = line.indexOf("\"bw\":");   if (bi >= 0) c.bwKhz = line.substring(bi + 5).toFloat();
+      int ci = line.indexOf("\"cr\":");   if (ci >= 0) c.cr = uint8_t(constrain(line.substring(ci + 5).toInt(), 5, 8));
+      int pi = line.indexOf("\"pre\":");  if (pi >= 0) c.preamble = uint16_t(constrain(line.substring(pi + 6).toInt(), 8, 64));
+    }
+    rebuildRadioProfiles(true);
+    saveCustomRf(idx);
+    g_dirty = true;
+    Serial.printf("{\"ok\":true,\"net\":\"%s\",\"custom\":%s,\"freq\":%.3f,\"sf\":%u,\"bw\":%.1f,\"cr\":%u,\"pre\":%u}\n",
+                  idx == 0 ? "mt" : "mc", c.enabled ? "true" : "false", PROFILES[idx].freqMhz,
+                  unsigned(PROFILES[idx].sf), PROFILES[idx].bwKhz, unsigned(PROFILES[idx].cr), unsigned(PROFILES[idx].preamble));
   } else if (line.indexOf("\"cmd\":\"set_ch\"") >= 0) {
     int pi = line.indexOf("\"mc_path\":");
     if (pi >= 0) {

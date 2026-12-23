@@ -46,7 +46,7 @@ static constexpr RegionDef REGIONS[REGION_COUNT] = {
   {"EU_433",  "EU_433 (433-434)",433.0f,  434.0f,  10,     5},
 };
 
-static constexpr uint8_t MT_PRESET_COUNT = 6;
+static constexpr uint8_t MT_PRESET_COUNT = 8;
 static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
   {"LongFast",     "LF",  250.0f, 11, 5},
   {"MediumFast",   "MF",  250.0f,  9, 5},
@@ -54,9 +54,11 @@ static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
   {"ShortFast",    "SF",  250.0f,  7, 5},
   {"ShortSlow",    "SS",  250.0f,  8, 5},
   {"LongModerate", "LM",  125.0f, 11, 8},
+  {"LongSlow",     "LS",  125.0f, 12, 8},
+  {"ShortTurbo",   "ST",  500.0f,  7, 5},
 };
 
-static constexpr uint8_t MC_PRESET_COUNT = 6;
+static constexpr uint8_t MC_PRESET_COUNT = 7;
 static constexpr McPresetDef MC_PRESETS[MC_PRESET_COUNT] = {
   {"US/CA Narrow",  "US",    910.525f,  62.5f,  7, 5, 32},
   {"EU/UK Narrow",  "EU-N",  869.618f,  62.5f,  8, 8, 32},
@@ -64,7 +66,46 @@ static constexpr McPresetDef MC_PRESETS[MC_PRESET_COUNT] = {
   {"AU/NZ Narrow",  "ANZ",   915.800f, 250.0f, 10, 5, 32},
   {"NZ Narrow",     "NZ",    864.625f,  62.5f,  7, 5, 32},
   {"EU 433 Narrow", "EU433", 433.650f,  62.5f,  8, 8, 32},
+  {"US/CA SF8",     "US8",   910.525f,  62.5f,  8, 8, 32},
 };
+
+struct CustomRfOverride {
+  bool enabled = false;
+  float freqMhz = 906.875f;
+  float bwKhz = 250.0f;
+  uint8_t sf = 11;        // 7..12
+  uint8_t cr = 5;         // 5..8 (4/5..4/8)
+  uint16_t preamble = 16; // 8, 12, 16, 24, 32
+};
+
+static constexpr uint8_t RF_BW_COUNT = 4;
+static constexpr float RF_BW_STEPS[RF_BW_COUNT] = {62.5f, 125.0f, 250.0f, 500.0f};
+static constexpr uint8_t RF_PRE_COUNT = 5;
+static constexpr uint16_t RF_PRE_STEPS[RF_PRE_COUNT] = {8, 12, 16, 24, 32};
+
+inline float stepRfBw(float cur, int dir) {
+  int best = 0;
+  float bestDiff = 9999.0f;
+  for (int i = 0; i < RF_BW_COUNT; ++i) {
+    float d = cur > RF_BW_STEPS[i] ? (cur - RF_BW_STEPS[i]) : (RF_BW_STEPS[i] - cur);
+    if (d < bestDiff) { bestDiff = d; best = i; }
+  }
+  return RF_BW_STEPS[(best + RF_BW_COUNT + dir) % RF_BW_COUNT];
+}
+
+inline uint16_t stepRfPreamble(uint16_t cur, int dir) {
+  int best = 2;
+  for (int i = 0; i < RF_PRE_COUNT; ++i) {
+    if (RF_PRE_STEPS[i] == cur) { best = i; break; }
+  }
+  return RF_PRE_STEPS[(best + RF_PRE_COUNT + dir) % RF_PRE_COUNT];
+}
+
+inline float clampRfFreq(float f) {
+  if (f < 410.0f) return 410.0f;
+  if (f > 930.0f) return 930.0f;
+  return f;
+}
 
 // Official Meshtastic djb2 hash for default frequency slot derivation
 inline uint32_t djb2(const char* s) {

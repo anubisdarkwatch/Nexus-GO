@@ -139,9 +139,13 @@ int main() {
   assert(slot == 20 && nSlots == 52 && fAnz > 919.87f && fAnz < 919.88f);
   float f433 = nexus::regions::mtCalcFreqMhz(5, 0, 0, slot, nSlots);
   assert(slot == 4 && nSlots == 4 && f433 > 433.87f && f433 < 433.88f);
-  // EU/UK Narrow MeshCore preset
+  // EU/UK Narrow & US/CA SF8 MeshCore presets + Custom RF steppers
   assert(nexus::regions::MC_PRESETS[1].sf == 8 && nexus::regions::MC_PRESETS[1].cr == 8);
   assert(nexus::regions::MC_PRESETS[1].freqMhz > 869.61f && nexus::regions::MC_PRESETS[1].freqMhz < 869.62f);
+  assert(nexus::regions::MC_PRESETS[6].sf == 8 && nexus::regions::MC_PRESETS[6].cr == 8);
+  assert(nexus::regions::MT_PRESETS[6].sf == 12 && nexus::regions::MT_PRESETS[7].bwKhz == 500.0f);
+  assert(nexus::regions::stepRfBw(62.5f, 1) == 125.0f && nexus::regions::stepRfBw(500.0f, 1) == 62.5f);
+  assert(nexus::regions::stepRfPreamble(16, 1) == 24 && nexus::regions::stepRfPreamble(32, 1) == 8);
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore
