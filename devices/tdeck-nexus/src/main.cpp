@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.7
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.8
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Multi-Region (US/EU_868/UK_868/ANZ/NZ_865/EU_433), EDF CAD TX/RX, Delivery ACK/Echo, MC 1B/2B/3B, Wi-Fi OTA
+// Multi-Region (US/EU_868/UK_868/ANZ/NZ_865/EU_433), EDF CAD TX/RX, Delivery ACK/Echo, MC 1B/2B/3B, Cloud & Local Wi-Fi OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,29 +11,32 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER       = "0.8.7-aio";
-  static constexpr const char* BOARD_NAME   = "ThinkNode M9";
-  static constexpr const char* BOARD_SIG    = "THINKNODE M9";
-  static constexpr const char* BOARD_PREFIX = "M9";
-  static constexpr const char* RADIO_LABEL  = "LR1110";
+  static constexpr const char* FW_VER        = "0.8.8-aio";
+  static constexpr const char* BOARD_OTA_KEY = "M9aio";
+  static constexpr const char* BOARD_NAME    = "ThinkNode M9";
+  static constexpr const char* BOARD_SIG     = "THINKNODE M9";
+  static constexpr const char* BOARD_PREFIX  = "M9";
+  static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER       = "0.8.7-aio";
-  static constexpr const char* BOARD_NAME   = "Wio Tracker L2 Pro";
-  static constexpr const char* BOARD_SIG    = "L2 PRO";
-  static constexpr const char* BOARD_PREFIX = "L2PRO";
-  static constexpr const char* RADIO_LABEL  = "SX1262";
+  static constexpr const char* FW_VER        = "0.8.8-aio";
+  static constexpr const char* BOARD_OTA_KEY = "L2aio";
+  static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
+  static constexpr const char* BOARD_SIG     = "L2 PRO";
+  static constexpr const char* BOARD_PREFIX  = "L2PRO";
+  static constexpr const char* RADIO_LABEL   = "SX1262";
 #else
   #ifndef NEXUS_BOARD_TDECK
     #define NEXUS_BOARD_TDECK 1
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER       = "0.8.7-comm";
-  static constexpr const char* BOARD_NAME   = "T-Deck Plus";
-  static constexpr const char* BOARD_SIG    = "T-Deck Plus";
-  static constexpr const char* BOARD_PREFIX = "TDECK";
-  static constexpr const char* RADIO_LABEL  = "SX1262";
+  static constexpr const char* FW_VER        = "0.8.8-comm";
+  static constexpr const char* BOARD_OTA_KEY = "DeckAio";
+  static constexpr const char* BOARD_NAME    = "T-Deck Plus";
+  static constexpr const char* BOARD_SIG     = "T-Deck Plus";
+  static constexpr const char* BOARD_PREFIX  = "TDECK";
+  static constexpr const char* RADIO_LABEL   = "SX1262";
 #endif
 
 #include "nexus_logo.h"
@@ -312,6 +315,8 @@ static uint32_t g_ackWaitUntilMs = 0;
 
 static uint32_t g_nodeId = 0x54440001u;
 static char g_callsign[20] = "TDECK";
+static char g_wifiSsid[36] = {0};
+static char g_wifiPass[64] = {0};
 static int8_t g_txPower = 17;
 static uint8_t g_brightIdx = 3;
 static bool g_relayEnabled = false;
@@ -1131,7 +1136,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.7", 310, 8);
+  g.drawRightString("V0.8.8", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1911,27 +1916,34 @@ static void drawOta(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_RED_HI);
-  g.drawString("WI-FI OTA FIRMWARE UPDATE", 8, 66);
+  g.drawString("WI-FI & CLOUD OTA UPDATE", 8, 66);
   g.setTextColor(C_MUTED);
-  g.drawRightString("DUAL-SLOT SAFE", 312, 66);
+  g.drawRightString(FW_VER, 312, 66);
 
   g.fillRoundRect(8, 80, 304, 70, 6, C_CARD2);
   g.drawRoundRect(8, 80, 304, 70, 6, C_RED);
 
   g.setFont(&fonts::DejaVu9);
-  g.setTextColor(C_SOFT);  g.drawString("Wi-Fi SSID :", 16, 88);
-  g.setTextColor(C_CYAN);  g.drawString(g_ota.ssid, 92, 88);
+  g.setTextColor(C_SOFT);  g.drawString("Local AP :", 16, 87);
+  g.setTextColor(C_CYAN);  g.drawString(g_ota.ssid, 84, 87);
+  g.setTextColor(C_GOLD);  g.drawRightString(g_ota.pass, 304, 87);
 
-  g.setTextColor(C_SOFT);  g.drawString("Password   :", 16, 104);
-  g.setTextColor(C_GOLD);  g.drawString(g_ota.pass, 92, 104);
-
-  g.setTextColor(C_SOFT);  g.drawString("Open URL   :", 16, 120);
+  g.setTextColor(C_SOFT);  g.drawString("Portal   :", 16, 102);
   char url[36];
   snprintf(url, sizeof(url), "http://%s", g_ota.ip);
-  g.setTextColor(C_MT);    g.drawString(url, 92, 120);
+  g.setTextColor(C_MT);    g.drawString(url, 84, 102);
+
+  g.setTextColor(C_SOFT);  g.drawString("Home WiFi:", 16, 117);
+  if (g_wifiSsid[0]) {
+    g.setTextColor(C_TEXT);
+    g.drawString(g_wifiSsid, 84, 117);
+  } else {
+    g.setTextColor(C_MUTED);
+    g.drawString("Not set (use portal above)", 84, 117);
+  }
 
   g.setTextColor(C_MUTED);
-  g.drawString("Upload firmware.bin · LoRa paused during OTA", 16, 136);
+  g.drawString("GitHub HTTPS + SHA-256 verified · LoRa paused", 16, 134);
 
   // Live progress bar + status
   g.fillRoundRect(8, 155, 304, 12, 4, C_CARD);
@@ -1943,12 +1955,18 @@ static void drawOta(GFX& g) {
   g.setTextColor(g_ota.doneOk ? C_MT : C_TEXT);
   g.drawCenterString(g_ota.status, 160, 172);
 
-  // Exit OTA button
-  if (!g_ota.uploading) {
-    g.fillRoundRect(92, 187, 136, 22, 5, C_RED_DK);
-    g.drawRoundRect(92, 187, 136, 22, 5, C_RED);
+  // Bottom buttons: [C] CLOUD UPDATE + EXIT OTA (ESC)
+  if (!g_ota.uploading && !g_ota.cloudBusy) {
+    bool hasWifi = (g_wifiSsid[0] != 0);
+    g.fillRoundRect(8, 187, 174, 22, 5, hasWifi ? C_MT_DK : C_CARD);
+    g.drawRoundRect(8, 187, 174, 22, 5, hasWifi ? C_MT : C_LINE);
+    g.setTextColor(hasWifi ? C_MT : C_MUTED);
+    g.drawCenterString(hasWifi ? "[C] CLOUD UPDATE" : "SET WIFI @ PORTAL", 95, 193);
+
+    g.fillRoundRect(188, 187, 124, 22, 5, C_RED_DK);
+    g.drawRoundRect(188, 187, 124, 22, 5, C_RED);
     g.setTextColor(C_TEXT);
-    g.drawCenterString("EXIT OTA (ESC)", 160, 193);
+    g.drawCenterString("EXIT (ESC)", 250, 193);
   }
   drawToast(g);
 }
@@ -2093,6 +2111,15 @@ static void selectChannelSlot(uint8_t net, uint8_t slot) {
   g_dirty = true;
 }
 
+static void saveWifiCreds(const char* ssid, const char* pass) {
+  strncpy(g_wifiSsid, ssid ? ssid : "", sizeof(g_wifiSsid) - 1);
+  g_wifiSsid[sizeof(g_wifiSsid) - 1] = '\0';
+  strncpy(g_wifiPass, pass ? pass : "", sizeof(g_wifiPass) - 1);
+  g_wifiPass[sizeof(g_wifiPass) - 1] = '\0';
+  prefs.putString("wifi_ssid", g_wifiSsid);
+  prefs.putString("wifi_pass", g_wifiPass);
+}
+
 static void enterOtaMode() {
   if (g_screen == SCR_OTA) return;
   if (g_radioReady) {
@@ -2102,12 +2129,12 @@ static void enterOtaMode() {
   char suf[8];
   snprintf(suf, sizeof(suf), "%04X", unsigned(g_nodeId & 0xFFFFu));
   g_screen = SCR_OTA;
-  startOtaServer(suf, renderUi);
+  startOtaServer(suf, BOARD_OTA_KEY, FW_VER, g_wifiSsid, g_wifiPass, renderUi, saveWifiCreds);
   g_dirty = true;
 }
 
 static void exitOtaMode(Screen nextScr = SCR_SETTINGS) {
-  if (g_ota.uploading) return;
+  if (g_ota.uploading || g_ota.cloudBusy) return;
   stopOtaServer();
   g_screen = nextScr;
   enterListenMode();
@@ -2282,15 +2309,16 @@ static void activateSettingRow(int row, int touchX = -1) {
 
 static void handleTouchAt(int x, int y) {
   if (g_screen == SCR_OTA) {
-    if (g_ota.uploading) return;
+    if (g_ota.uploading || g_ota.cloudBusy) return;
     if (y >= 210) {
       int tab = constrain(x / 64, 0, 4);
       exitOtaMode(tab == 1 ? SCR_HOME : Screen(tab));
       if (tab == 1) openCompose(false);
       return;
     }
-    if (y >= 184 && y <= 212 && x >= 88 && x <= 232) {
-      exitOtaMode(SCR_SETTINGS);
+    if (y >= 184 && y <= 212) {
+      if (x <= 184) triggerCloudOta(false);
+      else exitOtaMode(SCR_SETTINGS);
     }
     return;
   }
@@ -2483,9 +2511,11 @@ static void handleTouchAt(int x, int y) {
 
 static void handleKey(char c) {
   if (g_screen == SCR_OTA) {
-    if (g_ota.uploading) return;
+    if (g_ota.uploading || g_ota.cloudBusy) return;
     char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
-    if (c == 0x1B || c == '\b' || lc == 's' || lc == 'q' || lc == 'o') exitOtaMode(SCR_SETTINGS);
+    if (lc == 'c' || c == '\r' || c == '\n') triggerCloudOta(false);
+    else if (lc == 'f') triggerCloudOta(true); // force re-flash latest
+    else if (c == 0x1B || c == '\b' || lc == 's' || lc == 'q' || lc == 'o') exitOtaMode(SCR_SETTINGS);
     else if (lc == 'h') exitOtaMode(SCR_HOME);
     return;
   }
@@ -2597,8 +2627,9 @@ static void handleKey(char c) {
 static void handleNavEvent(uint8_t ev) {
   // 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT, 5=CLICK/SELECT, 6=HOME, 7=CANCEL
   if (g_screen == SCR_OTA) {
-    if (!g_ota.uploading && (ev == 5 || ev == 6 || ev == 7)) {
-      exitOtaMode(ev == 6 ? SCR_HOME : SCR_SETTINGS);
+    if (!g_ota.uploading && !g_ota.cloudBusy) {
+      if (ev == 5 && g_wifiSsid[0]) triggerCloudOta(false);
+      else if (ev == 5 || ev == 6 || ev == 7) exitOtaMode(ev == 6 ? SCR_HOME : SCR_SETTINGS);
     }
     return;
   }
@@ -2791,6 +2822,20 @@ static void handleSerialLine(const String& line) {
     } else {
       Serial.println("{\"ok\":false,\"error\":\"invalid set_ch\"}");
     }
+  } else if (line.indexOf("\"cmd\":\"set_wifi\"") >= 0) {
+    String s = extractJsonStr(line, "ssid");
+    String p = extractJsonStr(line, "pass");
+    if (s.length() > 0) {
+      saveWifiCreds(s.c_str(), p.c_str());
+      Serial.printf("{\"ok\":true,\"wifi_ssid\":\"%s\"}\n", g_wifiSsid);
+      showToast("Home Wi-Fi saved!");
+    } else {
+      Serial.println("{\"ok\":false,\"error\":\"ssid required\"}");
+    }
+  } else if (line.indexOf("\"cmd\":\"cloud_ota\"") >= 0) {
+    enterOtaMode();
+    triggerCloudOta(line.indexOf("\"force\":true") >= 0);
+    Serial.printf("{\"ok\":true,\"cloud_ota\":true,\"wifi_ssid\":\"%s\"}\n", g_wifiSsid);
   } else if (line.indexOf("\"cmd\":\"ota\"") >= 0) {
     enterOtaMode();
     Serial.printf("{\"ok\":true,\"ota_ssid\":\"%s\",\"ota_ip\":\"%s\"}\n", g_ota.ssid, g_ota.ip);
@@ -2853,6 +2898,14 @@ void setup() {
   if (savedName.length() > 0 && savedName.length() < sizeof(g_callsign)) {
     strncpy(g_callsign, savedName.c_str(), sizeof(g_callsign) - 1);
     g_callsign[sizeof(g_callsign) - 1] = '\0';
+  }
+  String savedSsid = prefs.getString("wifi_ssid", "");
+  String savedPass = prefs.getString("wifi_pass", "");
+  if (savedSsid.length() > 0 && savedSsid.length() < sizeof(g_wifiSsid)) {
+    strncpy(g_wifiSsid, savedSsid.c_str(), sizeof(g_wifiSsid) - 1);
+  }
+  if (savedPass.length() > 0 && savedPass.length() < sizeof(g_wifiPass)) {
+    strncpy(g_wifiPass, savedPass.c_str(), sizeof(g_wifiPass) - 1);
   }
   g_mode = RxMode(min<uint8_t>(prefs.getUChar("mode", 0), 2));
   g_txPower = prefs.getChar("txpwr", 17);
