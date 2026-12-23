@@ -88,6 +88,44 @@ int main() {
   mcDeriveChannelPsk("8b3387e9c5cdea6ac9e5edbaa115cd72", mcHex);
   assert(memcmp(mcHex, MC_PUBLIC_PSK, 16) == 0);
 
+  // 7. MeshCore 2-byte & 3-byte path hash TX + 1-hop repeater echo RX decode
+  uint8_t mc2Buf[256];
+  size_t mc2Len = mcEncodeGrpTxt(mc2Buf, sizeof(mc2Buf), "TDECK-7802", "2-byte path!", 1700000005u, MC_PUBLIC_PSK, 2);
+  assert(mc2Len >= 21 && mc2Buf[1] == 0x40); // bits 7..6 = 01 (2-byte), hops = 0
+  // Simulate a MeshCore repeater forwarding it (appending 2-byte repeater hash 0xAB 0xCD, hops -> 1 => 0x41)
+  uint8_t mc2Echo[256];
+  mc2Echo[0] = mc2Buf[0];
+  mc2Echo[1] = 0x41; // 2-byte hash, 1 hop
+  mc2Echo[2] = 0xAB; mc2Echo[3] = 0xCD;
+  memcpy(mc2Echo + 4, mc2Buf + 2, mc2Len - 2);
+  McDecoded mc2Out;
+  assert(mcDecodeFrame(mc2Echo, mc2Len + 2, mc2Out, MC_PUBLIC_PSK));
+  assert(mc2Out.decrypted && mc2Out.pathHashBytes == 2 && mc2Out.hops == 1);
+  assert(mc2Out.timestamp == 1700000005u && std::string(mc2Out.text) == "2-byte path!");
+
+  // 8. Meshtastic want_ack=1 & ROUTING_APP (portnum=5) explicit ACK decode
+  assert((mtBuf[12] & 0x08) != 0); // want_ack bit set by default
+  uint8_t ackPb[16];
+  size_t ap = 0;
+  ackPb[ap++] = (1 << 3) | 0; ackPb[ap++] = 5; // portnum = ROUTING_APP (5)
+  ackPb[ap++] = (2 << 3) | 2; ackPb[ap++] = 2; // payload len=2: Routing{error_reason=0}
+  ackPb[ap++] = (3 << 3) | 0; ackPb[ap++] = 0; // error_reason = NONE (0)
+  ackPb[ap++] = (6 << 3) | 5;                  // field 6 fixed32 request_id
+  detail::wr32(ackPb + ap, pktId); ap += 4;
+  uint8_t ackFrame[64];
+  detail::wr32(ackFrame + 0, src);             // dest = original sender
+  detail::wr32(ackFrame + 4, 0x99887766u);     // src = acknowledging router
+  detail::wr32(ackFrame + 8, 0x00556677u);     // ack pkt id
+  ackFrame[12] = (3 << 5) | 2;                 // 1 hop
+  ackFrame[13] = mtChannelHash("LongFast", MT_DEFAULT_PSK);
+  ackFrame[14] = 0; ackFrame[15] = 0;
+  uint8_t ackNonce[16];
+  mtNonce(0x00556677u, 0x99887766u, ackNonce);
+  detail::aes128Ctr(MT_DEFAULT_PSK, ackNonce, ackPb, ackFrame + 16, ap);
+  MtDecoded ackOut;
+  assert(mtDecodeFrame(ackFrame, 16 + ap, ackOut));
+  assert(ackOut.decrypted && ackOut.portnum == 5 && ackOut.requestId == pktId && ackOut.routingErr == 0 && ackOut.hops == 1);
+
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore
   std::printf("MT_HEX=");

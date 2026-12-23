@@ -275,9 +275,12 @@ struct MtDecoded {
   uint32_t pktId = 0;
   uint8_t channelHash = 0;
   uint8_t hops = 0;
+  bool wantAck = false;
   bool isBroadcast = false;
   bool decrypted = false;
-  uint32_t portnum = 0; // 1=TEXT, 3=POS, 4=NODEINFO
+  uint32_t portnum = 0;    // 1=TEXT, 3=POS, 4=NODEINFO, 5=ROUTING_APP
+  uint32_t requestId = 0;  // Data.request_id (field 6) for ACKs/replies
+  int32_t routingErr = -1; // Routing.error_reason (0=NONE/ACK, >0=NAK, -1=not routing)
   char text[160] = {0};
 };
 
@@ -360,7 +363,8 @@ inline size_t mtEncodeText(
     const char* text,
     const uint8_t psk[16] = MT_DEFAULT_PSK,
     const char* channelName = "LongFast",
-    uint8_t hopLimit = 3) {
+    uint8_t hopLimit = 3,
+    bool wantAck = true) {
   if (!out || !text || srcNodeId == 0 || srcNodeId == 0xFFFFFFFFu) return 0;
   size_t textLen = strlen(text);
   if (textLen == 0 || textLen > 180) return 0;
@@ -382,7 +386,7 @@ inline size_t mtEncodeText(
   detail::wr32(out + 4, srcNodeId);
   detail::wr32(out + 8, pktId);
   uint8_t hl = hopLimit & 0x07;
-  out[12] = uint8_t((hl << 5) | hl); // hop_start=hl, hop_limit=hl, want_ack=0, via_mqtt=0
+  out[12] = uint8_t((hl << 5) | (wantAck ? 0x08 : 0x00) | hl); // hop_start=hl, want_ack, hop_limit=hl
   out[13] = mtChannelHash(channelName, psk);
   out[14] = 0; // next_hop
   out[15] = 0; // relay_node
@@ -408,6 +412,7 @@ inline bool mtDecodeFrame(
   uint8_t flags = raw[12];
   uint8_t hopLimit = flags & 0x07;
   uint8_t hopStart = (flags >> 5) & 0x07;
+  out.wantAck = (flags & 0x08) != 0;
   out.hops = (hopStart >= hopLimit) ? uint8_t(hopStart - hopLimit) : 0;
   out.channelHash = raw[13];
   out.isBroadcast = (out.dest == 0xFFFFFFFFu);
@@ -421,7 +426,7 @@ inline bool mtDecodeFrame(
   mtNonce(out.pktId, out.src, nonce);
   detail::aes128Ctr(psk, nonce, raw + 16, plain, ctLen);
 
-  // Parse protobuf Data fields
+  // Parse protobuf meshtastic.Data fields (1=portnum, 2=payload, 6=request_id fixed32)
   size_t pos = 0;
   const uint8_t* body = nullptr;
   size_t bodyLen = 0;
@@ -443,6 +448,7 @@ inline bool mtDecodeFrame(
       pos += sz;
     } else if (wire == 5) {
       if (pos + 4 > ctLen) return true;
+      if (fnum == 6) out.requestId = detail::rd32(plain + pos);
       pos += 4;
     } else if (wire == 1) {
       if (pos + 8 > ctLen) return true;
@@ -457,6 +463,32 @@ inline bool mtDecodeFrame(
     size_t n = bodyLen < sizeof(out.text) - 1 ? bodyLen : sizeof(out.text) - 1;
     memcpy(out.text, body, n);
     out.text[n] = '\0';
+  } else if (out.portnum == 5) {
+    // ROUTING_APP: decode Routing.error_reason (field 3, varint; absent or 0 = NONE / ACK)
+    out.routingErr = 0;
+    size_t rp = 0;
+    while (body && rp < bodyLen) {
+      uint32_t rtag = 0;
+      if (!detail::readVarint(body, bodyLen, rp, rtag)) break;
+      uint32_t rf = rtag >> 3, rw = rtag & 7;
+      if (rw == 0) {
+        uint32_t rv = 0;
+        if (!detail::readVarint(body, bodyLen, rp, rv)) break;
+        if (rf == 3) out.routingErr = int32_t(rv);
+      } else if (rw == 2) {
+        uint32_t rsz = 0;
+        if (!detail::readVarint(body, bodyLen, rp, rsz) || rp + rsz > bodyLen) break;
+        rp += rsz;
+      } else if (rw == 5) {
+        if (rp + 4 > bodyLen) break;
+        rp += 4;
+      } else if (rw == 1) {
+        if (rp + 8 > bodyLen) break;
+        rp += 8;
+      } else {
+        break;
+      }
+    }
   }
   return true;
 }
@@ -465,6 +497,7 @@ inline bool mtDecodeFrame(
 struct McDecoded {
   uint8_t routeType = 0;
   uint8_t payloadType = 0; // 2=TXT_MSG, 3=ACK, 4=ADVERT, 5=GRP_TXT
+  uint8_t pathHashBytes = 1; // 1, 2, or 3 bytes per hop
   uint8_t hops = 0;
   uint8_t channelHash = 0;
   uint32_t timestamp = 0;
@@ -485,8 +518,10 @@ inline size_t mcEncodeGrpTxt(
     const char* senderName,
     const char* text,
     uint32_t timestamp,
-    const uint8_t psk[16] = MC_PUBLIC_PSK) {
+    const uint8_t psk[16] = MC_PUBLIC_PSK,
+    uint8_t pathHashBytes = 1) {
   if (!out || !text || !*text) return 0;
+  if (pathHashBytes < 1 || pathHashBytes > 3) pathHashBytes = 1;
   uint8_t plain[208] = {0};
   detail::wr32(plain + 0, timestamp);
   plain[4] = 0; // flags = plain text
@@ -518,7 +553,8 @@ inline size_t mcEncodeGrpTxt(
   detail::hmacSha256(psk, 16, ct, ctLen, mac);
 
   out[0] = uint8_t((5 << 2) | 1); // payload_type=5 (GRP_TXT), route_type=1 (FLOOD)
-  out[1] = 0;                     // path_len = 0
+  // MeshCore v1.14+ path_len byte: bits 7..6 = (hash_size - 1), bits 5..0 = hop_count (0 on TX)
+  out[1] = uint8_t(((pathHashBytes - 1) & 0x03) << 6);
   out[2] = mcChannelHash(psk);
   out[3] = mac[0];
   out[4] = mac[1];
@@ -536,11 +572,14 @@ inline bool mcDecodeFrame(
   uint8_t hdr = raw[0];
   out.routeType = hdr & 0x03;
   out.payloadType = (hdr >> 2) & 0x0F;
-  uint8_t pathField = raw[1];
+  size_t pathPos = (out.routeType == 0 || out.routeType == 3) ? 5 : 1;
+  if (pathPos >= len) return false;
+  uint8_t pathField = raw[pathPos];
   uint8_t hashSize = uint8_t(((pathField >> 6) & 0x03) + 1);
+  if (hashSize > 3) return false;
+  out.pathHashBytes = hashSize;
   out.hops = pathField & 0x3F;
-  size_t off = 2 + size_t(out.hops) * size_t(hashSize);
-  if (out.routeType == 0 || out.routeType == 3) off += 4;
+  size_t off = pathPos + 1 + size_t(out.hops) * size_t(hashSize);
   if (off >= len) return false;
 
   const uint8_t* body = raw + off;

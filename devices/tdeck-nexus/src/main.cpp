@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.3
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.6
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// EDF CAD Dual-Protocol MT+MC TX/RX, Echo Confirm, Optional Auto-Relay, Touch/Keypad/On-Screen QWERTY
+// EDF CAD Dual-Protocol MT+MC TX/RX, Delivery ACK/Echo Engine, MC 1B/2B/3B Paths, Wi-Fi OTA Server
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,14 +11,14 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER       = "0.8.5-aio";
+  static constexpr const char* FW_VER       = "0.8.6-aio";
   static constexpr const char* BOARD_NAME   = "ThinkNode M9";
   static constexpr const char* BOARD_SIG    = "THINKNODE M9";
   static constexpr const char* BOARD_PREFIX = "M9";
   static constexpr const char* RADIO_LABEL  = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER       = "0.8.5-aio";
+  static constexpr const char* FW_VER       = "0.8.6-aio";
   static constexpr const char* BOARD_NAME   = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG    = "L2 PRO";
   static constexpr const char* BOARD_PREFIX = "L2PRO";
@@ -29,7 +29,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER       = "0.8.5-comm";
+  static constexpr const char* FW_VER       = "0.8.6-comm";
   static constexpr const char* BOARD_NAME   = "T-Deck Plus";
   static constexpr const char* BOARD_SIG    = "T-Deck Plus";
   static constexpr const char* BOARD_PREFIX = "TDECK";
@@ -40,9 +40,11 @@
 #include "mesh_codec.h"
 #include "lora_phy.h"
 #include "rx_scheduler.h"
+#include "ota_server.h"
 
 using namespace nexus;
 using namespace nexus::codec;
+using namespace nexus::ota;
 
 // ---------- Rich Anubis Darkwatch Palette (RGB565, tuned for T-Deck ST7789V) ----------
 static constexpr uint16_t C_BG      = 0x0000; // pure pitch black
@@ -129,8 +131,9 @@ static constexpr RadioProfile PROFILES[2] = {
 
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
-enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5 };
+enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6 };
 enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3 };
+enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
 // ---------- Multi-Channel Storage (4 MT + 4 MC Slots, Saved to NVS) ----------
 static constexpr int MAX_CH = 4;
@@ -162,6 +165,7 @@ static McChannelSlot g_mcCh[MAX_CH] = {
 
 static uint8_t g_mtChIdx = 0;
 static uint8_t g_mcChIdx = 0;
+static uint8_t g_mcPathBytes = 1; // 1, 2, or 3 bytes per hop (MeshCore v1.14+)
 static uint8_t g_chEditNet = 0; // 0 = MT, 1 = MC in SCR_CHANNELS
 static uint8_t g_chEditSlot = 0;
 
@@ -179,6 +183,8 @@ static void mcRefreshSlot(uint8_t slot) {
 static void loadChannelsFromPrefs() {
   g_mtChIdx = prefs.getUChar("mt_idx", 0) % MAX_CH;
   g_mcChIdx = prefs.getUChar("mc_idx", 0) % MAX_CH;
+  g_mcPathBytes = prefs.getUChar("mc_path", 1);
+  if (g_mcPathBytes < 1 || g_mcPathBytes > 3) g_mcPathBytes = 1;
   for (uint8_t i = 0; i < MAX_CH; ++i) {
     char kn[8], kk[8], kc[8], mn[8];
     snprintf(kn, sizeof(kn), "mt_n%u", i);
@@ -238,8 +244,14 @@ struct LogEntry {
 struct InboxEntry {
   uint8_t net;
   bool isTx;
-  bool echoed;
+  DeliveryStatus status;
+  uint8_t repeats;
+  uint8_t lastHops;
+  uint8_t chSlot;
   uint32_t pktId;
+  uint32_t txTs;
+  uint32_t txMs;
+  int32_t nakErr;
   uint32_t upSec;
   float rssi;
   float snr;
@@ -273,10 +285,15 @@ static uint32_t g_retuneUs = 0;
 
 static uint32_t g_rxCount[2] = {0, 0};
 static uint32_t g_txCount[2] = {0, 0};
+static uint32_t g_okCount[2] = {0, 0};
 static float g_lastRssi[2] = {0, 0};
 static float g_lastSnr[2] = {0, 0};
 static bool g_hasRf[2] = {false, false};
 static uint32_t g_radioErrors = 0;
+
+// Post-TX confirmation listen window (temporarily holds single radio on TX net)
+static int8_t g_ackWaitNet = -1;
+static uint32_t g_ackWaitUntilMs = 0;
 
 static uint32_t g_nodeId = 0x54440001u;
 static char g_callsign[20] = "TDECK";
@@ -474,13 +491,20 @@ static void pushLog(uint8_t net, bool isTx, bool isDup, const char* type, uint16
   if (g_logCount < MAX_LOG) g_logCount++;
 }
 
-static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, const char* chName, const char* sender, const char* text, float rssi, float snr) {
+static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint8_t chSlot,
+                     const char* chName, const char* sender, const char* text, float rssi, float snr) {
   int idx = g_inboxHead;
   InboxEntry& e = g_inbox[idx];
   e.net = net;
   e.isTx = isTx;
-  e.echoed = false;
+  e.status = isTx ? DLV_WAIT : DLV_NONE;
+  e.repeats = 0;
+  e.lastHops = 0;
+  e.chSlot = chSlot;
   e.pktId = pktId;
+  e.txTs = txTs;
+  e.txMs = millis();
+  e.nakErr = 0;
   e.upSec = millis() / 1000u;
   e.rssi = rssi;
   e.snr = snr;
@@ -495,19 +519,42 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, const char* chName,
   return idx;
 }
 
-static bool markTxEcho(uint8_t net, uint32_t pktId, const char* text, float rssi, float snr) {
+static bool recordTxDelivery(uint8_t net, uint32_t pktId, uint32_t txTs, const char* text,
+                             DeliveryStatus newStatus, uint8_t hops, int32_t nakErr,
+                             float rssi, float snr, uint8_t& outRepeats) {
+  outRepeats = 0;
   for (int i = 0; i < g_inboxCount; ++i) {
     int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
     InboxEntry& e = g_inbox[idx];
     if (!e.isTx || e.net != net) continue;
-    bool hit = (net == 0 && pktId != 0 && e.pktId == pktId) ||
-               (net == 1 && text && *text && strcmp(e.text, text) == 0);
-    if (hit) {
-      e.echoed = true;
-      e.rssi = rssi;
-      e.snr = snr;
-      return true;
+    bool hit = false;
+    if (net == 0) {
+      hit = (pktId != 0 && e.pktId == pktId);
+    } else {
+      hit = (txTs != 0 && e.txTs == txTs) || (text && *text && strcmp(e.text, text) == 0);
     }
+    if (!hit) continue;
+
+    bool wasConfirmed = (e.status == DLV_ECHO || e.status == DLV_ACKED);
+    if (newStatus == DLV_ACKED) {
+      e.status = DLV_ACKED;
+      if (e.repeats == 0) e.repeats = 1;
+      if (!wasConfirmed) g_okCount[net]++;
+    } else if (newStatus == DLV_NAK) {
+      if (!wasConfirmed) {
+        e.status = DLV_NAK;
+        e.nakErr = nakErr;
+      }
+    } else if (newStatus == DLV_ECHO) {
+      if (e.repeats < 99) e.repeats++;
+      if (e.status != DLV_ACKED) e.status = DLV_ECHO;
+      if (!wasConfirmed) g_okCount[net]++;
+    }
+    if (hops > 0) e.lastHops = hops;
+    e.rssi = rssi;
+    e.snr = snr;
+    outRepeats = e.repeats;
+    return true;
   }
   return false;
 }
@@ -614,6 +661,8 @@ static void executeEdfAction(const EdfAction& act) {
 }
 
 static void enterListenMode() {
+  g_ackWaitNet = -1;
+  g_ackWaitUntilMs = 0;
   if (!g_radioReady) return;
   if (g_mode == MODE_EDF_CAD) {
     initScheduler();
@@ -623,22 +672,27 @@ static void enterListenMode() {
   }
 }
 
+// Forward declaration for TGT_BOTH short ACK wait pump
+static void serviceRadio();
+
 // ---------- Transmit Path ----------
-static bool transmitOn(uint8_t net, const char* text) {
+static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 2800) {
   if (!g_radioReady || !text || !*text) return false;
   uint8_t frame[256];
   size_t len = 0;
   uint32_t pktId = 0;
+  uint32_t txTs = 0;
 
+  uint8_t activeSlot = (net == 0) ? g_mtChIdx : g_mcChIdx;
   const char* activeCh = (net == 0) ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name;
   if (net == 0) {
     pktId = (esp_random() & 0x7FFFFFFFu) | 1u;
     uint8_t psk[16];
     mtSlotPsk(g_mtChIdx, psk);
-    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, 3);
+    len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, 3, true);
   } else {
-    uint32_t ts = 1735689600u + (millis() / 1000u);
-    len = mcEncodeGrpTxt(frame, sizeof(frame), g_callsign, text, ts, g_mcCh[g_mcChIdx].psk);
+    txTs = 1735689600u + (millis() / 1000u);
+    len = mcEncodeGrpTxt(frame, sizeof(frame), g_callsign, text, txTs, g_mcCh[g_mcChIdx].psk, g_mcPathBytes);
   }
   if (len == 0) return false;
 
@@ -653,28 +707,76 @@ static bool transmitOn(uint8_t net, const char* text) {
 
   g_txCount[net]++;
   pushLog(net, true, false, "TX", uint16_t(len), float(g_txPower), 0.0f);
-  pushInbox(net, true, pktId, activeCh, g_callsign, text, float(g_txPower), 0.0f);
+  pushInbox(net, true, pktId, txTs, activeSlot, activeCh, g_callsign, text, float(g_txPower), 0.0f);
   seenBefore(net, net == 0 ? pktId : fnv1a(frame, len), millis());
-  Serial.printf("TX %s[%s] len=%u id=%08lx text=%s\n",
-                PROFILES[net].shortLabel, activeCh, unsigned(len), (unsigned long)pktId, text);
-  enterListenMode();
+  Serial.printf("TX %s[%s] len=%u id=%08lx path=%uB text=%s\n",
+                PROFILES[net].shortLabel, activeCh, unsigned(len), (unsigned long)pktId,
+                unsigned(net == 1 ? g_mcPathBytes : 0), text);
+  if (holdWindowMs > 0) {
+    g_ackWaitNet = int8_t(net);
+    g_ackWaitUntilMs = millis() + holdWindowMs;
+    if (!startFixedRx(net)) enterListenMode();
+  } else {
+    enterListenMode();
+  }
   return true;
 }
 
 static void sendCompose(TxTarget tgt, const char* text) {
   if (!text || !*text) return;
   bool okMt = true, okMc = true;
-  if (tgt == TGT_MT || tgt == TGT_BOTH) okMt = transmitOn(0, text);
-  if (tgt == TGT_MC || tgt == TGT_BOTH) {
-    if (tgt == TGT_BOTH) delay(60);
-    okMc = transmitOn(1, text);
+  if (tgt == TGT_MT) {
+    okMt = transmitOn(0, text, 2800);
+  } else if (tgt == TGT_MC) {
+    okMc = transmitOn(1, text, 2800);
+  } else {
+    okMt = transmitOn(0, text, 1100);
+    if (okMt) {
+      uint32_t tEnd = millis() + 1100u;
+      while (g_ackWaitNet == 0 && int32_t(millis() - tEnd) < 0) {
+        serviceRadio();
+        delay(2);
+      }
+    }
+    okMc = transmitOn(1, text, 2600);
   }
   if (okMt && okMc) {
-    showToast(tgt == TGT_BOTH ? "Sent to MT + MC!" : (tgt == TGT_MT ? "Sent to Meshtastic!" : "Sent to MeshCore!"));
+    showToast(tgt == TGT_BOTH ? "Sent MT+MC · listening..." : (tgt == TGT_MT ? "Sent MT · awaiting ACK..." : "Sent MC · awaiting echo..."));
   } else {
     showToast("TX error (check antenna/radio)");
   }
   g_dirty = true;
+}
+
+static void retryInboxEntry(int idx) {
+  if (idx < 0 || idx >= MAX_INBOX) return;
+  const InboxEntry& src = g_inbox[idx];
+  if (!src.isTx || !src.text[0]) return;
+  uint8_t net = src.net;
+  char msgCopy[124];
+  strncpy(msgCopy, src.text, sizeof(msgCopy) - 1);
+  msgCopy[sizeof(msgCopy) - 1] = '\0';
+  uint8_t prevSlot = (net == 0) ? g_mtChIdx : g_mcChIdx;
+  if (net == 0) g_mtChIdx = src.chSlot % MAX_CH;
+  else g_mcChIdx = src.chSlot % MAX_CH;
+  bool ok = transmitOn(net, msgCopy, 2800);
+  if (net == 0) g_mtChIdx = prevSlot;
+  else g_mcChIdx = prevSlot;
+  showToast(ok ? "Retrying · listening..." : "Retry TX error");
+  g_inboxScroll = 0;
+  g_dirty = true;
+}
+
+static void retryLatestUnconfirmed() {
+  for (int i = 0; i < g_inboxCount; ++i) {
+    int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
+    const InboxEntry& e = g_inbox[idx];
+    if (e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK)) {
+      retryInboxEntry(idx);
+      return;
+    }
+  }
+  showToast("No unconfirmed TX to retry");
 }
 
 // ---------- RX Packet Processing & Optional Bridge Relay ----------
@@ -714,24 +816,50 @@ static void handleReceivedPacket(uint8_t prof) {
       }
     }
     if (parsed) {
-      bool isEcho = (mt.src == g_nodeId) && markTxEcho(0, mt.pktId, nullptr, rssi, snr);
+      // Explicit Meshtastic ROUTING_APP ACK/NAK (portnum 5)
+      if (mt.decrypted && mt.portnum == 5 && mt.requestId != 0) {
+        uint8_t reps = 0;
+        bool isAck = (mt.routingErr == 0);
+        if (recordTxDelivery(0, mt.requestId, 0, nullptr, isAck ? DLV_ACKED : DLV_NAK, mt.hops, mt.routingErr, rssi, snr, reps)) {
+          pushLog(0, false, false, isAck ? "ACK" : "NAK", uint16_t(len), rssi, snr);
+          char tmsg[48];
+          if (isAck) snprintf(tmsg, sizeof(tmsg), "MT ACK confirmed! (%.0fdBm)", rssi);
+          else snprintf(tmsg, sizeof(tmsg), "MT NAK error %ld", (long)mt.routingErr);
+          showToast(tmsg);
+#if defined(NEXUS_BOARD_M9)
+          if (isAck) { m9Beep(1318, 35); delay(15); m9Beep(1760, 45); }
+#endif
+          if (isAck && g_ackWaitNet == 0) { g_ackWaitNet = -1; enterListenMode(); }
+          g_dirty = true;
+          return;
+        }
+      }
+
+      uint8_t reps = 0;
+      bool isEcho = (mt.src == g_nodeId) &&
+                    recordTxDelivery(0, mt.pktId, 0, nullptr, DLV_ECHO, mt.hops, 0, rssi, snr, reps);
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
       const char* kind = mt.decrypted
-        ? (mt.portnum == 1 ? "TEXT" : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : "DATA")))
+        ? (mt.portnum == 1 ? "TEXT" : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : "DATA"))))
         : "ENC";
       pushLog(0, false, dup, isEcho ? "ECHO" : kind, uint16_t(len), rssi, snr);
 
       if (isEcho) {
-        showToast("MT echo confirmed!");
+        char tmsg[48];
+        snprintf(tmsg, sizeof(tmsg), "MT echo x%u confirmed! (%.0fdBm)", unsigned(reps), rssi);
+        showToast(tmsg);
+#if defined(NEXUS_BOARD_M9)
+        if (reps == 1) { m9Beep(1318, 30); delay(15); m9Beep(1760, 40); }
+#endif
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
         char sender[20];
         snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
-        pushInbox(0, false, mt.pktId, matchedCh, sender, mt.text, rssi, snr);
+        pushInbox(0, false, mt.pktId, 0, g_mtChIdx, matchedCh, sender, mt.text, rssi, snr);
         if (g_relayEnabled && strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MT] %s: %s", sender, mt.text);
           g_lastRelayMs = nowMs;
-          transmitOn(1, fwd);
+          transmitOn(1, fwd, 1800);
         }
       }
     } else {
@@ -751,8 +879,9 @@ static void handleReceivedPacket(uint8_t prof) {
       }
     }
     if (parsed) {
+      uint8_t reps = 0;
       bool isEcho = (mc.decrypted && mc.hops >= 1 && strcmp(mc.sender, g_callsign) == 0) &&
-                    markTxEcho(1, 0, mc.text, rssi, snr);
+                    recordTxDelivery(1, 0, mc.timestamp, mc.text, DLV_ECHO, mc.hops, 0, rssi, snr, reps);
       uint32_t dk = fnv1a(buf + 2, len > 2 ? len - 2 : len);
       bool dup = isEcho || seenBefore(1, dk, nowMs);
       const char* kind = mc.payloadType == 5 ? "GRP" :
@@ -762,15 +891,20 @@ static void handleReceivedPacket(uint8_t prof) {
       pushLog(1, false, dup, isEcho ? "ECHO" : kind, uint16_t(len), rssi, snr);
 
       if (isEcho) {
-        showToast("MC repeater echo confirmed!");
+        char tmsg[52];
+        snprintf(tmsg, sizeof(tmsg), "MC heard x%u (%uh %.0fdBm)!", unsigned(reps), unsigned(mc.hops), rssi);
+        showToast(tmsg);
+#if defined(NEXUS_BOARD_M9)
+        if (reps == 1) { m9Beep(1568, 30); delay(15); m9Beep(2093, 40); }
+#endif
       } else if (mc.decrypted && mc.text[0] && !dup && strcmp(mc.sender, g_callsign) != 0) {
         const char* who = mc.sender[0] ? mc.sender : "MeshCore";
-        pushInbox(1, false, 0, matchedCh, who, mc.text, rssi, snr);
+        pushInbox(1, false, 0, mc.timestamp, g_mcChIdx, matchedCh, who, mc.text, rssi, snr);
         if (g_relayEnabled && strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MC] %s: %s", who, mc.text);
           g_lastRelayMs = nowMs;
-          transmitOn(0, fwd);
+          transmitOn(0, fwd, 1800);
         }
       }
     } else {
@@ -784,6 +918,23 @@ static void handleReceivedPacket(uint8_t prof) {
 static void serviceRadio() {
   if (!g_radioReady) return;
   uint32_t nowUs = micros();
+
+  // Post-TX confirmation listen window: hold single radio on TX net to catch immediate ACKs/echoes
+  if (g_ackWaitNet >= 0) {
+    if (int32_t(millis() - g_ackWaitUntilMs) >= 0) {
+      g_ackWaitNet = -1;
+      enterListenMode();
+      g_dirty = true;
+      return;
+    }
+    if (g_dio1Irq) {
+      g_dio1Irq = false;
+      uint8_t prof = uint8_t(g_ackWaitNet);
+      handleReceivedPacket(prof);
+      if (g_ackWaitNet >= 0) startFixedRx(prof);
+    }
+    return;
+  }
 
   if (g_mode != MODE_EDF_CAD) {
     if (g_dio1Irq) {
@@ -906,7 +1057,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.5", 310, 8);
+  g.drawRightString("V0.8.6", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1082,8 +1233,16 @@ static void drawTopBar(GFX& g) {
   g.drawString(mLabel, 82, 49);
   g.setTextColor(C_GOLD);
   g.drawString(g_callsign, 162, 49);
-  g.setTextColor(g_radioReady ? C_MT : C_RED);
-  g.drawRightString(g_radioReady ? "READY" : "NO RADIO", 312, 49);
+  if (g_screen == SCR_OTA) {
+    g.setTextColor(C_CYAN);
+    g.drawRightString("OTA MODE", 312, 49);
+  } else if (g_ackWaitNet >= 0) {
+    g.setTextColor(C_GOLD);
+    g.drawRightString("ACK WAIT", 312, 49);
+  } else {
+    g.setTextColor(g_radioReady ? C_MT : C_RED);
+    g.drawRightString(g_radioReady ? "READY" : "NO RADIO", 312, 49);
+  }
   g.drawFastHLine(0, 62, 320, C_LINE);
 }
 
@@ -1095,7 +1254,7 @@ static void drawBottomTabs(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 5; ++i) {
     int x = i * 64;
-    bool act = (int(g_screen) == i) || (g_screen == SCR_CHANNELS && i == 4);
+    bool act = (int(g_screen) == i) || ((g_screen == SCR_CHANNELS || g_screen == SCR_OTA) && i == 4);
     if (act) {
       g.fillRoundRect(x + 2, 216, 60, 22, 4, C_MAGENTA);
       g.drawRoundRect(x + 2, 216, 60, 22, 4, C_RED_HI);
@@ -1147,15 +1306,18 @@ static void drawHome(GFX& g) {
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(C_SOFT);
     g.drawRightString("RAW RX", x + w - 9, y + 29);
-    char txStr[20];
-    snprintf(txStr, sizeof(txStr), "TX %lu", (unsigned long)g_txCount[i]);
-    g.setTextColor(C_GOLD);
+    char txStr[28];
+    snprintf(txStr, sizeof(txStr), "TX %lu OK %lu", (unsigned long)g_txCount[i], (unsigned long)g_okCount[i]);
+    g.setTextColor(g_okCount[i] > 0 ? C_MT : C_GOLD);
     g.drawRightString(txStr, x + w - 9, y + 40);
 
-    // Active channel badge inside card
-    char chTag[24];
-    snprintf(chTag, sizeof(chTag), "CH%u %s", unsigned(i == 0 ? g_mtChIdx : g_mcChIdx),
-             i == 0 ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name);
+    // Active channel badge inside card (+ MC path hash width)
+    char chTag[28];
+    if (i == 0) {
+      snprintf(chTag, sizeof(chTag), "CH%u %s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+    } else {
+      snprintf(chTag, sizeof(chTag), "CH%u %s %uB", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
+    }
     g.setTextColor(i == 0 ? C_MT : C_CYAN);
     g.drawString(chTag, x + 10, y + 51);
 
@@ -1411,8 +1573,8 @@ static void drawInbox(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  char hdr[52];
-  snprintf(hdr, sizeof(hdr), "INBOX & SENT (%d)  ·  UP/DN SCROLL  ·  W COMPOSE", g_inboxCount);
+  char hdr[56];
+  snprintf(hdr, sizeof(hdr), "INBOX (%d)  ·  W SEND  ·  R RETRY  ·  UP/DN", g_inboxCount);
   g.drawString(hdr, 8, 67);
 
   if (g_inboxCount == 0) {
@@ -1432,21 +1594,51 @@ static void drawInbox(GFX& g) {
     int idx = (g_inboxHead - 1 - (g_inboxScroll + row) + MAX_INBOX) % MAX_INBOX;
     const InboxEntry& e = g_inbox[idx];
     int y = 80 + row * 33;
-    uint16_t border = e.isTx ? (e.echoed ? C_CYAN : C_RED) : (e.net == 0 ? C_MT : C_MC);
+    uint16_t border = e.net == 0 ? C_MT : C_MC;
+    if (e.isTx) {
+      if (e.status == DLV_ACKED) border = C_MT;
+      else if (e.status == DLV_ECHO) border = C_CYAN;
+      else if (e.status == DLV_WAIT) border = C_GOLD;
+      else if (e.status == DLV_NAK) border = C_RED;
+      else border = C_MUTED;
+    }
     g.fillRoundRect(6, y, 308, 30, 6, C_CARD);
     g.drawRoundRect(6, y, 308, 30, 6, border);
 
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(border);
-    char meta[56];
+    char meta[64];
     const char* ch = e.chName[0] ? e.chName : (e.net == 0 ? "LongFast" : "Public");
+    bool canRetry = e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK);
     if (e.isTx) {
-      snprintf(meta, sizeof(meta), "%s:%s TX  ·  %s", PROFILES[e.net].shortLabel, ch,
-               e.echoed ? "ECHO CONFIRMED" : "SENT");
+      if (e.status == DLV_WAIT) {
+        snprintf(meta, sizeof(meta), "%s:%s TX · WAIT...", PROFILES[e.net].shortLabel, ch);
+      } else if (e.status == DLV_ACKED) {
+        snprintf(meta, sizeof(meta), "%s:%s TX · ACKED (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.rssi);
+      } else if (e.status == DLV_ECHO) {
+        if (e.net == 1) {
+          snprintf(meta, sizeof(meta), "%s:%s TX · HEARD x%u (%uh %.0fdBm)",
+                   PROFILES[e.net].shortLabel, ch, unsigned(e.repeats), unsigned(e.lastHops), e.rssi);
+        } else {
+          snprintf(meta, sizeof(meta), "%s:%s TX · ECHO x%u (%.0fdBm)",
+                   PROFILES[e.net].shortLabel, ch, unsigned(e.repeats), e.rssi);
+        }
+      } else if (e.status == DLV_NAK) {
+        snprintf(meta, sizeof(meta), "%s:%s TX · NAK ERR %ld", PROFILES[e.net].shortLabel, ch, (long)e.nakErr);
+      } else {
+        snprintf(meta, sizeof(meta), "%s:%s TX · NO ECHO", PROFILES[e.net].shortLabel, ch);
+      }
     } else {
-      snprintf(meta, sizeof(meta), "%s:%s  ·  %s (%.0f)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
+      snprintf(meta, sizeof(meta), "%s:%s · %s (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
     }
     g.drawString(meta, 12, y + 3);
+
+    if (canRetry) {
+      g.fillRoundRect(256, y + 3, 52, 13, 3, C_RED_DK);
+      g.drawRoundRect(256, y + 3, 52, 13, 3, C_RED);
+      g.setTextColor(C_TEXT);
+      g.drawCenterString("RETRY", 282, y + 5);
+    }
 
     char snippet[44];
     strncpy(snippet, e.text, 42);
@@ -1509,15 +1701,21 @@ static void drawSettings(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  g.drawString("SETTINGS  ·  TAP ROW, TRACKBALL, OR KEY", 8, 65);
+  g.drawString("SETTINGS · TAP ROW OR KEY", 8, 65);
 
-  char v0[32], v1[32], v2[32], v3[24], v4[24], v5[28];
+  // Tappable [O] WI-FI OTA button in header
+  g.fillRoundRect(220, 63, 92, 12, 3, C_RED_DK);
+  g.drawRoundRect(220, 63, 92, 12, 3, C_RED);
+  g.setTextColor(C_TEXT);
+  g.drawCenterString("[O] WI-FI OTA", 266, 65);
+
+  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[28];
   snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
   if (g_mtCh[g_mtChIdx].pskId == 0)
     snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
   else
     snprintf(v1, sizeof(v1), "CH%u %s (K%u) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name, unsigned(g_mtCh[g_mtChIdx].pskId));
-  snprintf(v2, sizeof(v2), "CH%u %s >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name);
+  snprintf(v2, sizeof(v2), "CH%u %s (%uB) >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
   snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
   snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
   snprintf(v5, sizeof(v5), "%d dBm  |  Brt %u/4 >", int(g_txPower), unsigned(g_brightIdx + 1));
@@ -1611,13 +1809,62 @@ static void drawChannels(GFX& g) {
     else snprintf(kLbl, sizeof(kLbl), "[K] KEY: K%u", unsigned(g_mtCh[g_chEditSlot].pskId));
     g.drawCenterString(kLbl, 162, 194);
   } else {
-    g.drawCenterString("[K] PUBLIC", 162, 194);
+    char pLbl[20];
+    snprintf(pLbl, sizeof(pLbl), "[K] PATH: %uB", unsigned(g_mcPathBytes));
+    g.drawCenterString(pLbl, 162, 194);
   }
 
   g.fillRoundRect(218, 188, 94, 22, 4, isMt ? C_MT : C_MC);
   g.drawRoundRect(218, 188, 94, 22, 4, C_TEXT);
   g.setTextColor(C_BG);
   g.drawCenterString("USE CH", 265, 194);
+  drawToast(g);
+}
+
+template <typename GFX>
+static void drawOta(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_RED_HI);
+  g.drawString("WI-FI OTA FIRMWARE UPDATE", 8, 66);
+  g.setTextColor(C_MUTED);
+  g.drawRightString("DUAL-SLOT SAFE", 312, 66);
+
+  g.fillRoundRect(8, 80, 304, 70, 6, C_CARD2);
+  g.drawRoundRect(8, 80, 304, 70, 6, C_RED);
+
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(C_SOFT);  g.drawString("Wi-Fi SSID :", 16, 88);
+  g.setTextColor(C_CYAN);  g.drawString(g_ota.ssid, 92, 88);
+
+  g.setTextColor(C_SOFT);  g.drawString("Password   :", 16, 104);
+  g.setTextColor(C_GOLD);  g.drawString(g_ota.pass, 92, 104);
+
+  g.setTextColor(C_SOFT);  g.drawString("Open URL   :", 16, 120);
+  char url[36];
+  snprintf(url, sizeof(url), "http://%s", g_ota.ip);
+  g.setTextColor(C_MT);    g.drawString(url, 92, 120);
+
+  g.setTextColor(C_MUTED);
+  g.drawString("Upload firmware.bin · LoRa paused during OTA", 16, 136);
+
+  // Live progress bar + status
+  g.fillRoundRect(8, 155, 304, 12, 4, C_CARD);
+  g.drawRoundRect(8, 155, 304, 12, 4, C_LINE);
+  int pw = constrain((g_ota.pct * 300) / 100, 0, 300);
+  if (pw > 0) g.fillRoundRect(10, 157, pw, 8, 3, g_ota.doneOk ? C_MT : C_RED);
+
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(g_ota.doneOk ? C_MT : C_TEXT);
+  g.drawCenterString(g_ota.status, 160, 172);
+
+  // Exit OTA button
+  if (!g_ota.uploading) {
+    g.fillRoundRect(92, 187, 136, 22, 5, C_RED_DK);
+    g.drawRoundRect(92, 187, 136, 22, 5, C_RED);
+    g.setTextColor(C_TEXT);
+    g.drawCenterString("EXIT OTA (ESC)", 160, 193);
+  }
   drawToast(g);
 }
 
@@ -1631,6 +1878,7 @@ static void renderScene(GFX& g) {
     case SCR_LOG:      drawLog(g); break;
     case SCR_SETTINGS: drawSettings(g); break;
     case SCR_CHANNELS: drawChannels(g); break;
+    case SCR_OTA:      drawOta(g); break;
   }
   drawBottomTabs(g);
 }
@@ -1698,6 +1946,28 @@ static void selectChannelSlot(uint8_t net, uint8_t slot) {
   g_dirty = true;
 }
 
+static void enterOtaMode() {
+  if (g_screen == SCR_OTA) return;
+  if (g_radioReady) {
+    g_ackWaitNet = -1;
+    radio.standby();
+  }
+  char suf[8];
+  snprintf(suf, sizeof(suf), "%04X", unsigned(g_nodeId & 0xFFFFu));
+  g_screen = SCR_OTA;
+  startOtaServer(suf, renderUi);
+  g_dirty = true;
+}
+
+static void exitOtaMode(Screen nextScr = SCR_SETTINGS) {
+  if (g_ota.uploading) return;
+  stopOtaServer();
+  g_screen = nextScr;
+  enterListenMode();
+  showToast("OTA stopped · LoRa active");
+  g_dirty = true;
+}
+
 static void cycleChannelKey(uint8_t net, uint8_t slot) {
   slot %= MAX_CH;
   if (net == 0) {
@@ -1707,10 +1977,12 @@ static void cycleChannelKey(uint8_t net, uint8_t slot) {
     snprintf(msg, sizeof(msg), "MT CH%u Key -> K%u", unsigned(slot), unsigned(g_mtCh[slot].pskId));
     showToast(msg);
   } else {
-    strncpy(g_mcCh[slot].name, "Public", sizeof(g_mcCh[slot].name) - 1);
-    g_mcCh[slot].name[sizeof(g_mcCh[slot].name) - 1] = '\0';
-    saveMcChannel(slot);
-    showToast("MC slot set to Public");
+    g_mcPathBytes = (g_mcPathBytes >= 3) ? 1 : uint8_t(g_mcPathBytes + 1);
+    prefs.putUChar("mc_path", g_mcPathBytes);
+    char msg[44];
+    snprintf(msg, sizeof(msg), "MC Path -> %u-byte (%s)", unsigned(g_mcPathBytes),
+             g_mcPathBytes == 1 ? "legacy" : "v1.14+");
+    showToast(msg);
   }
   g_dirty = true;
 }
@@ -1805,6 +2077,19 @@ static void activateSettingRow(int row, int touchX = -1) {
 }
 
 static void handleTouchAt(int x, int y) {
+  if (g_screen == SCR_OTA) {
+    if (g_ota.uploading) return;
+    if (y >= 210) {
+      int tab = constrain(x / 64, 0, 4);
+      exitOtaMode(tab == 1 ? SCR_HOME : Screen(tab));
+      if (tab == 1) openCompose(false);
+      return;
+    }
+    if (y >= 184 && y <= 212 && x >= 88 && x <= 232) {
+      exitOtaMode(SCR_SETTINGS);
+    }
+    return;
+  }
   // Bottom tab bar
   if (y >= 210) {
     int tab = constrain(x / 64, 0, 4);
@@ -1823,10 +2108,16 @@ static void handleTouchAt(int x, int y) {
     openCompose(false);
     return;
   }
-  if (g_screen == SCR_SETTINGS && y >= 74 && y <= 208) {
-    int row = (y - 76) / 22;
-    if (row >= 0 && row < 6) activateSettingRow(row, x);
-    return;
+  if (g_screen == SCR_SETTINGS) {
+    if (y >= 60 && y <= 76 && x >= 216) {
+      enterOtaMode();
+      return;
+    }
+    if (y >= 76 && y <= 208) {
+      int row = (y - 76) / 22;
+      if (row >= 0 && row < 6) activateSettingRow(row, x);
+      return;
+    }
   }
   if (g_screen == SCR_CHANNELS) {
     if (y >= 63 && y <= 85) {
@@ -1945,7 +2236,18 @@ static void handleTouchAt(int x, int y) {
     }
 #endif
   }
-  // Touch scroll for Inbox & Log
+  // Touch retry & scroll for Inbox & Log
+  if (g_screen == SCR_INBOX && y >= 80 && y < 210 && x >= 246 && g_inboxCount > 0) {
+    int row = (y - 80) / 33;
+    if (row >= 0 && row < 4 && (g_inboxScroll + row) < g_inboxCount) {
+      int idx = (g_inboxHead - 1 - (g_inboxScroll + row) + MAX_INBOX) % MAX_INBOX;
+      const InboxEntry& e = g_inbox[idx];
+      if (e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK)) {
+        retryInboxEntry(idx);
+        return;
+      }
+    }
+  }
   if ((g_screen == SCR_INBOX || g_screen == SCR_LOG) && y >= 70 && y < 210) {
     if (y < 140) {
       if (g_screen == SCR_INBOX && g_inboxScroll > 0) { g_inboxScroll--; g_dirty = true; }
@@ -1958,6 +2260,13 @@ static void handleTouchAt(int x, int y) {
 }
 
 static void handleKey(char c) {
+  if (g_screen == SCR_OTA) {
+    if (g_ota.uploading) return;
+    char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+    if (c == 0x1B || c == '\b' || lc == 's' || lc == 'q' || lc == 'o') exitOtaMode(SCR_SETTINGS);
+    else if (lc == 'h') exitOtaMode(SCR_HOME);
+    return;
+  }
   if (g_screen == SCR_COMPOSE) {
     bool isMsg = (g_editMode == EDIT_MSG);
     if (c == 0x1B) {
@@ -2012,6 +2321,10 @@ static void handleKey(char c) {
     case 'n': openEditor(EDIT_CALLSIGN); break;
     case 'k': openChannels(0); break;
     case 'j': openChannels(1); break;
+    case 'o': enterOtaMode(); break;
+    case 'r':
+      if (g_screen == SCR_INBOX) retryLatestUnconfirmed();
+      break;
     case 'd':
       g_mode = MODE_EDF_CAD;
       prefs.putUChar("mode", uint8_t(g_mode));
@@ -2053,6 +2366,12 @@ static void handleKey(char c) {
 
 static void handleNavEvent(uint8_t ev) {
   // 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT, 5=CLICK/SELECT, 6=HOME, 7=CANCEL
+  if (g_screen == SCR_OTA) {
+    if (!g_ota.uploading && (ev == 5 || ev == 6 || ev == 7)) {
+      exitOtaMode(ev == 6 ? SCR_HOME : SCR_SETTINGS);
+    }
+    return;
+  }
   if (ev == 1) {
     if (g_screen == SCR_SETTINGS) { g_setRow = (g_setRow + 5) % 6; g_dirty = true; }
     else if (g_screen == SCR_CHANNELS) { g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH); g_dirty = true; }
@@ -2167,11 +2486,18 @@ static String extractJsonStr(const String& line, const char* key) {
 
 static void handleSerialLine(const String& line) {
   if (line.indexOf("\"cmd\":\"state\"") >= 0 || line.indexOf("\"cmd\": \"state\"") >= 0) {
-    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"profile\":\"%s\",\"mt_ch\":\"%s\",\"mc_ch\":\"%s\",\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu}\n",
+    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"profile\":\"%s\",\"mt_ch\":\"%s\",\"mc_ch\":\"%s\",\"mc_path\":%u,\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu,\"mt_ok\":%lu,\"mc_ok\":%lu}\n",
                   BOARD_NAME, FW_VER, g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT LongFast" : "MC US"),
-                  g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name,
-                  g_radioReady ? "true" : "false", (unsigned long)g_rxCount[0], (unsigned long)g_rxCount[1]);
+                  g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes),
+                  g_radioReady ? "true" : "false", (unsigned long)g_rxCount[0], (unsigned long)g_rxCount[1],
+                  (unsigned long)g_okCount[0], (unsigned long)g_okCount[1]);
   } else if (line.indexOf("\"cmd\":\"set_ch\"") >= 0) {
+    int pi = line.indexOf("\"mc_path\":");
+    if (pi >= 0) {
+      g_mcPathBytes = uint8_t(constrain(line.substring(pi + 10).toInt(), 1, 3));
+      prefs.putUChar("mc_path", g_mcPathBytes);
+      g_dirty = true;
+    }
     String net = extractJsonStr(line, "net");
     String name = extractJsonStr(line, "name");
     String psk = extractJsonStr(line, "psk");
@@ -2193,10 +2519,16 @@ static void handleSerialLine(const String& line) {
       g_mcCh[slot].name[sizeof(g_mcCh[slot].name) - 1] = '\0';
       saveMcChannel(slot);
       selectChannelSlot(1, slot);
-      Serial.printf("{\"ok\":true,\"net\":\"mc\",\"slot\":%u,\"name\":\"%s\"}\n", unsigned(slot), g_mcCh[slot].name);
+      Serial.printf("{\"ok\":true,\"net\":\"mc\",\"slot\":%u,\"name\":\"%s\",\"mc_path\":%u}\n",
+                    unsigned(slot), g_mcCh[slot].name, unsigned(g_mcPathBytes));
+    } else if (pi >= 0) {
+      Serial.printf("{\"ok\":true,\"mc_path\":%u}\n", unsigned(g_mcPathBytes));
     } else {
       Serial.println("{\"ok\":false,\"error\":\"invalid set_ch\"}");
     }
+  } else if (line.indexOf("\"cmd\":\"ota\"") >= 0) {
+    enterOtaMode();
+    Serial.printf("{\"ok\":true,\"ota_ssid\":\"%s\",\"ota_ip\":\"%s\"}\n", g_ota.ssid, g_ota.ip);
   } else if (line.indexOf("\"cmd\":\"json\"") >= 0) {
     g_jsonSerial = (line.indexOf("false") < 0);
     Serial.printf("{\"ok\":true,\"json_stream\":%s}\n", g_jsonSerial ? "true" : "false");
@@ -2368,7 +2700,11 @@ void setup() {
 }
 
 void loop() {
-  serviceRadio();
+  if (g_screen == SCR_OTA) {
+    serviceOtaServer();
+  } else {
+    serviceRadio();
+  }
   pollSerial();
   pollTrackball();
 
@@ -2379,6 +2715,15 @@ void loop() {
   if (rawKey) handleRawKey(rawKey);
 
   uint32_t now = millis();
+  // Expire pending TX delivery confirmations after 4.5s -> NO ECHO (enables [R] RETRY)
+  for (int i = 0; i < g_inboxCount; ++i) {
+    int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
+    InboxEntry& e = g_inbox[idx];
+    if (e.isTx && e.status == DLV_WAIT && (now - e.txMs) >= 4500u) {
+      e.status = DLV_TIMEOUT;
+      g_dirty = true;
+    }
+  }
   if (g_toastUntilMs && now >= g_toastUntilMs) {
     g_toastUntilMs = 0;
     g_statusToast[0] = '\0';
