@@ -316,15 +316,20 @@ static void runCloudOta() {
   WiFi.begin(g_ota.wifiSsid, g_ota.wifiPass);
 
   uint32_t t0 = millis();
-  while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 15000u) {
+  while (WiFi.status() != WL_CONNECTED && (millis() - t0) < 25000u) {
     delay(200);
-    int p = 2 + int(((millis() - t0) * 8u) / 15000u);
+    int p = 2 + int(((millis() - t0) * 8u) / 25000u);
     if (p != g_ota.pct) otaSetStatus(msg, p);
   }
   if (WiFi.status() != WL_CONNECTED) {
+    wl_status_t ws = WiFi.status();
+    if (ws == WL_NO_SSID_AVAIL) snprintf(msg, sizeof(msg), "Wi-Fi '%.16s' not found (2.4GHz?)", g_ota.wifiSsid);
+    else if (ws == WL_CONNECT_FAILED) snprintf(msg, sizeof(msg), "Wi-Fi rejected - check password");
+    else snprintf(msg, sizeof(msg), "Wi-Fi timeout (status %d)", int(ws));
+    Serial.printf("[CLOUD OTA] Wi-Fi join failed: ssid='%s' status=%d\n", g_ota.wifiSsid, int(ws));
     g_ota.cloudBusy = false;
     startApPortal();
-    otaSetStatus("Wi-Fi failed (check 2.4GHz SSID/pass)", 0);
+    otaSetStatus(msg, 0);
     return;
   }
 

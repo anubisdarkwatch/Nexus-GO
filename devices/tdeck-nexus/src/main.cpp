@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.18
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.19
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.18-aio";
+  static constexpr const char* FW_VER        = "0.8.19-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.18-aio";
+  static constexpr const char* FW_VER        = "0.8.19-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.18-comm";
+  static constexpr const char* FW_VER        = "0.8.19-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -1334,7 +1334,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.18", 310, 8);
+  g.drawRightString("V0.8.19", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2582,7 +2582,23 @@ static void enterOtaMode() {
 static void exitOtaMode(Screen nextScr = SCR_SETTINGS) {
   if (g_ota.uploading || g_ota.cloudBusy) return;
   stopOtaServer();
-  if (!g_hasSprite) g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+  if (!g_hasSprite) {
+    spr.setColorDepth(16);
+    g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+    if (!g_hasSprite) {
+      // Wi-Fi/TLS fragmented the heap so the 150 KB frame buffer can't be rebuilt.
+      // Drawing straight to the panel flickers, so restart cleanly instead.
+      Serial.printf("[OTA] frame buffer realloc failed (heap %u, max block %u) - restarting\n",
+                    unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
+      g_screen = SCR_HOME;
+      tft.fillScreen(C_BG);
+      tft.setFont(&fonts::DejaVu12);
+      tft.setTextColor(C_SOFT);
+      tft.drawCenterString("Restarting display...", 160, 112);
+      delay(400);
+      ESP.restart();
+    }
+  }
   g_screen = nextScr;
   enterListenMode();
   showToast("OTA stopped · LoRa active");
