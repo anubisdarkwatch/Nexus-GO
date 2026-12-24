@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.14
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.15
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.14-aio";
+  static constexpr const char* FW_VER        = "0.8.15-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.14-aio";
+  static constexpr const char* FW_VER        = "0.8.15-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.14-comm";
+  static constexpr const char* FW_VER        = "0.8.15-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -348,6 +348,11 @@ static char g_wifiSsid[36] = {0};
 static char g_wifiPass[64] = {0};
 static int8_t g_txPower = 17;
 static uint8_t g_brightIdx = 3;
+static uint8_t g_scrTimeoutIdx = 0;   // 0=Always On, 1=30s, 2=60s, 3=90s (NVS "scr_to")
+static constexpr uint32_t SCR_TIMEOUT_MS[4] = {0, 30000u, 60000u, 90000u};
+static constexpr const char* SCR_TIMEOUT_LBL[4] = {"ON", "30s", "60s", "90s"};
+static uint32_t g_lastActivityMs = 0;
+static bool g_screenOff = false;
 static bool g_relayEnabled = false;
 static uint32_t g_lastRelayMs = 0;
 static bool g_jsonSerial = true;
@@ -420,6 +425,50 @@ static void applyBrightness() {
   static constexpr uint8_t LEVELS[4] = {60, 125, 195, 255};
   tft.setBrightness(LEVELS[g_brightIdx & 3]);
 #endif
+}
+
+// ---------- Screen Timeout (Always On / 30s / 60s / 90s) ----------
+static void screenSleep() {
+  if (g_screenOff) return;
+  g_screenOff = true;
+#if defined(NEXUS_BOARD_TDECK)
+  pinMode(TDECK_TFT_BL, OUTPUT);
+  digitalWrite(TDECK_TFT_BL, LOW); // held LOW > 2.5 ms = backlight controller off
+  Wire.beginTransmission(TDECK_KB_ADDR);
+  Wire.write(uint8_t(0x01));
+  Wire.write(uint8_t(0));
+  Wire.endTransmission();
+#else
+  tft.setBrightness(0);
+#endif
+#if defined(NEXUS_BOARD_M9)
+  digitalWrite(M9_KB_LED, LOW);
+#endif
+}
+
+static void screenWake() {
+  g_lastActivityMs = millis();
+  if (!g_screenOff) return;
+  g_screenOff = false;
+  applyBrightness();
+  g_dirty = true;
+}
+
+// Call at the top of every input handler. Returns true if this input only woke the
+// screen (and should be swallowed so a blind tap/keypress doesn't trigger an action).
+static bool wakeGate() {
+  if (g_screenOff) { screenWake(); return true; }
+  g_lastActivityMs = millis();
+  return false;
+}
+
+static void cycleScreenTimeout() {
+  g_scrTimeoutIdx = uint8_t((g_scrTimeoutIdx + 1) & 3);
+  prefs.putUChar("scr_to", g_scrTimeoutIdx);
+  g_lastActivityMs = millis();
+  showToast(g_scrTimeoutIdx == 0 ? "Screen: Always On"
+          : (g_scrTimeoutIdx == 1 ? "Screen off after 30s"
+          : (g_scrTimeoutIdx == 2 ? "Screen off after 60s" : "Screen off after 90s")));
 }
 
 static uint8_t pollKeyboardRaw() {
@@ -565,6 +614,7 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.text[sizeof(e.text) - 1] = '\0';
   g_inboxHead = (g_inboxHead + 1) % MAX_INBOX;
   if (g_inboxCount < MAX_INBOX) g_inboxCount++;
+  if (!isTx) screenWake(); // incoming message lights the screen back up
   return idx;
 }
 
@@ -1268,7 +1318,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.14", 310, 8);
+  g.drawRightString("V0.8.15", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1953,7 +2003,7 @@ static void drawSettings(GFX& g) {
   g.setTextColor(C_TEXT);
   g.drawCenterString("[O] WI-FI OTA", 266, 65);
 
-  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[28];
+  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[36];
   snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
   if (g_mtCh[g_mtChIdx].pskId == 0)
     snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
@@ -1962,7 +2012,7 @@ static void drawSettings(GFX& g) {
   snprintf(v2, sizeof(v2), "CH%u %s (%uB) >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
   snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
   snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
-  snprintf(v5, sizeof(v5), "%d dBm  |  Brt %u/4 >", int(g_txPower), unsigned(g_brightIdx + 1));
+  snprintf(v5, sizeof(v5), "%ddBm  Brt%u/4  Scr %s >", int(g_txPower), unsigned(g_brightIdx + 1), SCR_TIMEOUT_LBL[g_scrTimeoutIdx & 3]);
 
   const char* labels[6] = {
     "[N] Device Name",
@@ -1970,7 +2020,7 @@ static void drawSettings(GFX& g) {
     "[J] MC Channel",
     "[D] Radio Mode",
     "[B] Auto-Relay",
-    "[P/1-4] Pwr / Brt"
+    "[P/1-4/T] Pwr/Brt/Scr"
   };
   const char* vals[6] = { v0, v1, v2, v3, v4, v5 };
   uint16_t vCols[6] = { C_GOLD, C_MT, C_CYAN, C_TEXT, g_relayEnabled ? C_MT : C_RED_HI, C_SOFT };
@@ -2624,7 +2674,9 @@ static void activateSettingRow(int row, int touchX = -1) {
       showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
       break;
     case 5:
-      if (touchX >= 225) {
+      if (touchX >= 258) {
+        cycleScreenTimeout();
+      } else if (touchX >= 205) {
         g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
         prefs.putUChar("bright", g_brightIdx);
         applyBrightness();
@@ -2642,6 +2694,7 @@ static void activateSettingRow(int row, int touchX = -1) {
 }
 
 static void handleTouchAt(int x, int y) {
+  if (wakeGate()) return;
   if (g_screen == SCR_OTA) {
     if (g_ota.uploading || g_ota.cloudBusy) return;
     if (y >= 210) {
@@ -3026,11 +3079,15 @@ static void handleKey(char c) {
       applyBrightness();
       g_dirty = true;
       break;
+    case 't':
+      cycleScreenTimeout();
+      break;
     default: break;
   }
 }
 
 static void handleNavEvent(uint8_t ev) {
+  if (wakeGate()) return;
   // 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT, 5=CLICK/SELECT, 6=HOME, 7=CANCEL
   if (g_screen == SCR_OTA) {
     if (!g_ota.uploading && !g_ota.cloudBusy) {
@@ -3143,6 +3200,7 @@ static void pollTrackball() {
 
 static void handleRawKey(uint8_t raw) {
   if (!raw) return;
+  if (wakeGate()) return;
 #if defined(NEXUS_BOARD_M9)
   switch (raw) {
     case 0xB5: handleNavEvent(1); return; // Up
@@ -3362,6 +3420,7 @@ void setup() {
   g_txPower = prefs.getChar("txpwr", 17);
   if (g_txPower != 10 && g_txPower != 17 && g_txPower != 22) g_txPower = 17;
   g_brightIdx = prefs.getUChar("bright", 3) & 3;
+  g_scrTimeoutIdx = prefs.getUChar("scr_to", 0) & 3;
   loadChannelsFromPrefs();
   loadRegionFromPrefs();
 #if defined(NEXUS_BOARD_M9)
@@ -3462,6 +3521,7 @@ void setup() {
   g_lastTbMs = millis();
   g_lastTouchMs = millis();
   g_bootGraceUntilMs = millis() + 350u;
+  g_lastActivityMs = millis();
   g_screen = SCR_HOME;
 
   Serial.printf("NEXUS GO %s %s | Node !%08lx (%s) | Radio=%s | Sprite=%d\n",
@@ -3509,7 +3569,12 @@ void loop() {
     g_dirty = true;
   }
   bool rxLocked = (g_screen != SCR_OTA && g_mode == MODE_EDF_CAD && g_edf.state() == EdfState::Lock);
-  if (!rxLocked && (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u))) {
+  // Screen timeout: never sleep during Wi-Fi OTA
+  uint32_t scrTo = SCR_TIMEOUT_MS[g_scrTimeoutIdx & 3];
+  if (scrTo && !g_screenOff && g_screen != SCR_OTA && (now - g_lastActivityMs) >= scrTo) {
+    screenSleep();
+  }
+  if (!g_screenOff && !rxLocked && (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u))) {
     g_pulseStep++;
     renderUi();
   }
