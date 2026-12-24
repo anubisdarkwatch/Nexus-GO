@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.17
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.18
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.17-aio";
+  static constexpr const char* FW_VER        = "0.8.18-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.17-aio";
+  static constexpr const char* FW_VER        = "0.8.18-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.17-comm";
+  static constexpr const char* FW_VER        = "0.8.18-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -144,7 +144,7 @@ static RadioProfile PROFILES[2] = {
 
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
-enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8 };
+enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8, SCR_MSG = 9 };
 enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
@@ -301,7 +301,7 @@ struct InboxEntry {
   float snr;
   char chName[16];
   char sender[28];
-  char text[124];
+  char text[164];
 };
 
 static constexpr int MAX_LOG = 48;
@@ -370,6 +370,11 @@ static uint32_t g_toastUntilMs = 0;
 
 // UI State
 static int g_inboxScroll = 0;
+static int g_inboxSel = 0;     // selected inbox row (0 = newest)
+static int g_msgIdx = -1;      // ring index of message open in SCR_MSG
+static int g_msgScroll = 0;    // first visible wrapped line in SCR_MSG
+static int g_msgLines = 0;     // total wrapped lines (computed while drawing)
+static constexpr int MSG_VIS_LINES = 5;
 static int g_logScroll = 0;
 static int g_setRow = 0;
 static bool g_dirty = true;
@@ -618,6 +623,13 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.text[sizeof(e.text) - 1] = '\0';
   g_inboxHead = (g_inboxHead + 1) % MAX_INBOX;
   if (g_inboxCount < MAX_INBOX) g_inboxCount++;
+  // Keep the same message selected as the list shifts down by one
+  if (g_inboxCount > 1 && g_inboxSel > 0 && g_inboxSel < g_inboxCount - 1) g_inboxSel++;
+  // If the ring overwrote the message being viewed, drop back to the list
+  if (idx == g_msgIdx) {
+    g_msgIdx = -1;
+    if (g_screen == SCR_MSG) g_screen = SCR_INBOX;
+  }
   if (!isTx) screenWake(); // incoming message lights the screen back up
   return idx;
 }
@@ -1322,7 +1334,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.17", 310, 8);
+  g.drawRightString("V0.8.18", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1519,7 +1531,7 @@ static void drawBottomTabs(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 5; ++i) {
     int x = i * 64;
-    bool act = (int(g_screen) == i) || ((g_screen == SCR_CHANNELS || g_screen == SCR_OTA || g_screen == SCR_REGION || g_screen == SCR_CUSTOM_RF) && i == 4);
+    bool act = (int(g_screen) == i) || ((g_screen == SCR_CHANNELS || g_screen == SCR_OTA || g_screen == SCR_REGION || g_screen == SCR_CUSTOM_RF) && i == 4) || (g_screen == SCR_MSG && i == 2);
     if (act) {
       g.fillRoundRect(x + 2, 216, 60, 22, 4, C_MAGENTA);
       g.drawRoundRect(x + 2, 216, 60, 22, 4, C_RED_HI);
@@ -1864,8 +1876,15 @@ static void drawInbox(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
   char hdr[56];
-  snprintf(hdr, sizeof(hdr), "INBOX (%d)  ·  W SEND  ·  R RETRY  ·  UP/DN", g_inboxCount);
+  snprintf(hdr, sizeof(hdr), "INBOX (%d)  ·  ENTER OPEN  ·  W SEND", g_inboxCount);
   g.drawString(hdr, 8, 67);
+  // Touch scroll buttons
+  g.fillRoundRect(262, 64, 24, 14, 3, C_CARD2);
+  g.drawRoundRect(262, 64, 24, 14, 3, C_CYAN);
+  g.fillRoundRect(290, 64, 24, 14, 3, C_CARD2);
+  g.drawRoundRect(290, 64, 24, 14, 3, C_CYAN);
+  g.fillTriangle(274, 67, 268, 75, 280, 75, C_CYAN);
+  g.fillTriangle(296, 67, 308, 67, 302, 75, C_CYAN);
 
   if (g_inboxCount == 0) {
     g.setFont(&fonts::DejaVu12);
@@ -1879,11 +1898,14 @@ static void drawInbox(GFX& g) {
   }
 
   int maxScroll = max(0, g_inboxCount - 4);
+  if (g_inboxSel >= g_inboxCount) g_inboxSel = g_inboxCount - 1;
+  if (g_inboxSel < 0) g_inboxSel = 0;
   if (g_inboxScroll > maxScroll) g_inboxScroll = maxScroll;
   for (int row = 0; row < 4 && (g_inboxScroll + row) < g_inboxCount; ++row) {
     int idx = (g_inboxHead - 1 - (g_inboxScroll + row) + MAX_INBOX) % MAX_INBOX;
     const InboxEntry& e = g_inbox[idx];
     int y = 80 + row * 33;
+    bool selRow = ((g_inboxScroll + row) == g_inboxSel);
     uint16_t border = e.net == 0 ? C_MT : C_MC;
     if (e.isTx) {
       if (e.status == DLV_ACKED) border = C_MT;
@@ -1892,8 +1914,12 @@ static void drawInbox(GFX& g) {
       else if (e.status == DLV_NAK) border = C_RED;
       else border = C_MUTED;
     }
-    g.fillRoundRect(6, y, 308, 30, 6, C_CARD);
+    g.fillRoundRect(6, y, 308, 30, 6, selRow ? C_CARD2 : C_CARD);
     g.drawRoundRect(6, y, 308, 30, 6, border);
+    if (selRow) {
+      g.drawRoundRect(5, y - 1, 310, 32, 7, C_RED_HI);
+      g.fillRect(6, y + 6, 3, 18, C_RED_HI);
+    }
 
     g.setFont(&fonts::DejaVu9);
     g.setTextColor(border);
@@ -1936,6 +1962,124 @@ static void drawInbox(GFX& g) {
     g.setFont(&fonts::DejaVu12);
     g.setTextColor(C_TEXT);
     g.drawString(snippet, 12, y + 15);
+  }
+  drawToast(g);
+}
+
+// Greedy pixel-width word wrap. Draws lines [skip, skip+maxLines) and returns total line count.
+template <typename GFX>
+static int wrapText(GFX& g, const char* s, int x, int y, int w, int lineH, int skip, int maxLines) {
+  int total = 0;
+  const char* p = s;
+  char line[180];
+  while (p && *p) {
+    while (*p == ' ') p++;
+    if (!*p) break;
+    int len = 0, lastSpace = -1;
+    const char* q = p;
+    while (*q && *q != '\n' && len < int(sizeof(line)) - 2) {
+      line[len] = *q;
+      line[len + 1] = '\0';
+      if (g.textWidth(line) > w) break;
+      if (*q == ' ') lastSpace = len;
+      len++;
+      q++;
+    }
+    int take = len;
+    if (*q && *q != '\n' && lastSpace > 0) take = lastSpace;
+    if (take <= 0) take = 1;
+    line[take] = '\0';
+    if (total >= skip && total < skip + maxLines) g.drawString(line, x, y + (total - skip) * lineH);
+    total++;
+    p += take;
+    if (*p == '\n') p++;
+  }
+  return total;
+}
+
+// Full message view: complete word-wrapped text, sender, channel, signal, age, delivery status
+template <typename GFX>
+static void drawMessage(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  if (g_msgIdx < 0 || g_msgIdx >= MAX_INBOX) {
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_MUTED);
+    g.drawCenterString("Message no longer available", 160, 122);
+    drawToast(g);
+    return;
+  }
+  const InboxEntry& e = g_inbox[g_msgIdx];
+  uint16_t netCol = e.net == 0 ? C_MT : C_MC;
+  const char* ch = e.chName[0] ? e.chName : (e.net == 0 ? "LongFast" : "Public");
+
+  // Line 1: network : channel · direction           age
+  g.setFont(&fonts::DejaVu9);
+  g.setTextColor(netCol);
+  char hdr[64];
+  snprintf(hdr, sizeof(hdr), "%s : %.16s  ·  %s", e.net == 0 ? "MESHTASTIC" : "MESHCORE", ch, e.isTx ? "SENT" : "RECEIVED");
+  g.drawString(hdr, 8, 66);
+  uint32_t age = millis() / 1000u - e.upSec;
+  char ageS[16];
+  if (age < 60u) snprintf(ageS, sizeof(ageS), "%lus ago", (unsigned long)age);
+  else if (age < 3600u) snprintf(ageS, sizeof(ageS), "%lum ago", (unsigned long)(age / 60u));
+  else snprintf(ageS, sizeof(ageS), "%luh ago", (unsigned long)(age / 3600u));
+  g.setTextColor(C_MUTED);
+  g.drawRightString(ageS, 312, 66);
+
+  // Line 2: sender (bold) + signal / delivery status
+  g.setFont(&fonts::FreeSansBold9pt7b);
+  g.setTextColor(C_TEXT);
+  char who[30];
+  snprintf(who, sizeof(who), "%.22s", e.isTx ? "You" : (e.sender[0] ? e.sender : "Unknown"));
+  g.drawString(who, 8, 80);
+  g.setFont(&fonts::DejaVu9);
+  char rf[48];
+  uint16_t rfCol = C_SOFT;
+  if (!e.isTx) {
+    snprintf(rf, sizeof(rf), "RSSI %.0f dBm  SNR %+.1f", e.rssi, e.snr);
+  } else if (e.status == DLV_WAIT) {
+    snprintf(rf, sizeof(rf), "Waiting for echo..."); rfCol = C_GOLD;
+  } else if (e.status == DLV_ACKED) {
+    snprintf(rf, sizeof(rf), "ACKED (%.0f dBm)", e.rssi); rfCol = C_MT;
+  } else if (e.status == DLV_ECHO) {
+    snprintf(rf, sizeof(rf), "%s x%u (%.0f dBm)", e.net == 1 ? "HEARD" : "ECHO", unsigned(e.repeats), e.rssi); rfCol = C_CYAN;
+  } else if (e.status == DLV_NAK) {
+    snprintf(rf, sizeof(rf), "NAK error %ld", (long)e.nakErr); rfCol = C_RED;
+  } else {
+    snprintf(rf, sizeof(rf), "No echo heard"); rfCol = C_MUTED;
+  }
+  g.setTextColor(rfCol);
+  g.drawRightString(rf, 312, 84);
+  g.drawFastHLine(8, 99, 304, C_LINE);
+
+  // Body: full word-wrapped text with scroll
+  g.setFont(&fonts::DejaVu12);
+  g.setTextColor(C_TEXT);
+  g_msgLines = wrapText(g, e.text, 10, 105, 298, 16, g_msgScroll, MSG_VIS_LINES);
+  if (g_msgLines > MSG_VIS_LINES) {
+    int trackH = MSG_VIS_LINES * 16;
+    int barH = max(8, trackH * MSG_VIS_LINES / g_msgLines);
+    int barY = 105 + (trackH - barH) * g_msgScroll / max(1, g_msgLines - MSG_VIS_LINES);
+    g.fillRect(313, 105, 3, trackH, C_LINE);
+    g.fillRect(313, barY, 3, barH, C_RED_HI);
+  }
+
+  // Buttons: [< BACK] [W REPLY] [R RETRY]
+  bool canRetry = e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK);
+  g.setFont(&fonts::DejaVu9);
+  g.fillRoundRect(8, 189, 96, 22, 4, C_CARD2);
+  g.drawRoundRect(8, 189, 96, 22, 4, C_LINE);
+  g.setTextColor(C_SOFT);
+  g.drawCenterString("< BACK", 56, 196);
+  g.fillRoundRect(112, 189, 96, 22, 4, C_CARD2);
+  g.drawRoundRect(112, 189, 96, 22, 4, netCol);
+  g.setTextColor(netCol);
+  g.drawCenterString("W REPLY", 160, 196);
+  if (canRetry) {
+    g.fillRoundRect(216, 189, 96, 22, 4, C_RED_DK);
+    g.drawRoundRect(216, 189, 96, 22, 4, C_RED);
+    g.setTextColor(C_TEXT);
+    g.drawCenterString("R RETRY", 264, 196);
   }
   drawToast(g);
 }
@@ -2330,6 +2474,7 @@ static void renderScene(GFX& g) {
     case SCR_OTA:       drawOta(g); break;
     case SCR_REGION:    drawRegion(g); break;
     case SCR_CUSTOM_RF: drawCustomRf(g); break;
+    case SCR_MSG:       drawMessage(g); break;
   }
   drawBottomTabs(g);
 }
@@ -2540,6 +2685,7 @@ static void submitCompose() {
     g_draftLen = 0;
     g_screen = SCR_INBOX;
     g_inboxScroll = 0;
+    g_inboxSel = 0;
   }
   g_dirty = true;
 }
@@ -2701,6 +2847,53 @@ static void activateSettingRow(int row, int touchX = -1) {
         showToast(g_txPower == 22 ? "TX Power: 22 dBm" : (g_txPower == 17 ? "TX Power: 17 dBm" : "TX Power: 10 dBm"));
       }
       break;
+  }
+}
+
+static void inboxKeepSelVisible() {
+  if (g_inboxSel < 0) g_inboxSel = 0;
+  if (g_inboxCount > 0 && g_inboxSel > g_inboxCount - 1) g_inboxSel = g_inboxCount - 1;
+  if (g_inboxSel < g_inboxScroll) g_inboxScroll = g_inboxSel;
+  if (g_inboxSel > g_inboxScroll + 3) g_inboxScroll = g_inboxSel - 3;
+  g_dirty = true;
+}
+
+static void openMessage(int row) {
+  if (row < 0 || row >= g_inboxCount) return;
+  g_inboxSel = row;
+  inboxKeepSelVisible();
+  g_msgIdx = (g_inboxHead - 1 - row + MAX_INBOX) % MAX_INBOX;
+  g_msgScroll = 0;
+  g_screen = SCR_MSG;
+  g_dirty = true;
+}
+
+static void replyToMessage() {
+  if (g_msgIdx < 0 || g_msgIdx >= MAX_INBOX) return;
+  const InboxEntry& e = g_inbox[g_msgIdx];
+  uint8_t net = e.net;
+  uint8_t slot = e.chSlot % MAX_CH;
+  char mention[40] = {0};
+  if (!e.isTx && net == 1 && e.sender[0]) snprintf(mention, sizeof(mention), "@[%.30s] ", e.sender);
+  g_target = (net == 0) ? TGT_MT : TGT_MC;
+  if (net == 0 && g_mtChIdx != slot) selectChannelSlot(0, slot);
+  if (net == 1 && g_mcChIdx != slot) selectChannelSlot(1, slot);
+  openCompose(false);
+  if (mention[0]) {
+    strncpy(g_draft, mention, sizeof(g_draft) - 1);
+    g_draft[sizeof(g_draft) - 1] = '\0';
+    g_draftLen = int(strlen(g_draft));
+  }
+  g_dirty = true;
+}
+
+static void retryOpenMessage() {
+  if (g_msgIdx < 0 || g_msgIdx >= MAX_INBOX) return;
+  const InboxEntry& e = g_inbox[g_msgIdx];
+  if (e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK)) {
+    retryInboxEntry(g_msgIdx);
+    g_inboxSel = 0;
+    g_screen = SCR_INBOX;
   }
 }
 
@@ -2932,25 +3125,49 @@ static void handleTouchAt(int x, int y) {
     }
 #endif
   }
-  // Touch retry & scroll for Inbox & Log
-  if (g_screen == SCR_INBOX && y >= 80 && y < 210 && x >= 246 && g_inboxCount > 0) {
-    int row = (y - 80) / 33;
-    if (row >= 0 && row < 4 && (g_inboxScroll + row) < g_inboxCount) {
-      int idx = (g_inboxHead - 1 - (g_inboxScroll + row) + MAX_INBOX) % MAX_INBOX;
-      const InboxEntry& e = g_inbox[idx];
-      if (e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK)) {
-        retryInboxEntry(idx);
-        return;
+  // Full message view: buttons + tap-to-scroll
+  if (g_screen == SCR_MSG) {
+    if (y >= 186 && y <= 212) {
+      if (x < 108) { g_screen = SCR_INBOX; g_dirty = true; }
+      else if (x < 212) replyToMessage();
+      else retryOpenMessage();
+    } else if (y >= 100 && y < 186) {
+      if (y < 143) { if (g_msgScroll > 0) { g_msgScroll--; g_dirty = true; } }
+      else if (g_msgScroll + MSG_VIS_LINES < g_msgLines) { g_msgScroll++; g_dirty = true; }
+    }
+    return;
+  }
+  // Inbox: header scroll buttons, RETRY pill, tap card to open full message
+  if (g_screen == SCR_INBOX) {
+    if (y >= 60 && y < 80 && x >= 258) {
+      if (x < 288) { if (g_inboxSel > 0) g_inboxSel--; }
+      else if (g_inboxSel < g_inboxCount - 1) g_inboxSel++;
+      inboxKeepSelVisible();
+      return;
+    }
+    if (y >= 80 && y < 212 && g_inboxCount > 0) {
+      int row = (y - 80) / 33;
+      int listRow = g_inboxScroll + row;
+      if (row >= 0 && row < 4 && listRow < g_inboxCount) {
+        int idx = (g_inboxHead - 1 - listRow + MAX_INBOX) % MAX_INBOX;
+        const InboxEntry& e = g_inbox[idx];
+        int rowY = 80 + row * 33;
+        bool onRetry = (x >= 246 && y < rowY + 18);
+        if (onRetry && e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK)) {
+          retryInboxEntry(idx);
+          return;
+        }
+        openMessage(listRow);
       }
     }
+    return;
   }
-  if ((g_screen == SCR_INBOX || g_screen == SCR_LOG) && y >= 70 && y < 210) {
+  // Touch scroll for Log
+  if (g_screen == SCR_LOG && y >= 70 && y < 210) {
     if (y < 140) {
-      if (g_screen == SCR_INBOX && g_inboxScroll > 0) { g_inboxScroll--; g_dirty = true; }
-      if (g_screen == SCR_LOG   && g_logScroll   > 0) { g_logScroll--;   g_dirty = true; }
+      if (g_logScroll > 0) { g_logScroll--; g_dirty = true; }
     } else {
-      if (g_screen == SCR_INBOX) { g_inboxScroll++; g_dirty = true; }
-      if (g_screen == SCR_LOG)   { g_logScroll++;   g_dirty = true; }
+      g_logScroll++; g_dirty = true;
     }
   }
 }
@@ -2997,6 +3214,18 @@ static void handleKey(char c) {
   }
 
   char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+  if (g_screen == SCR_MSG) {
+    if (c == 0x1B || c == '\b' || c == 0x7F || c == '\r' || c == '\n' || lc == 'q') {
+      g_screen = SCR_INBOX; g_dirty = true; return;
+    }
+    if (lc == 'w') { replyToMessage(); return; }
+    if (lc == 'r') { retryOpenMessage(); return; }
+  }
+  if (g_screen == SCR_INBOX && (c == '\r' || c == '\n')) {
+    if (g_inboxCount > 0) openMessage(g_inboxSel);
+    else openCompose(false);
+    return;
+  }
   if (g_screen == SCR_CUSTOM_RF) {
     if (c == 0x1B || c == '\b' || lc == 'g') { g_screen = SCR_REGION; g_dirty = true; return; }
     if (lc == 's') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
@@ -3042,7 +3271,7 @@ static void handleKey(char c) {
       if (g_screen == SCR_SETTINGS) activateSettingRow(g_setRow);
       else openCompose(false);
       break;
-    case 'i': g_screen = SCR_INBOX; g_inboxScroll = 0; g_dirty = true; break;
+    case 'i': g_screen = SCR_INBOX; g_inboxScroll = 0; g_inboxSel = 0; g_dirty = true; break;
     case 'l': g_screen = SCR_LOG;   g_logScroll = 0;   g_dirty = true; break;
     case 's': g_screen = SCR_SETTINGS; g_dirty = true; break;
     case 'n': openEditor(EDIT_CALLSIGN); break;
@@ -3105,6 +3334,21 @@ static void handleNavEvent(uint8_t ev) {
       if (ev == 5 && g_wifiSsid[0]) triggerCloudOta(false);
       else if (ev == 5 || ev == 6 || ev == 7) exitOtaMode(ev == 6 ? SCR_HOME : SCR_SETTINGS);
     }
+    return;
+  }
+  if (g_screen == SCR_MSG) {
+    if (ev == 1) { if (g_msgScroll > 0) { g_msgScroll--; g_dirty = true; } }
+    else if (ev == 2) { if (g_msgScroll + MSG_VIS_LINES < g_msgLines) { g_msgScroll++; g_dirty = true; } }
+    else if (ev == 3 || ev == 5 || ev == 7) { g_screen = SCR_INBOX; g_dirty = true; }
+    else if (ev == 6) { g_screen = SCR_HOME; g_dirty = true; }
+    return; // ev 4 (right) intentionally ignored: avoids trackball jitter opening Reply
+  }
+  if (g_screen == SCR_INBOX && (ev == 1 || ev == 2 || ev == 5)) {
+    if (g_inboxCount == 0) { if (ev == 5) openCompose(false); return; }
+    if (ev == 5) { openMessage(g_inboxSel); return; }
+    if (ev == 1 && g_inboxSel > 0) g_inboxSel--;
+    else if (ev == 2 && g_inboxSel < g_inboxCount - 1) g_inboxSel++;
+    inboxKeepSelVisible();
     return;
   }
   if (ev == 1) {
