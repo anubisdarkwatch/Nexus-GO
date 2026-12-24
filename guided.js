@@ -49,16 +49,16 @@ const options={
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, Touch QWERTY.','v0.8.17-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, Touch QWERTY.','v0.8.18-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, 37-key QWERTY.','v0.8.17-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, 37-key QWERTY.','v0.8.18-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA.','v0.8.17-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA.','v0.8.18-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
