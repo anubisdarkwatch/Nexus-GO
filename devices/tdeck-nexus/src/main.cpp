@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.20
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.21
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.20-aio";
+  static constexpr const char* FW_VER        = "0.8.21-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.20-aio";
+  static constexpr const char* FW_VER        = "0.8.21-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.20-comm";
+  static constexpr const char* FW_VER        = "0.8.21-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -1334,7 +1334,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.20", 310, 8);
+  g.drawRightString("V0.8.21", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };

@@ -181,18 +181,19 @@ static size_t otaJsonNum(const String& src, int fromIdx, const char* key) {
   return size_t(src.substring(i + 1).toInt());
 }
 
-static void stopApOnly() {
-  if (g_otaSrv) {
+static bool g_otaSrvRunning = false;
+
+// Stop serving HTTP but keep the WebServer object (deleting it + tearing down the
+// soft-AP crashed on ESP32-S3 Arduino core 2.0.17: "CRASH @ AP stop").
+static void stopWebServer() {
+  if (g_otaSrv && g_otaSrvRunning) {
     g_otaSrv->stop();
-    delete g_otaSrv;
-    g_otaSrv = nullptr;
+    g_otaSrvRunning = false;
   }
-  WiFi.softAPdisconnect(true);
 }
 
 static void stopOtaServer() {
-  stopApOnly();
-  WiFi.disconnect(true);
+  stopWebServer();
   WiFi.mode(WIFI_OFF);
   g_ota.active = false;
   g_ota.uploading = false;
@@ -201,20 +202,27 @@ static void stopOtaServer() {
   g_ota.doneOk = false;
 }
 
+// Cloud pull failed: drop only the home Wi-Fi link, keep the AP + portal running.
+static void cloudBackToAp() {
+  WiFi.disconnect(false);
+  otaCrumbClear();
+}
+
 static bool startApPortal() {
   otaCrumb(9);
-  stopApOnly();
-  WiFi.disconnect(true);
-  WiFi.mode(WIFI_AP);
-  delay(80);
-  if (!WiFi.softAP(g_ota.ssid, g_ota.pass)) {
-    otaCrumbClear();
-    otaSetStatus("Wi-Fi AP start failed", 0);
-    return false;
+  if (!(WiFi.getMode() & WIFI_MODE_AP)) {
+    WiFi.mode(WIFI_AP);
+    delay(80);
+    if (!WiFi.softAP(g_ota.ssid, g_ota.pass)) {
+      otaCrumbClear();
+      otaSetStatus("Wi-Fi AP start failed", 0);
+      return false;
+    }
   }
   IPAddress ip = WiFi.softAPIP();
   snprintf(g_ota.ip, sizeof(g_ota.ip), "%u.%u.%u.%u", ip[0], ip[1], ip[2], ip[3]);
 
+  if (!g_otaSrv) {
   g_otaSrv = new WebServer(80);
   g_otaSrv->on("/", HTTP_GET, []() {
     g_otaSrv->send_P(200, "text/html", OTA_HTML);
@@ -304,7 +312,11 @@ static bool startApPortal() {
       otaSetStatus("Upload aborted (old FW safe)", 0);
     }
   });
-  g_otaSrv->begin();
+  }
+  if (!g_otaSrvRunning) {
+    g_otaSrv->begin();
+    g_otaSrvRunning = true;
+  }
   g_ota.active = true;
   otaCrumbClear();
   return true;
@@ -354,11 +366,10 @@ static void runCloudOta() {
   otaSetStatus(msg, 2);
 
   otaCrumb(2);
-  stopApOnly();
-  delay(200); // let the Wi-Fi event task finish tearing down the AP before switching mode
-  otaCrumb(3);
-  WiFi.mode(WIFI_STA);
+  // Keep the AP + portal up and add the home Wi-Fi link (no AP teardown = no crash)
+  WiFi.mode(WIFI_AP_STA);
   delay(50);
+  otaCrumb(3);
   WiFi.begin(g_ota.wifiSsid, g_ota.wifiPass);
 
   uint32_t t0 = millis();
@@ -374,7 +385,7 @@ static void runCloudOta() {
     else snprintf(msg, sizeof(msg), "Wi-Fi timeout (status %d)", int(ws));
     Serial.printf("[CLOUD OTA] Wi-Fi join failed: ssid='%s' status=%d\n", g_ota.wifiSsid, int(ws));
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 0);
     return;
   }
@@ -400,7 +411,7 @@ static void runCloudOta() {
   if (!http.begin(client, OTA_MANIFEST_URL)) {
     http.end();
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus("HTTPS init failed", 0);
     return;
   }
@@ -410,7 +421,7 @@ static void runCloudOta() {
     snprintf(msg, sizeof(msg), "Manifest HTTP %d", code);
     http.end();
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 0);
     return;
   }
@@ -422,7 +433,7 @@ static void runCloudOta() {
   int kpos = json.indexOf(keyPat);
   if (kpos < 0) {
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus("Board not found in ota.json", 0);
     return;
   }
@@ -437,7 +448,7 @@ static void runCloudOta() {
 
   if (ver.length() == 0 || url.length() == 0 || expSha.length() != 64) {
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus("Invalid ota.json entry", 0);
     return;
   }
@@ -445,7 +456,7 @@ static void runCloudOta() {
   if (!g_ota.cloudForce && ver == String(g_ota.curVer)) {
     snprintf(msg, sizeof(msg), "Up to date! (v%s)", g_ota.curVer);
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 100);
     return;
   }
@@ -485,7 +496,7 @@ static void runCloudOta() {
     snprintf(msg, sizeof(msg), "FW HTTP %d heap%uK blk%uK", dcode,
              unsigned(ESP.getFreeHeap() / 1024u), unsigned(ESP.getMaxAllocHeap() / 1024u));
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 0);
     return;
   }
@@ -495,7 +506,7 @@ static void runCloudOta() {
   if (total < 65536u || total > 6200000u) {
     dl.end();
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus("Invalid firmware size", 0);
     return;
   }
@@ -503,7 +514,7 @@ static void runCloudOta() {
     snprintf(msg, sizeof(msg), "OTA begin err %u", unsigned(Update.getError()));
     dl.end();
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 0);
     return;
   }
@@ -559,7 +570,7 @@ static void runCloudOta() {
   if (!magicOk || written != total || expSha != String(gotSha)) {
     Update.abort();
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     if (!magicOk) otaSetStatus("Bad image magic (old FW safe)", 0);
     else if (written != total) otaSetStatus("Download incomplete (old FW safe)", 0);
     else otaSetStatus("SHA-256 mismatch (old FW safe)", 0);
@@ -570,7 +581,7 @@ static void runCloudOta() {
   if (!Update.end(true)) {
     snprintf(msg, sizeof(msg), "OTA finalize err %u", unsigned(Update.getError()));
     g_ota.cloudBusy = false;
-    startApPortal();
+    cloudBackToAp();
     otaSetStatus(msg, 0);
     return;
   }
