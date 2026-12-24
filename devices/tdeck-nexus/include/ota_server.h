@@ -42,6 +42,44 @@ static WebServer* g_otaSrv = nullptr;
 static void (*g_otaRenderCb)() = nullptr;
 static void (*g_otaSaveWifiCb)(const char* ssid, const char* pass) = nullptr;
 
+// ---------- Crash breadcrumbs (RTC memory survives panic / watchdog / brownout resets) ----------
+static constexpr uint32_t OTA_CRUMB_MAGIC = 0x4E58C0DEu;
+static RTC_NOINIT_ATTR uint32_t g_otaCrumbMagic;
+static RTC_NOINIT_ATTR uint8_t  g_otaCrumbStage;
+static RTC_NOINIT_ATTR uint32_t g_otaCrumbHeap;
+
+static inline void otaCrumb(uint8_t stage) {
+  g_otaCrumbMagic = OTA_CRUMB_MAGIC;
+  g_otaCrumbStage = stage;
+  g_otaCrumbHeap = ESP.getMaxAllocHeap();
+}
+static inline void otaCrumbClear() { g_otaCrumbMagic = OTA_CRUMB_MAGIC; g_otaCrumbStage = 0; }
+
+static const char* otaCrumbName(uint8_t s) {
+  switch (s) {
+    case 1:  return "cloud start";
+    case 2:  return "AP stop";
+    case 3:  return "WiFi join";
+    case 4:  return "clock sync";
+    case 5:  return "manifest TLS";
+    case 6:  return "download TLS";
+    case 7:  return "flashing";
+    case 8:  return "finalize";
+    case 9:  return "AP start";
+    case 10: return "enter OTA";
+    default: return "?";
+  }
+}
+
+// Returns true (and fills stage/heap) if the previous reset happened mid-OTA; always clears.
+static bool otaTakeCrumb(uint8_t& stage, uint32_t& heap) {
+  bool had = (g_otaCrumbMagic == OTA_CRUMB_MAGIC && g_otaCrumbStage != 0 && g_otaCrumbStage <= 10);
+  stage = had ? g_otaCrumbStage : 0;
+  heap = had ? g_otaCrumbHeap : 0;
+  otaCrumbClear();
+  return had;
+}
+
 static const char OTA_HTML[] PROGMEM = R"HTML(<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Mesh Nexus OTA</title>
@@ -164,11 +202,13 @@ static void stopOtaServer() {
 }
 
 static bool startApPortal() {
+  otaCrumb(9);
   stopApOnly();
   WiFi.disconnect(true);
   WiFi.mode(WIFI_AP);
   delay(80);
   if (!WiFi.softAP(g_ota.ssid, g_ota.pass)) {
+    otaCrumbClear();
     otaSetStatus("Wi-Fi AP start failed", 0);
     return false;
   }
@@ -266,6 +306,7 @@ static bool startApPortal() {
   });
   g_otaSrv->begin();
   g_ota.active = true;
+  otaCrumbClear();
   return true;
 }
 
@@ -306,13 +347,18 @@ static void runCloudOta() {
   g_ota.cloudBusy = true;
   g_ota.doneOk = false;
   g_ota.pct = 0;
+  otaCrumb(1);
 
   char msg[64];
   snprintf(msg, sizeof(msg), "Joining Wi-Fi: %.24s...", g_ota.wifiSsid);
   otaSetStatus(msg, 2);
 
+  otaCrumb(2);
   stopApOnly();
+  delay(200); // let the Wi-Fi event task finish tearing down the AP before switching mode
+  otaCrumb(3);
   WiFi.mode(WIFI_STA);
+  delay(50);
   WiFi.begin(g_ota.wifiSsid, g_ota.wifiPass);
 
   uint32_t t0 = millis();
@@ -335,6 +381,7 @@ static void runCloudOta() {
 
   // Brief SNTP sync so TLS X.509 validity checks pass cleanly
   otaSetStatus("Connected! Syncing clock...", 12);
+  otaCrumb(4);
   configTime(0, 0, "pool.ntp.org", "time.google.com");
   uint32_t nt0 = millis();
   while (time(nullptr) < 1700000000L && (millis() - nt0) < 2500u) {
@@ -342,6 +389,7 @@ static void runCloudOta() {
   }
 
   otaSetStatus("Checking GitHub manifest...", 15);
+  otaCrumb(5);
   WiFiClientSecure client;
   client.setCACert(OTA_ROOT_CA_PEM);
   client.setTimeout(15);
@@ -405,6 +453,7 @@ static void runCloudOta() {
   snprintf(msg, sizeof(msg), "Downloading v%s...", ver.c_str());
   otaSetStatus(msg, 18);
   json = String(); // release manifest buffer before 2nd TLS handshake
+  otaCrumb(6);
 
   WiFiClientSecure dlClient;
   dlClient.setCACert(OTA_ROOT_CA_PEM);
@@ -462,6 +511,7 @@ static void runCloudOta() {
   mbedtls_sha256_context shaCtx;
   mbedtls_sha256_init(&shaCtx);
   mbedtls_sha256_starts(&shaCtx, 0);
+  otaCrumb(7);
 
   WiFiClient* stream = dl.getStreamPtr();
   static uint8_t buf[2048]; // static: keep 2 KB off the loop task stack during TLS
@@ -516,6 +566,7 @@ static void runCloudOta() {
     return;
   }
 
+  otaCrumb(8);
   if (!Update.end(true)) {
     snprintf(msg, sizeof(msg), "OTA finalize err %u", unsigned(Update.getError()));
     g_ota.cloudBusy = false;
@@ -527,6 +578,7 @@ static void runCloudOta() {
   g_ota.doneOk = true;
   snprintf(msg, sizeof(msg), "SHA-256 OK! v%s rebooting...", ver.c_str());
   otaSetStatus(msg, 100);
+  otaCrumbClear();
   delay(1000);
   ESP.restart();
 }
