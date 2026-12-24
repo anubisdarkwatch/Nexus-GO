@@ -363,6 +363,7 @@ static void runCloudOta() {
   }
   String json = http.getString();
   http.end();
+  client.stop();
 
   String keyPat = String("\"") + g_ota.boardKey + "\"";
   int kpos = json.indexOf(keyPat);
@@ -398,6 +399,7 @@ static void runCloudOta() {
 
   snprintf(msg, sizeof(msg), "Downloading v%s...", ver.c_str());
   otaSetStatus(msg, 18);
+  json = String(); // release manifest buffer before 2nd TLS handshake
 
   WiFiClientSecure dlClient;
   dlClient.setCACert(OTA_ROOT_CA_PEM);
@@ -405,17 +407,29 @@ static void runCloudOta() {
   HTTPClient dl;
   dl.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
   dl.setTimeout(20000);
-  if (!dl.begin(dlClient, url)) {
+  int dcode = -1;
+  for (int attempt = 1; attempt <= 3; ++attempt) {
+    if (!dl.begin(dlClient, url)) {
+      dcode = -100;
+    } else {
+      dcode = dl.GET();
+    }
+    if (dcode == 200) break;
+    char tlsErr[96] = {0};
+    dlClient.lastError(tlsErr, sizeof(tlsErr));
+    Serial.printf("[CLOUD OTA] firmware GET try %d -> HTTP %d | TLS: %s | heap %u max %u\n",
+                  attempt, dcode, tlsErr, unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
     dl.end();
-    g_ota.cloudBusy = false;
-    startApPortal();
-    otaSetStatus("Download HTTPS init failed", 0);
-    return;
+    dlClient.stop();
+    if (attempt < 3) {
+      snprintf(msg, sizeof(msg), "Retry %d/3 (HTTP %d)...", attempt + 1, dcode);
+      otaSetStatus(msg, 18);
+      delay(1500);
+    }
   }
-  int dcode = dl.GET();
   if (dcode != 200) {
-    snprintf(msg, sizeof(msg), "Firmware HTTP %d", dcode);
-    dl.end();
+    snprintf(msg, sizeof(msg), "FW HTTP %d heap%uK blk%uK", dcode,
+             unsigned(ESP.getFreeHeap() / 1024u), unsigned(ESP.getMaxAllocHeap() / 1024u));
     g_ota.cloudBusy = false;
     startApPortal();
     otaSetStatus(msg, 0);
