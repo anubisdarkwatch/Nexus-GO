@@ -26,9 +26,9 @@ const dLive=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value===
 let profile=null, profileFor='';
 const l2remote=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
 const channelsBuild=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
-const l2version=()=>({L2aio:'0.8.20-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
-const m9version=()=>({M9aio:'0.8.20-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
-const deckversion=()=>({DeckAio:'0.8.20-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
+const l2version=()=>({L2aio:'0.8.21-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
+const m9version=()=>({M9aio:'0.8.21-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
+const deckversion=()=>({DeckAio:'0.8.21-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
 const command=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover()&&!slotMode()&&((board==='Deck'&&$('deckrelease').value==='Deck')||['Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
@@ -234,7 +234,7 @@ for(const k of order){
  b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':k;history.replaceState(null,'','#'+last)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R / v0.8.20-aio All-in-One':k==='M9'?' BLE Bridge / v0.8.20-aio All-in-One':k==='Deck'?' / v0.8.20-comm All-in-One':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R / v0.8.21-aio All-in-One':k==='M9'?' BLE Bridge / v0.8.21-aio All-in-One':k==='Deck'?' / v0.8.21-comm All-in-One':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode('install');$('restore').onclick=()=>mode('restore');
