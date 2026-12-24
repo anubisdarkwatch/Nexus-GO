@@ -459,7 +459,7 @@ static void runCloudOta() {
   mbedtls_sha256_starts(&shaCtx, 0);
 
   WiFiClient* stream = dl.getStreamPtr();
-  uint8_t buf[2048];
+  static uint8_t buf[2048]; // static: keep 2 KB off the loop task stack during TLS
   size_t written = 0;
   bool magicOk = false;
   uint32_t lastDataMs = millis();

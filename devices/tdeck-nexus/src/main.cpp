@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.16
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.17
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.16-aio";
+  static constexpr const char* FW_VER        = "0.8.17-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.16-aio";
+  static constexpr const char* FW_VER        = "0.8.17-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.16-comm";
+  static constexpr const char* FW_VER        = "0.8.17-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -50,6 +50,10 @@ using namespace nexus;
 using namespace nexus::codec;
 using namespace nexus::regions;
 using namespace nexus::ota;
+
+// TLS handshakes (mbedtls) run on the Arduino loop task. The default 8 KB stack can
+// overflow during Cloud OTA (handshake + UI redraws) and reboot the device.
+SET_LOOP_TASK_STACK_SIZE(16 * 1024);
 
 // ---------- Rich Anubis Darkwatch Palette (RGB565, tuned for T-Deck ST7789V) ----------
 static constexpr uint16_t C_BG      = 0x0000; // pure pitch black
@@ -1318,7 +1322,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.16", 310, 8);
+  g.drawRightString("V0.8.17", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3542,6 +3546,19 @@ void setup() {
     showToast("M9 Keypad not detected!", 4000);
   }
 #endif
+  {
+    // Report unexpected resets so crashes / watchdogs / brownouts are visible on-device
+    esp_reset_reason_t rr = esp_reset_reason();
+    const char* rrTxt = (rr == ESP_RST_PANIC) ? "CRASH"
+                      : (rr == ESP_RST_INT_WDT || rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT) ? "WATCHDOG"
+                      : (rr == ESP_RST_BROWNOUT) ? "LOW POWER" : nullptr;
+    Serial.printf("Reset reason: %d\n", int(rr));
+    if (rrTxt) {
+      char rmsg[44];
+      snprintf(rmsg, sizeof(rmsg), "Last reboot: %s (code %d)", rrTxt, int(rr));
+      showToast(rmsg, 7000);
+    }
+  }
   renderUi();
 }
 
