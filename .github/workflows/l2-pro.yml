@@ -1,0 +1,50 @@
+name: L2 Pro firmware
+on:
+  push:
+    paths: ['l2-pro/**', '.github/workflows/l2-pro.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    env:
+      VERSION: 0.4.1
+      BASE_ZIP: apps/Mesh-Nexus-L2-Pro-v0.4.0-source.zip
+      BASE_SHA256: 432d9fecc3983cd75f9c11171c1ff92e9478e7a11d322835b1a02a3ed0dcb228
+    steps:
+      - uses: actions/checkout@v4
+      - name: Unpack the published v0.4.0 source and apply the patches
+        run: |
+          git fetch --depth=1 origin gh-pages
+          git show "origin/gh-pages:$BASE_ZIP" > base.zip
+          echo "$BASE_SHA256  base.zip" | sha256sum -c -
+          mkdir l2src && cd l2src && unzip -q ../base.zip
+          for p in ../l2-pro/patches/*.patch; do echo "Applying $p"; patch -p1 --forward < "$p"; done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Host tests (simulated radios, BLE stack and display)
+        working-directory: l2src
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq imagemagick
+          ASAN_OPTIONS=detect_leaks=0 bash lab/check.sh
+      - uses: actions/cache@v4
+        with:
+          path: ~/.platformio
+          key: pio-l2-${{ hashFiles('l2src/firmware/platformio.ini', 'l2src/firmware/variants/esp32/esp32-common.ini') }}
+      - run: pip install platformio
+      - name: Build mesh_nexus_l2_pro
+        working-directory: l2src/firmware
+        run: pio run -e mesh_nexus_l2_pro
+      - name: Package merged image and web flasher file
+        run: |
+          BOOT_APP0=$(find ~/.platformio/packages/framework-arduinoespressif32*/tools/partitions -name boot_app0.bin | head -1)
+          python l2-pro/package.py l2src/firmware/.pio/build/mesh_nexus_l2_pro "$BOOT_APP0" out "$VERSION"
+          (cd out && sha256sum *.bin L2.nx > SHA256SUMS.txt && cat SHA256SUMS.txt)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesh-nexus-l2-pro-v${{ env.VERSION }}
+          path: out/
+          if-no-files-found: error

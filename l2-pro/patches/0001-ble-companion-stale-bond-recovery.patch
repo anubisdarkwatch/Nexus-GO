@@ -1,0 +1,338 @@
+diff --git a/firmware/src/nexus/NexusBle.cpp b/firmware/src/nexus/NexusBle.cpp
+index 0740b175020a..bb046145de57 100644
+--- a/firmware/src/nexus/NexusBle.cpp
++++ b/firmware/src/nexus/NexusBle.cpp
+@@ -11,6 +11,7 @@
+ #include <host/ble_gap.h>
+ #include <host/ble_gatt.h>
+ #include <host/ble_sm.h>
++#include <host/ble_store.h>
+ #include <BLEDevice.h>
+ #include <BLEAdvertising.h>
+ #include "nimble/NimbleBluetooth.h"
+@@ -25,7 +26,7 @@ namespace {
+ const ble_uuid128_t serviceUuid=BLE_UUID128_INIT(0x9e,0xca,0xdc,0x24,0x0e,0xe5,0xa9,0xe0,0x93,0xf3,0xa3,0xb5,0x01,0x00,0x40,0x6e);
+ const ble_uuid128_t rxUuid=BLE_UUID128_INIT(0x9e,0xca,0xdc,0x24,0x0e,0xe5,0xa9,0xe0,0x93,0xf3,0xa3,0xb5,0x02,0x00,0x40,0x6e);
+ const ble_uuid128_t txUuid=BLE_UUID128_INIT(0x9e,0xca,0xdc,0x24,0x0e,0xe5,0xa9,0xe0,0x93,0xf3,0xa3,0xb5,0x03,0x00,0x40,0x6e);
+-enum Kind { FOUND, CONNECTED, DISCONNECTED, ENCRYPTED, PAIR, SERVICE, CHR, DSC, WRITE, NOTIFY };
++enum Kind { FOUND, CONNECTED, DISCONNECTED, ENCRYPTED, PAIR, SERVICE, CHR, DSC, WRITE, NOTIFY, NAMED };
+ struct Event {
+     Kind kind; int rc; uint16_t handle, a, b; uint32_t value;
+     ble_addr_t addr; char name[22]; uint16_t len; uint8_t data[256];
+@@ -34,12 +35,21 @@ QueueHandle_t events=nullptr, frames=nullptr;
+ portMUX_TYPE lock=portMUX_INITIALIZER_UNLOCKED;
+ NexusBleView view={"Waiting for BLE",{}, {},0,false};
+ ble_addr_t peers[4]={}, selectedAddr={};
++// Listed peer addresses mirrored for the host task (guarded by lock).
++ble_addr_t listed[4]={};
++unsigned listedCount=0;
+ int requested=-1;
+ nxretry::Policy policy;
+ std::atomic<bool> verified{false};
+ bool cancelling=false, dataReady=false;
+ uint32_t activeAt=0, writeAt=0;
+ uint32_t connectAt=0;
++// Stale-bond recovery. A companion that was reflashed, erased or bonded to too
++// many centrals no longer holds the key this L2 saved, so every encryption
++// attempt fails until the old bond is removed and the pair re-pairs with the PIN.
++bool hadBond=false, repairPending=false, reconnectDirect=false;
++uint8_t repairTries=0;
++uint32_t firstTick=0;
+ void loadPeer() {
+     Preferences prefs;
+     uint8_t key[7]={};
+@@ -83,7 +93,21 @@ int gap(ble_gap_event *ev,void *) {
+         bool match=false;
+         for(unsigned i=0;i<f.num_uuids128;i++)
+             if(ble_uuid_cmp(&f.uuids128[i].u,&serviceUuid.u)==0) match=true;
+-        if(!match) break;
++        if(!match) {
++            // ESP32 (Bluedroid) companions such as the XIAO S3 put the UART
++            // UUID in the advertisement and the name only in the scan
++            // response. Attach that name to a peer that is already listed.
++            if(!f.name || !f.name_len) break;
++            bool known=false;
++            portENTER_CRITICAL(&lock);
++            for(unsigned i=0;i<listedCount;i++)
++                if(listed[i].type==ev->disc.addr.type && !memcmp(listed[i].val,ev->disc.addr.val,6)) known=true;
++            portEXIT_CRITICAL(&lock);
++            if(!known) break;
++            e.kind=NAMED; e.addr=ev->disc.addr;
++            snprintf(e.name,sizeof e.name,"%.*s",(int)f.name_len,(const char*)f.name);
++            post(e); break;
++        }
+         e.kind=FOUND; e.addr=ev->disc.addr;
+         if(f.name && f.name_len) snprintf(e.name,sizeof e.name,"%.*s",(int)f.name_len,(const char*)f.name);
+         post(e); break;
+@@ -105,6 +129,13 @@ int gap(ble_gap_event *ev,void *) {
+         }
+         break;
+     }
++    case BLE_GAP_EVENT_REPEAT_PAIRING: {
++        // The companion lost its copy of our bond and asked to pair again.
++        // NimBLE ignores that request unless the old bond is deleted first.
++        ble_gap_conn_desc d={};
++        if(ble_gap_conn_find(ev->repeat_pairing.conn_handle,&d)==0) ble_store_util_delete_peer(&d.peer_id_addr);
++        return BLE_GAP_REPEAT_PAIRING_RETRY;
++    }
+     default: break;
+     }
+     return 0;
+@@ -137,6 +168,29 @@ void fail(const char *reason) {
+         ble_gap_terminate(conn,BLE_ERR_REM_USER_CONN_TERM);
+     } else {stage=IDLE;scheduleRetry();}
+ }
++bool peerBonded(const ble_addr_t &addr) {
++    ble_store_key_sec key={}; key.peer_addr=addr;
++    ble_store_value_sec value={};
++    return ble_store_read_peer_sec(&key,&value)==0;
++}
++// Delete the saved bond for the current companion and reconnect once so the
++// pair can run a fresh PIN pairing. Returns false when no retry is due.
++bool startRepair(const char *reason) {
++    if(!hadBond || repairTries>=1 || conn==BLE_HS_CONN_HANDLE_NONE) return false;
++    ble_gap_conn_desc d={};
++    if(ble_gap_conn_find(conn,&d)) return false;
++    ble_store_util_delete_peer(&d.peer_id_addr);
++    if(memcmp(&d.peer_ota_addr,&d.peer_id_addr,sizeof d.peer_id_addr)) ble_store_util_delete_peer(&d.peer_ota_addr);
++    ++repairTries; hadBond=false; repairPending=true; failureVisible=true; busy=false;
++    status(reason);
++    stage=DROPPING;
++    ble_gap_terminate(conn,BLE_ERR_REM_USER_CONN_TERM);
++    return true;
++}
++bool authError(int rc) {
++    return rc==BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_AUTHEN) || rc==BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_ENC) ||
++           rc==BLE_HS_ATT_ERR(BLE_ATT_ERR_INSUFFICIENT_KEY_SZ);
++}
+ void restoreAdvertising() {
+     if(advertisingHeld && nimbleBluetooth && nimbleBluetooth->isActive()) {
+         advertisingHeld=false;
+@@ -185,7 +239,12 @@ void nexusBleTick() {
+     // With dynamic NimBLE state, ble_hs_synced() dereferences an
+     // unallocated context before host initialization. The enabled-state
+     // getter explicitly handles a null context in this SDK.
+-    if(!events || !frames || ble_hs_get_enabled_state()!=2) return;
++    if(!firstTick) firstTick=Time::getMillis()|1;
++    if(!events || !frames || ble_hs_get_enabled_state()!=2) {
++        // Meshtastic starts NimBLE only with Bluetooth on and Wi-Fi off.
++        if(Throttle::hasElapsed(firstTick,30000)) status("Turn on MT Bluetooth");
++        return;
++    }
+     if(!ble_hs_synced()) return;
+     // MeshCore can require a passkey entered by the central.
+     ble_hs_cfg.sm_io_cap=BLE_HS_IO_KEYBOARD_DISPLAY;
+@@ -194,6 +253,7 @@ void nexusBleTick() {
+     if(disc) {
+         selected=false;failureVisible=false;
+         policy.clear();savePeer(true);verified=false;req=-1;
++        repairPending=reconnectDirect=false;repairTries=0;
+         if(stage==CONNECTING) {cancelling=true;ble_gap_conn_cancel();}
+         if(frames)xQueueReset(frames);
+         if(scanning) {ble_gap_disc_cancel();scanning=false;}
+@@ -202,11 +262,15 @@ void nexusBleTick() {
+         status("Auto-link off");
+     }
+     if(verified.exchange(false) && stage==ACTIVE && !disc) {
+-        dataReady=true;
++        dataReady=true;repairTries=0;
+         bool changed=!policy.matches(selectedAddr.type,selectedAddr.val);
+         policy.remember(selectedAddr.type,selectedAddr.val);
+         if(changed)savePeer(false);
+     }
++    if(!disc && req<0 && stage==IDLE && reconnectDirect && Throttle::deadlinePassed(retryAt)) {
++        // Reconnect straight to the same companion after clearing its old bond.
++        reconnectDirect=false;retryAt=0;req=4;code=pin;
++    }
+     if(!disc && req<0 && stage==IDLE && policy.pending) {
+         policy.pending=false;
+         selectedAddr.type=policy.key[0];
+@@ -215,7 +279,7 @@ void nexusBleTick() {
+     }
+     if(req>=0 && stage==IDLE && (req==4 || (req<4 && req<(int)nexusBleView().count)) && code<=999999) {
+         if(req<4) {
+-            selectedAddr=peers[req];policy.pending=false;
++            selectedAddr=peers[req];policy.pending=false;repairTries=0;reconnectDirect=false;
+             if(!policy.matches(selectedAddr.type,selectedAddr.val))policy.active=false;
+         }
+         cancelling=false;pin=code;selected=true;failureVisible=false;status("BLE connecting");
+@@ -258,12 +322,20 @@ void nexusBleTick() {
+                 const auto *a=e.addr.val;
+                 snprintf(view.addresses[idx],sizeof view.addresses[idx],"%02X:%02X:%02X:%02X:%02X:%02X",a[5],a[4],a[3],a[2],a[1],a[0]);
+                 if(view.count<4)++view.count;
++                listed[idx]=e.addr; listedCount=view.count;
+                 portEXIT_CRITICAL(&lock);
+             } else if(idx>=0 && e.name[0]) {
+                 portENTER_CRITICAL(&lock);snprintf(view.names[idx],sizeof view.names[idx],"%s",e.name);portEXIT_CRITICAL(&lock);
+             }
+             continue;
+         }
++        if(e.kind==NAMED) {
++            for(unsigned i=0;i<view.count;i++)
++                if(peers[i].type==e.addr.type && !memcmp(peers[i].val,e.addr.val,6) && e.name[0]) {
++                    portENTER_CRITICAL(&lock);snprintf(view.names[i],sizeof view.names[i],"%s",e.name);portEXIT_CRITICAL(&lock);
++                }
++            continue;
++        }
+         if(e.kind==CONNECTED && (stage!=CONNECTING || cancelling)) {
+             if(!e.rc)ble_gap_terminate(e.handle,BLE_ERR_REM_USER_CONN_TERM);
+             if(cancelling){cancelling=false;stage=IDLE;restoreAdvertising();scheduleRetry();}
+@@ -276,14 +348,29 @@ void nexusBleTick() {
+                 restoreAdvertising();scheduleRetry();continue;
+             }
+             conn=e.handle;stage=SECURING;status("BLE pairing");
++            {
++                ble_gap_conn_desc d={};
++                hadBond=!ble_gap_conn_find(conn,&d) && (peerBonded(d.peer_id_addr) || peerBonded(d.peer_ota_addr));
++            }
+             int rc=ble_gap_security_initiate(conn);
+             if(rc && rc!=BLE_HS_EALREADY) fail("BLE security failed");
+             continue;
+         }
+         if(e.kind==DISCONNECTED && e.handle==conn) {
++            if(stage==SECURING && !repairPending && hadBond && repairTries<1) {
++                // Bluedroid companions (XIAO S3 and other ESP32 boards) drop the
++                // link when our saved key is unknown instead of reporting it.
++                ble_store_util_delete_peer(&selectedAddr);
++                ++repairTries;hadBond=false;repairPending=true;failureVisible=true;status("Old pairing cleared");
++            }
+             xQueueReset(frames);verified=false;
+             conn=BLE_HS_CONN_HANDLE_NONE;stage=IDLE;busy=false;rxHandle=txHandle=cccd=svcStart=svcEnd=0;
+-            restoreAdvertising();if(!failureVisible) status("BLE disconnected");scheduleRetry();continue;
++            restoreAdvertising();if(!failureVisible) status("BLE disconnected");
++            if(repairPending) {
++                // Give the companion time to restart advertising, then pair again.
++                repairPending=false;reconnectDirect=true;retryAt=Time::timerEndsAtMillis(1500);
++            } else scheduleRetry();
++            continue;
+         }
+         if(e.handle!=conn || conn==BLE_HS_CONN_HANDLE_NONE || stage==DROPPING) continue;
+         if(e.kind==PAIR) {
+@@ -293,7 +380,15 @@ void nexusBleTick() {
+             if(ble_sm_inject_io(conn,&io)) fail("BLE passkey rejected");
+         } else if(e.kind==ENCRYPTED && stage==SECURING) {
+             ble_gap_conn_desc d={};
+-            if(e.rc || ble_gap_conn_find(conn,&d) || !d.sec_state.encrypted) {policy.active=false;fail("Check PIN, tap node");continue;}
++            if(e.rc || ble_gap_conn_find(conn,&d) || !d.sec_state.encrypted) {
++                // With a saved bond the PIN is not used, so a failure means the
++                // companion forgot this L2. Clear the bond and pair again.
++                if(startRepair("Old pairing cleared")) continue;
++                policy.active=false;fail("Check PIN, tap node");continue;
++            }
++            // MeshCore requires a PIN (MITM) pairing. An old unauthenticated
++            // bond lets encryption start but every write is then rejected.
++            if(!d.sec_state.authenticated && startRepair("Re-pairing with PIN")) continue;
+             stage=MTU;mtuStarted=Time::getMillis();status("BLE negotiating MTU");
+             if(ble_gattc_exchange_mtu(conn,[](uint16_t handle,const ble_gatt_error *,uint16_t,void*)->int {
+                 Event x={};x.kind=SERVICE;x.handle=handle;x.rc=-1;post(x);return 0;
+@@ -325,9 +420,16 @@ void nexusBleTick() {
+             } else if(e.rc) fail("BLE descriptor error");
+         } else if(e.kind==WRITE) {
+             if(stage==SUBSCRIBE) {
+-                if(e.rc) {fail("BLE subscribe rejected");continue;}
++                if(e.rc) {
++                    if(authError(e.rc) && startRepair("Re-pairing with PIN")) continue;
++                    fail("BLE subscribe rejected");continue;
++                }
+                 stage=ACTIVE;dataReady=false;activeAt=Time::getMillis();status("BLE connected",true);
+-            } else {busy=false;if(e.rc) fail("BLE write failed");}
++            } else {
++                busy=false;
++                if(e.rc && authError(e.rc) && startRepair("Re-pairing with PIN")) continue;
++                if(e.rc) fail(authError(e.rc)?"Companion refused, check PIN":"BLE write failed");
++            }
+         } else if(e.kind==NOTIFY && stage==ACTIVE) {
+             if(xQueueSend(frames,&e,0)!=pdTRUE) fail("BLE receive queue full");
+         }
+diff --git a/firmware/src/nexus/NexusPanel.h b/firmware/src/nexus/NexusPanel.h
+index dbf91b1ee6eb..ace5312a4272 100644
+--- a/firmware/src/nexus/NexusPanel.h
++++ b/firmware/src/nexus/NexusPanel.h
+@@ -94,7 +94,7 @@ struct Canvas {
+             px(5+i,(h-n)/2+j,icon[(j*48/n)*48+i*48/n]);
+         if(home) {
+             text(60,25,"MESH NEXUS",title,pink,177,true);
+-            text(61,43,"L2 PRO  /  v0.4.0",small,sub);
++            text(61,43,"L2 PRO  /  v0.4.1",small,sub);
+         } else text(47,26,name,big,white,184);
+         int y=(h-24)/2;
+         Color c=live?mint:amber;
+diff --git a/lab/blehost.py b/lab/blehost.py
+index 9eeadc4c67f0..a9e6afa7b97a 100644
+--- a/lab/blehost.py
++++ b/lab/blehost.py
+@@ -23,7 +23,12 @@ struct ble_addr_t {uint8_t type,val[6];};
+ struct ble_gap_disc_params {unsigned itvl,window,filter_duplicates;};
+ struct ble_gatt_error {};
+ struct ble_sm_io {int action;uint32_t passkey;};
+-struct ble_gap_conn_desc {struct {bool encrypted=true;} sec_state;};
++struct ble_gap_conn_desc {struct {bool encrypted=true,authenticated=true;} sec_state;ble_addr_t peer_id_addr{},peer_ota_addr{};};
++constexpr int BLE_ATT_ERR_INSUFFICIENT_AUTHEN=5,BLE_ATT_ERR_INSUFFICIENT_ENC=15,BLE_ATT_ERR_INSUFFICIENT_KEY_SZ=12;
++constexpr int BLE_HS_ATT_ERR(int x){return 0x100+x;}
++struct ble_store_key_sec {ble_addr_t peer_addr;};
++struct ble_store_value_sec {int unused;};
++bool bonded=false,encOk=true,authOk=true;int bondDeletes=0;
+ struct {int sm_io_cap;}ble_hs_cfg;
+ struct {int u;}serviceUuid;
+ int gap,svcCb,chrCb,dscCb,writeCb;
+@@ -31,11 +36,14 @@ int ble_gap_disc(...){return 0;}int ble_gap_disc_cancel(){return 0;}
+ int ble_gap_adv_active(){return 0;}int ble_hs_synced(){return 1;}int ble_hs_get_enabled_state(){return 2;}
+ int ble_hs_id_infer_auto(int,uint8_t*t){*t=0;return 0;}
+ int ble_gap_terminate(...){return 0;}int ble_gap_conn_cancel(){return 0;}
+-int ble_gap_security_initiate(...){return 0;} int ble_gap_conn_find(...){return 0;}
++int ble_gap_security_initiate(...){return 0;}
+ int ble_sm_inject_io(...){return 0;} int ble_gattc_write_flat(...){return 0;}
+ int ble_gattc_exchange_mtu(...){return 1;} unsigned ble_att_mtu(...){return 247;}
+ int ble_gattc_disc_svc_by_uuid(...){return 0;}int ble_gattc_disc_all_chrs(...){return 0;}int ble_gattc_disc_all_dscs(...){return 0;}
+ int attempts=0;ble_addr_t target{};
++int ble_gap_conn_find(int,ble_gap_conn_desc *d){d->sec_state.encrypted=encOk;d->sec_state.authenticated=authOk;d->peer_id_addr=d->peer_ota_addr=target;return 0;}
++int ble_store_read_peer_sec(const ble_store_key_sec *k,ble_store_value_sec*){return bonded && !memcmp(k->peer_addr.val,target.val,6)?0:-1;}
++int ble_store_util_delete_peer(const ble_addr_t *a){if(!memcmp(a->val,target.val,6)){bonded=false;++bondDeletes;}return 0;}
+ int ble_gap_connect(int,ble_addr_t *a,int,void*,int,void*){target=*a;++attempts;return 0;}
+ struct BLEDevice { static BLEDevice*getAdvertising(){return nullptr;}void stop(){}bool isActive(){return true;} void startAdvertising(){} }*nimbleBluetooth;
+ std::array<uint8_t,7> keyBytes;int stored=0;
+@@ -77,8 +85,43 @@ int main(){
+  push(DISCONNECTED);Time::now+=3100;nexusBleTick();findPeer(19);assert(stage==CONNECTING);
+  nexusBleDisconnect();nexusBleTick();push(CONNECTED);assert(!stored && stage==IDLE && !view.ready);
+  int count=attempts;Time::now+=3100;nexusBleTick();findPeer(19);assert(attempts==count);
++ // Stale bond: the companion (XIAO S3 MeshCore) was reflashed and lost our key.
++ Time::now+=3100;nexusBleTick();findPeer(19);nexusBleSelect(0,123456);nexusBleTick();
++ count=attempts;assert(stage==CONNECTING);bonded=true;
++ push(CONNECTED);assert(hadBond);push(ENCRYPTED,0x206);
++ assert(bondDeletes==1 && !bonded && stage==DROPPING && repairPending);
++ assert(!strcmp(view.status,"Old pairing cleared"));
++ push(DISCONNECTED);assert(stage==IDLE && reconnectDirect && !scanning);
++ Time::now+=1499;nexusBleTick();assert(attempts==count && !scanning);
++ Time::now+=2;nexusBleTick();assert(attempts==count+1 && stage==CONNECTING && target.val[5]==19);
++ handshake();assert(!hadBond);nexusBleVerified();nexusBleTick();assert(repairTries==0 && policy.active);
++ // A second failure on the fresh pairing is a PIN problem, not a loop.
++ push(DISCONNECTED);Time::now+=3100;nexusBleTick();findPeer(19);assert(stage==CONNECTING);
++ bonded=true;push(CONNECTED);push(ENCRYPTED,0x206);assert(stage==DROPPING);push(DISCONNECTED);
++ Time::now+=1501;nexusBleTick();assert(stage==CONNECTING);
++ push(CONNECTED);assert(!hadBond);push(ENCRYPTED,0x501);
++ assert(stage==DROPPING && !strcmp(view.status,"Check PIN, tap node") && !policy.active);
++ push(DISCONNECTED);assert(!reconnectDirect);
++ // Bluedroid drops the link instead of reporting the missing key.
++ Time::now+=3100;nexusBleTick();findPeer(19);nexusBleSelect(0,123456);nexusBleTick();assert(stage==CONNECTING);
++ bonded=true;push(CONNECTED);push(DISCONNECTED);assert(bondDeletes==3 && reconnectDirect);
++ Time::now+=1501;nexusBleTick();assert(stage==CONNECTING);handshake();
++ // An unauthenticated (Just Works) bond: encryption starts but MeshCore rejects writes.
++ push(DISCONNECTED);Time::now+=48100;nexusBleTick();findPeer(19);nexusBleSelect(0,123456);nexusBleTick();
++ bonded=true;authOk=false;push(CONNECTED);push(ENCRYPTED);assert(stage==DROPPING && bondDeletes==4);
++ authOk=true;push(DISCONNECTED);Time::now+=1501;nexusBleTick();handshake();
++ // A write refused for authentication while a bond exists triggers one re-pair.
++ push(DISCONNECTED);Time::now+=3100;nexusBleTick();findPeer(19);nexusBleSelect(0,123456);nexusBleTick();
++ bonded=true;push(CONNECTED);push(ENCRYPTED);push(SERVICE,0,2,20);push(SERVICE,BLE_HS_EDONE);
++ push(CHR,0,4,0,1);push(CHR,0,8,0,2);push(CHR,BLE_HS_EDONE);push(DSC,0,9);push(DSC,BLE_HS_EDONE);push(WRITE);
++ assert(view.ready && nexusBleSend(&out,1));push(WRITE,BLE_HS_ATT_ERR(5));assert(stage==DROPPING && bondDeletes==5);
++ push(DISCONNECTED);Time::now+=1501;nexusBleTick();handshake();assert(nexusBleSend(&out,1));
++ push(WRITE,BLE_HS_ATT_ERR(5));assert(stage==DROPPING && !strcmp(view.status,"Companion refused, check PIN"));
++ // Scan-response names reach peers that are already listed.
++ {Event n={};n.kind=NAMED;n.addr.val[5]=19;snprintf(n.name,sizeof n.name,"MeshCore-XIAO");post(n);nexusBleTick();}
++ bool named=false;for(unsigned i=0;i<view.count;i++)named|=!strcmp(view.names[i],"MeshCore-XIAO");assert(named);
+  delete (Q*)events;delete (Q*)frames;
+- puts("PASS BLE worker, verified storage, reload, exact-address reconnect, timeout recovery, wrap, cancel and unlink");
++ puts("PASS BLE worker, verified storage, reload, exact-address reconnect, timeout recovery, wrap, cancel, unlink, stale-bond re-pair and scan-response names");
+ }
+ '''
+ Path('lab/blehost.cpp').write_text(test)
