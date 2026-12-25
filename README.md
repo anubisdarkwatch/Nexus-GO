@@ -88,3 +88,9 @@ The separate lab builds pair a T-Deck and W10 with a Nano Vision recorder and an
 ## Credits
 
 Architecture reference [SquachWatch-CYD](https://github.com/skizzophrenic/SquachWatch-CYD) (GPL-3.0). Any adapted GPL code must retain notices and comply with GPL distribution terms.
+
+## License
+
+Copyright (C) 2026 Anubis Darkwatch.
+
+This project is licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) for details. Third-party libraries retain their respective licenses.
