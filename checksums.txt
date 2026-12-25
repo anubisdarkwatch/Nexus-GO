@@ -1,9 +1,10 @@
 e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855  ./.nojekyll
 93ad8f37ab6ad2fec2aadbc4de9bc3eabceac3057395c320c809e36ad60a2657  ./DEPLOYMENT.md
+5f631fae467c82b8cd28fd1ec425c816895a35f9d94e36bee0e0164570e8e0f6  ./LICENSE
 e32a45540db0cfa9a70410b07951a095b01d96260633c9f42bd0118ab499ba4b  ./Mesh-Nexus-Field-Guide-v1.3.0.pdf
 a8c42997b812ff8068b5508b8b56090c54eeb62f901811c9e11f76412ed57f21  ./Mesh-Nexus-Field-Guide-v1.4.0.pdf
 3fe7f8d8e4d2176e2ff8aa6c412c26d31c33813c8166d478a5f7ac93ad13e9df  ./Mesh-Nexus-Pi5-Whisplay-Plus-Setup.pdf
-b97b2370ca26c21cf77a51814be288b465ef94ffef668595c131878150d5106d  ./README.md
+b68dfaabb7f54aa32d2a3be7b137b71a36fa7b298fb46e0a97ca8468a0cab096  ./README.md
 f2abca751cf9da8c830f175562655e43ef1b83b78f3a05812cd4dabf4840e07f  ./advanced.html
 803a2e2ecb9c055b4f0b7d5dec3adc9d302e4fe9f298949b8c262bfb25163024  ./apps/Mesh-Nexus-D1001-Command-Center-v0.3.0.zip
 602ecdba0eb01d5588d8d3b7ee7ed6e6ccafd60743b38d5bfbd7ccb106da1714  ./apps/Mesh-Nexus-L2-Pro-D1001-v0.4.2R-Offline.zip

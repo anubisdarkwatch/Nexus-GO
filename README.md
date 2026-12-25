@@ -112,3 +112,9 @@ Extract the site archive to an empty folder. Serve the folder containing index.h
 
 Use `sha256sum -c checksums.txt` from the root on Linux to check the included files. Keep catalog.js and firmware in sync. For a new release, update the asset query versions in index.html, ui.js and engine.js and regenerate checksums before deployment.
 
+### License
+
+Copyright (C) 2026 Anubis Darkwatch.
+
+Mesh Nexus and Nexus GO are licensed under the **GNU General Public License v3.0 (GPL-3.0)** — see [LICENSE](LICENSE) and [licenses/](licenses/) for third-party notices. Matching firmware source code is published at [github.com/anubisdarkwatch/Nexus-GO](https://github.com/anubisdarkwatch/Nexus-GO).
+
