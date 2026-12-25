@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.21
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.22
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.21-aio";
+  static constexpr const char* FW_VER        = "0.8.22-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -19,7 +19,7 @@
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.21-aio";
+  static constexpr const char* FW_VER        = "0.8.22-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -31,7 +31,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.21-comm";
+  static constexpr const char* FW_VER        = "0.8.22-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -302,6 +302,7 @@ struct InboxEntry {
   char chName[16];
   char sender[28];
   char text[164];
+  bool prior; // restored from before a reboot
 };
 
 static constexpr int MAX_LOG = 48;
@@ -309,8 +310,42 @@ static constexpr int MAX_INBOX = 32;
 static LogEntry g_log[MAX_LOG];
 static int g_logHead = 0, g_logCount = 0;
 
-static InboxEntry g_inbox[MAX_INBOX];
-static int g_inboxHead = 0, g_inboxCount = 0;
+// Inbox lives in .noinit RAM so messages survive soft restarts (OTA exit, update reboot, crash).
+static constexpr uint32_t INBOX_MAGIC = 0x1B0C5EEDu;
+static __NOINIT_ATTR InboxEntry g_inbox[MAX_INBOX];
+static __NOINIT_ATTR int g_inboxHead;
+static __NOINIT_ATTR int g_inboxCount;
+static __NOINIT_ATTR uint32_t g_inboxMagic;
+static __NOINIT_ATTR uint32_t g_inboxFwHash;
+
+static void restoreInbox() {
+  esp_reset_reason_t rr = esp_reset_reason();
+  bool warm = (rr == ESP_RST_SW || rr == ESP_RST_PANIC || rr == ESP_RST_INT_WDT ||
+               rr == ESP_RST_TASK_WDT || rr == ESP_RST_WDT);
+  uint32_t fwHash = djb2(FW_VER) ^ uint32_t(sizeof(InboxEntry));
+  bool valid = warm && g_inboxMagic == INBOX_MAGIC && g_inboxFwHash == fwHash &&
+               g_inboxHead >= 0 && g_inboxHead < MAX_INBOX &&
+               g_inboxCount >= 0 && g_inboxCount <= MAX_INBOX;
+  if (!valid) {
+    memset(g_inbox, 0, sizeof(g_inbox));
+    g_inboxHead = 0;
+    g_inboxCount = 0;
+    g_inboxMagic = INBOX_MAGIC;
+    g_inboxFwHash = fwHash;
+    return;
+  }
+  for (auto& e : g_inbox) {
+    e.net &= 1;
+    e.chName[sizeof(e.chName) - 1] = '\0';
+    e.sender[sizeof(e.sender) - 1] = '\0';
+    e.text[sizeof(e.text) - 1] = '\0';
+    if (e.status == DLV_WAIT || e.status > DLV_TIMEOUT) e.status = e.isTx ? DLV_TIMEOUT : DLV_NONE;
+    e.prior = true;
+    e.upSec = 0;
+    e.txMs = 0;
+  }
+  Serial.printf("Inbox restored: %d messages\n", g_inboxCount);
+}
 
 struct DedupSlot { uint8_t net; uint32_t key; uint32_t ms; };
 static DedupSlot g_dedup[24];
@@ -621,6 +656,7 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.sender[sizeof(e.sender) - 1] = '\0';
   strncpy(e.text, text ? text : "", sizeof(e.text) - 1);
   e.text[sizeof(e.text) - 1] = '\0';
+  e.prior = false;
   g_inboxHead = (g_inboxHead + 1) % MAX_INBOX;
   if (g_inboxCount < MAX_INBOX) g_inboxCount++;
   // Keep the same message selected as the list shifts down by one
@@ -1334,7 +1370,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.21", 310, 8);
+  g.drawRightString("V0.8.22", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2020,7 +2056,8 @@ static void drawMessage(GFX& g) {
   g.drawString(hdr, 8, 66);
   uint32_t age = millis() / 1000u - e.upSec;
   char ageS[16];
-  if (age < 60u) snprintf(ageS, sizeof(ageS), "%lus ago", (unsigned long)age);
+  if (e.prior) snprintf(ageS, sizeof(ageS), "before reboot");
+  else if (age < 60u) snprintf(ageS, sizeof(ageS), "%lus ago", (unsigned long)age);
   else if (age < 3600u) snprintf(ageS, sizeof(ageS), "%lum ago", (unsigned long)(age / 60u));
   else snprintf(ageS, sizeof(ageS), "%luh ago", (unsigned long)(age / 3600u));
   g.setTextColor(C_MUTED);
@@ -2582,25 +2619,23 @@ static void enterOtaMode() {
 
 static void exitOtaMode(Screen nextScr = SCR_SETTINGS) {
   if (g_ota.uploading || g_ota.cloudBusy) return;
-  stopOtaServer();
   if (!g_hasSprite) {
-    spr.setColorDepth(16);
-    g_hasSprite = (spr.createSprite(320, 240) != nullptr);
-    if (!g_hasSprite) {
-      // Wi-Fi/TLS fragmented the heap so the 150 KB frame buffer can't be rebuilt.
-      // Drawing straight to the panel flickers, so restart cleanly instead.
-      Serial.printf("[OTA] frame buffer realloc failed (heap %u, max block %u) - restarting\n",
-                    unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
-      g_screen = SCR_HOME;
-      tft.fillScreen(C_BG);
-      tft.setFont(&fonts::DejaVu12);
-      tft.setTextColor(C_SOFT);
-      tft.drawCenterString("Restarting display...", 160, 112);
-      delay(400);
-      otaCrumbClear();
-      ESP.restart();
-    }
+    // The 150 KB frame buffer can't be rebuilt after Wi-Fi fragments the heap, and tearing
+    // Wi-Fi down first then restarting hung on ESP32-S3 core 2.0.17. Restart while Wi-Fi is
+    // still up (same path as the post-update reboot, which is reliable). The inbox survives
+    // the restart in .noinit RAM.
+    Serial.printf("[OTA] leaving update mode via restart (heap %u, max block %u)\n",
+                  unsigned(ESP.getFreeHeap()), unsigned(ESP.getMaxAllocHeap()));
+    tft.fillScreen(C_BG);
+    tft.setFont(&fonts::DejaVu12);
+    tft.setTextColor(C_SOFT);
+    tft.drawCenterString("Leaving update mode - restarting...", 160, 112);
+    otaCrumbClear();
+    delay(300);
+    ESP.restart();
+    while (true) delay(10);
   }
+  stopOtaServer();
   g_screen = nextScr;
   enterListenMode();
   showToast("OTA stopped · LoRa active");
@@ -3695,6 +3730,7 @@ void setup() {
   g_brightIdx = prefs.getUChar("bright", 3) & 3;
   g_scrTimeoutIdx = prefs.getUChar("scr_to", 0) & 3;
   loadChannelsFromPrefs();
+  restoreInbox();
   loadRegionFromPrefs();
 #if defined(NEXUS_BOARD_M9)
   g_m9Muted = prefs.getBool("muted", false);
