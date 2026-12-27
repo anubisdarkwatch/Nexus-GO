@@ -1,6 +1,6 @@
 import {atlasProfile,validateProfile} from './profile.js?v=190';
-import {boards} from './catalog.js?v=199';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=199';
+import {boards} from './catalog.js?v=1921';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=1921';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
@@ -10,6 +10,7 @@ const info={
  Micro:['BRIDGE · BETA','Bare Seeed XIAO ESP32-S3 • Meshtastic TCP + MeshCore BLE','Connect the XIAO alone. Hold BOOT, tap RESET and release BOOT.','Open Micro Bridge USB setup to pair your radios.'],
  L2:['BRIDGE','Seeed Studio • Meshtastic ↔ MeshCore BLE','Attach the antenna and connect USB-C. For manual boot, hold USER/BOOT, tap RST, then release USER/BOOT.','Set your region. Open Link → BLE nodes, pair MeshCore, check the channels and enable the bridge.'],
  M9:['BRIDGE · BETA','Elecrow ThinkNode M9 • LR1110 • Meshtastic ↔ MeshCore BLE + on-device QWERTY Compose','Attach the antenna, power on, and connect a USB-C data cable. Auto-boot uses the CH340 USB-serial chip (install WCH CH340 driver if no port appears).','Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to type and send messages directly to MT, MC, or both.'],
+ P45:['COMMAND · AIO','Elecrow CrowPanel 5″ ESP32-P4 (v1.0/v1.2) • 800×480 IPS Touch + SX1262 Addon + C6 Wi-Fi 6','Fit the SX1262 addon with antenna, set the rear DIP switch to Wireless (ON), and connect the UART USB-C port. If needed, hold BOOT, tap RESET, then release BOOT.','Verify DIP: SX1262 LIVE on the P4 Command Rail. Tap SEND or QUICK COMPOSE for Touch QWERTY TX to MT, MC, or BOTH, or S SET for Region, Custom RF, and Cloud OTA.'],
  Deck:['RECEIVER','LILYGO T-Deck Plus • SX1262 • US 915 MHz. Excludes T-Deck Pro.','Fit the antenna. Hold the center trackball, tap RST, then release the trackball.','Look for Nexus GO. Press M for LongFast or D for adaptive CAD.'],
  Lab:['RECEIVER','Meshnology W10 • 1.54″ • E22-900MM22S • US 915 MHz.','Fit antennas. Hold BOOT, tap RESET, then release BOOT.','Look for Nexus LAB in MC FIXED. A GPS fix may take time outdoors.'],
  Nano:['RECORDER','Seeed 1.47″ touch display • XIAO ESP32-S3 Plus. This is the screen and recorder.','Stop recording. On the back, hold B near USB-C, tap R, then release B.','Open AIR RX and select SPLIT. Check Links for both paired receivers.'],
@@ -26,12 +27,12 @@ const dLive=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value===
 let profile=null, profileFor='';
 const l2remote=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
 const channelsBuild=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
-const l2version=()=>({L2aio:'0.8.22-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
-const m9version=()=>({M9aio:'0.8.22-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
-const deckversion=()=>({DeckAio:'0.8.22-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
+const l2version=()=>({L2aio:'0.8.23-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
+const m9version=()=>({M9aio:'0.8.23-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
+const deckversion=()=>({DeckAio:'0.8.23-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
 const command=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover()&&!slotMode()&&((board==='Deck'&&$('deckrelease').value==='Deck')||['Lab','Nano','Tab'].includes(board)||dLive());
-const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
+const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',P45:'p45',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};
 function drawRecovery(){
  const rec=pendingWrite(),el=$('recoveryBanner');
  if(!el)return;
@@ -162,7 +163,7 @@ async function start(){
    if(slotInfo.activeSlot===want)return await finish('Already active','The device is already set to boot '+(want==='ota_0'?'Slot A (ota_0)':'Slot B (ota_1)')+'. No changes made.');
    action=buildOtaData(old,want);
   }else if(!recover()){
-   const isAio=['L2aio','M9aio','DeckAio'].includes(selectedKey);
+   const isAio=['L2aio','M9aio','DeckAio','P45aio'].includes(selectedKey);
    action=(board==='L2'&&!isAio)?await planL2(old,target,selectedKey):plan(board,old,target);
    if(action.mode==='install'&&board==='L2'&&!isAio)action=await fullL2(action,await packed('L2fs'));
    if(action.mode==='install'&&board==='M9'&&!isAio)action=await fullL2(action,await packed('M9fs'),'M9','M9fs');
@@ -214,8 +215,8 @@ async function commit(){
 function back(){
  txt('error','');visible('setup',true);visible('job',false);busy(false);choose(board);
 }
-const order=['L2','M9','Micro','Universal','Tanmatsu','Deck','Lab','Nano','Tab','Xiao','D1001'];
-const family=k=>['L2','M9','D1001','Micro','Universal','Tanmatsu'].includes(k)?'Mesh Nexus':'Nexus GO';
+const order=['L2','M9','P45','Micro','Universal','Tanmatsu','Deck','Lab','Nano','Tab','Xiao','D1001'];
+const family=k=>['L2','M9','P45','D1001','Micro','Universal','Tanmatsu'].includes(k)?'Mesh Nexus':'Nexus GO';
 const hash=()=>location.hash.slice(1);
 function selectFilter(f,key){
  const keys=order.filter(k=>f==='All'||family(k)===f||k==='D1001');
@@ -234,7 +235,7 @@ for(const k of order){
  b.onclick=()=>{choose(k,true);last=l2remote()?'L2-remote':channelsBuild()?'L2-channels':k;history.replaceState(null,'','#'+last)};
  $('grid').append(b);
  const row=document.createElement('div');row.className='row';
- row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R / v0.8.22-aio All-in-One':k==='M9'?' BLE Bridge / v0.8.22-aio All-in-One':k==='Deck'?' / v0.8.22-comm All-in-One':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
+ row.innerHTML='<a href="#'+k+'">'+name+'</a> <span>v'+v+(k==='L2'?' / v0.4.3R / v0.8.23-aio All-in-One':k==='M9'?' BLE Bridge / v0.8.23-aio All-in-One':k==='P45'?' All-in-One 800×480':k==='Deck'?' / v0.8.23-comm All-in-One':k==='D1001'?' / v0.2.0 / v0.1.1 demo':'')+'</span>';
  $('versions').append(row);
 }
 $('install').onclick=()=>mode('install');$('restore').onclick=()=>mode('restore');

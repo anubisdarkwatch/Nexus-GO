@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=199';
+import {boards,images} from './catalog.js?v=1921';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=199';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=1921';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
@@ -14,6 +14,9 @@ const devices={
  M9:['Elecrow ThinkNode M9','All-in-One MT+MC or BLE Bridge · Beta','Elecrow · LR1110 + 37-key QWERTY · Standalone or BLE companion','m9',
  'Attach the antenna, power on the M9, and connect a USB-C data cable. Leave the MeshCore companion unplugged from USB. First boot may take ~30s to update LR1110 radio firmware.',
  'The M9 uses a WCH CH340 USB-serial chip that enters boot mode automatically. Install the CH340 driver if no port appears, close serial monitors, and retry with a data cable.'],
+ P45:['Elecrow CrowPanel 5″ P4','All-in-One 800×480 Dual-Mesh Deck','Elecrow · ESP32-P4 v1.0/v1.2 + SX1262 Addon · 5″ IPS Touch + Wi-Fi 6','p45',
+ 'Plug the SX1262 LoRa module (with antenna attached) into the rear wireless slot, flip the rear DIP switch to Wireless (ON), and connect the UART USB-C port to your computer.',
+ 'Use the UART USB-C port on the CrowPanel P4. If auto-boot does not enter download mode, hold BOOT while tapping RESET, then release BOOT.'],
  Tanmatsu:['Tanmatsu','F1 switches to Meshtastic · Beta','Nicolai Electronics · 16 MB P4 v0.1–1.x · Meshtastic C6 required','tanmatsu',
  'First install replaces the P4 interface, launcher and app partitions. A matching standalone beta 1 can update just the app. Keep your backup. Leave the C6 on Meshtastic. Fit the antenna and unplug CATT accessories.',
  'Hold the minus key while powering on to enter the P4 bootloader. Release it and choose the P4 USB port.'],
@@ -42,23 +45,26 @@ const devices={
  'Use a spare receiver. This replaces the existing radio firmware. Keep your MeshCore and Meshtastic gateways unplugged. Fit the antenna, connect USB, hold BOOT, tap RESET and release BOOT.',
  'Repeat BOOT and RESET with a data cable connected to the XIAO.']
 };
-const routes={'Tanmatsu-app':'appfs','Tanmatsu-usb':'standalone','L2-aio':'l2aio','L2-remote':'remote','L2-channels':'bridge','M9-aio':'m9aio','M9-bridge':'m9bridge','Deck-aio':'deckaio','Deck-rx':'deckrx','D1001-remote':'display','D1001-atlas':'atlas'};
+const routes={'Tanmatsu-app':'appfs','Tanmatsu-usb':'standalone','L2-aio':'l2aio','L2-remote':'remote','L2-channels':'bridge','M9-aio':'m9aio','M9-bridge':'m9bridge','P45-aio':'p45aio','Deck-aio':'deckaio','Deck-rx':'deckrx','D1001-remote':'display','D1001-atlas':'atlas'};
 const options={
  Tanmatsu:[
   ['appfs','I use the Tanmatsu launcher','Install or update the Nexus app with BadgeLink. Press F1 for Meshtastic chat.','Keep apps'],
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, Touch QWERTY.','v0.8.22-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, Touch QWERTY.','v0.8.23-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, 37-key QWERTY.','v0.8.22-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA, 37-key QWERTY.','v0.8.23-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
+ P45:[
+  ['p45aio','All-in-One 800×480 Command Deck (MT + MC)','2× crisp Dual-Mesh UI + P4 Command Rail, US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF, 4 ch/side, Touch QWERTY, C6 Wi-Fi 6 Cloud OTA.','v0.8.23-aio']
+ ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA.','v0.8.22-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','US/EU_868/UK_868/ANZ/NZ_865/EU_433 + Custom RF (SF7–12, BW, CR, Freq, Preamble), 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA.','v0.8.23-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
@@ -75,6 +81,7 @@ const complete={
  l2aio:'No companion radio needed! Tap SEND (or a network card) to type with the on-screen Touch QWERTY keyboard and transmit to MT, MC, or BOTH. Open S SET to change Device Name, Radio Mode, Auto-Relay, TX Power, or Brightness.',
  bridge:'Verify the region in MT UI. Open Channels → BLE nodes → PIN. Tap or hold the arrows, choose Use PIN and select your MeshCore companion. Check both channels before enabling the bridge.',
  m9aio:'No companion radio needed! Use the 37-key QWERTY: press W to compose and send to MT, MC, or BOTH (Left/Right picks target, Enter sends), S for Settings (Device Name, Mode, Auto-Relay, TX Power, Brightness), or Mute for chimes.',
+ p45aio:'Ensure the rear DIP switch is set to Wireless (ON) with an antenna on the SX1262 module! Use the 800×480 touchscreen + right-hand P4 Command Rail for Touch QWERTY compose, channel/region setup, Auto-Relay, and Wi-Fi 6 Cloud OTA.',
  m9bridge:'Allow ~30s to boot (first boot may update LR1110 firmware). Use Arrows + Enter + Del: press M for MT UI to set your region (hold FM to return), L → BLE nodes to pair MeshCore, or W / Send to compose and transmit directly to MT, MC, or both.',
  deckaio:'No companion or pairing key needed! Press W (or tap SEND) to transmit to MT, MC, or BOTH. Open S SET (tap or trackball) to edit your Device Name, Radio Mode, Auto-Relay, TX Power, or Brightness.',
  deckrx:'Check for Nexus GO. Press M for LongFast or D for adaptive CAD.',
@@ -98,7 +105,7 @@ const fileTypes={
 let board='',goal='',profile=null,group=null,fileName='',backupName='',busy=false,device=null,backup=null,action=null,timer=null,phrase='',last='',nextPair=null;
 const remote=()=>['remote','display'].includes(goal);
 const fileKind=()=>remote()?'remote':['profile','atlas'].includes(goal)?goal:(goal==='deckrx'||['Lab','Nano','Tab'].includes(board))?'group':'';
-const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='l2aio'?'L2aio':goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':goal==='m9aio'?'M9aio':goal==='m9bridge'?'M9':goal==='deckaio'?'DeckAio':goal==='deckrx'?'Deck':board;
+const key=()=>board==='Universal'?device?.key:board==='D1001'?(goal==='demo'?device.key:device.key.replace('D1001-','D1001-command-')):goal==='l2aio'?'L2aio':goal==='remote'?'L2pinRemote':goal==='bridge'?'L2pin':goal==='m9aio'?'M9aio':goal==='m9bridge'?'M9':goal==='p45aio'?'P45aio':goal==='deckaio'?'DeckAio':goal==='deckrx'?'Deck':board;
 const version=()=>goal==='demo'?'0.1.1':board==='D1001'?'0.3.0':images[key()]?.version||boards[board][1];
 const routeName=()=>Object.keys(routes).find(k=>routes[k]===goal)||board||'flasher';
 const offline='<a href="./apps/Mesh-Nexus-L2-Pro-v0.4.3-Offline.zip" download>Offline updater</a>';
@@ -296,7 +303,7 @@ async function start(){
   const target=await assemble(board,device.rev,await firmware(k),profile?{profile}:group,k,device.size);
   update('Reading your device',board==='M9'?'Reading 16 MB backup over CH340 USB-serial. Keep USB connected and this tab in the foreground (about 4–7 minutes at 460800 baud).':'Keep USB connected and this tab open. This can take a few minutes.',['meter']);
   const old=await readAll(device,rate);
-  const isAio=['L2aio','M9aio','DeckAio'].includes(k);
+  const isAio=['L2aio','M9aio','DeckAio','P45aio'].includes(k);
   action=(board==='L2'&&!isAio)?await planL2(old,target,k):plan(board,old,target);
   if(action.mode==='current')return await finish('Already up to date','The selected firmware and pairing match. '+complete[goal],true);
   if(action.mode==='install'&&board==='L2'&&!isAio)action=await fullL2(action,await firmware('L2fs'));

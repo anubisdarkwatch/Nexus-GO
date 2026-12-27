@@ -1,6 +1,6 @@
 import {validateProfile} from './profile.js?v=190';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=199';
+import {boards,images} from './catalog.js?v=1921';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -25,6 +25,10 @@ export function variant(board,chip,rev,size){
   return 'Tanmatsu';
  }
  if(chip==='ESP32-P4'){
+  if(board==='P45'){
+   check(rev>=1&&rev<=199&&size===16*MB,'CrowPanel 5" P4 v1.0/v1.2 requires a 16 MB early ESP32-P4 (pre-v3).');
+   return 'P45aio';
+  }
   if(rev>=1&&rev<=199)return board==='Tab'?'Tab':'D1001-prev3';
   check(board==='D1001'&&rev>=301&&rev<=399,'Unsupported P4 revision. Tab5 requires an early P4.');
   return 'D1001-postv3';
@@ -71,7 +75,7 @@ export async function assemble(board,rev,packed,g,key,size){
  const expected=variant(board,boards[board][2],rev,size);
  key??=expected;
  check(key===expected||(board==='L2'&&['L2aio','L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
-  (board==='M9'&&key==='M9aio')||(board==='Deck'&&key==='DeckAio')||
+  (board==='M9'&&key==='M9aio')||(board==='Deck'&&key==='DeckAio')||(board==='P45'&&key==='P45aio')||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
  const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
@@ -413,7 +417,7 @@ export async function verifyBoot(port,board,timeoutMs=4500){
    if(!chunk||chunk.timeout||chunk.done)break;
    if(chunk.value)text+=dec.decode(chunk.value,{stream:true});
    if(/Guru Meditation|Brownout detector|invalid header|flash read err/i.test(text))break;
-   if(/MESH NEXUS|Meshtastic|THINKNODE M9|L2 PRO|Do TFT init|LR11x0/i.test(text))break;
+   if(/MESH NEXUS|Meshtastic|THINKNODE M9|CROWPANEL P4|L2 PRO|Do TFT init|LR11x0/i.test(text))break;
   }
  }catch{
   return {status:'reenum',lines:[],summary:'USB port re-enumerated on reboot.'};
@@ -424,7 +428,7 @@ export async function verifyBoot(port,board,timeoutMs=4500){
  const lines=text.replace(/\r\n?/g,'\n').split('\n').map(s=>s.trim()).filter(Boolean).slice(-24);
  if(/Guru Meditation|Brownout detector|invalid header|flash read err/i.test(text))
   return {status:'crash',lines,summary:'Boot warning detected in serial log. Capture a sanitized log in Diagnostics.'};
- if(/MESH NEXUS|Meshtastic|THINKNODE M9|L2 PRO|Do TFT init|LR11x0|rst:0x|boot:0x/i.test(text))
+ if(/MESH NEXUS|Meshtastic|THINKNODE M9|CROWPANEL P4|L2 PRO|Do TFT init|LR11x0|rst:0x|boot:0x/i.test(text))
   return {status:'ok',lines,summary:'Boot verified over serial ('+lines.length+' log lines captured).'};
  return {status:'silent',lines,summary:'No serial boot output yet. Press the physical Reset button or toggle the power switch.'};
 }

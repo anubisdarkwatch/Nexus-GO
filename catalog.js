@@ -29,6 +29,19 @@ export const boards={
    "THINKNODE M9"
   ]
  ],
+ "P45": [
+  "CrowPanel 5 P4",
+  "0.8.23-aio",
+  "ESP32-P4",
+  [
+   16
+  ],
+  [
+   "CROWPANEL P4 5",
+   "NEXUS AIO",
+   "800X480 SX1262"
+  ]
+ ],
  "Deck": [
   "T-Deck Plus",
   "0.7.0-dev",
@@ -167,11 +180,11 @@ export const images={
   ]
  },
  "DeckAio": {
-  "sha": "e14de99430caecae6dbae0acea71727a0118935ba81513011ca60d13b745a432",
+  "sha": "164f943b0b781e121c693ef51eed3e2f0c4ffd68d3bc64f0881f839b25d03854",
   "len": 1226400,
   "slots": [],
-  "version": "0.8.22-comm",
-  "appSHA": "35ae8350917fcdc120c6a5282c7c9d45f8f3fedc3d0572a549acd153a50a493e"
+  "version": "0.8.23-comm",
+  "appSHA": "d38e2029064dfa97618a6771c6004f8ee5c98ddf59fdcf9d34a6d92e11df4333"
  },
  "Lab": {
   "sha": "b30a141df4f2a992223eb4bf74726b4d235f928db44d83ddc7ee90fa72f82030",
@@ -258,18 +271,25 @@ export const images={
   "appSHA": "7466c350f9cc7b0a5717bfc8b00f76a272ca5ee20049edabcba7818cbd13168c"
  },
  "M9aio": {
-  "sha": "c986ba33b8ee296a1a54bdcde5ec2cae30ac6a44f55516f488d8ec4d5d377cef",
-  "len": 1236480,
+  "sha": "d5d7173d79d6286d186531222387241ddaf336f73cd2ba44f90596836e0752c7",
+  "len": 1236496,
   "slots": [],
-  "version": "0.8.22-aio",
-  "appSHA": "88cc17a311bd3065f71de7072326a0b04851ca54b0942dd5d652397f726ebce3"
+  "version": "0.8.23-aio",
+  "appSHA": "9acb651410f4d28b80537652e32c823d25eb8ead1f80e666481cc8e57931a553"
  },
  "L2aio": {
-  "sha": "8c97ea33e58efc6438fc62487c0b8376f4f5d684d323f4a8dc37b5d5c32fbd92",
-  "len": 1227936,
+  "sha": "5d3b3c02e1dc64f13442ead326ebb957d84257d1ca438fab6e6b579b6d7e69e6",
+  "len": 1227952,
   "slots": [],
-  "version": "0.8.22-aio",
-  "appSHA": "e89094ee8630fa119ba7489973f7eb488e7f5d1887cae5a8cecb76c89a6bf0d0"
+  "version": "0.8.23-aio",
+  "appSHA": "d8cd2b24032ac9c656a40a267aa0c7138769405ea0400f27af55e20410e35325"
+ },
+ "P45aio": {
+  "sha": "ff6a31823fc7b2f006f47928d1b6c5b1eee9713af68a19351bd9f00665b54508",
+  "len": 1314736,
+  "slots": [],
+  "version": "0.8.23-aio",
+  "appSHA": "de18e9b080de5877644f89eb66db6456ca91402bf90917adf11f3b3c5749d80e"
  },
  "M9fs": {
   "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",

@@ -21,7 +21,7 @@ function analyzeBoot(raw) {
   } else if (/LR1110.*updating|updateFirmware/i.test(raw)) {
     badge.classList.add('warn');
     badge.textContent = 'LR1110 radio update in progress';
-  } else if (/MESH NEXUS|Meshtastic|THINKNODE M9|L2 PRO|Do TFT init|LR11x0/i.test(raw)) {
+  } else if (/MESH NEXUS|Meshtastic|THINKNODE M9|CROWPANEL P4|L2 PRO|Do TFT init|LR11x0/i.test(raw)) {
     badge.classList.add('ok');
     badge.textContent = 'Firmware boot detected';
   } else if (/rst:0x|boot:0x|ESP-ROM/i.test(raw)) {
