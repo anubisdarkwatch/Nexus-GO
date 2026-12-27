@@ -210,7 +210,7 @@ static void cloudBackToAp() {
 
 static bool startApPortal() {
   otaCrumb(9);
-  if (!(WiFi.getMode() & WIFI_MODE_AP)) {
+  if (WiFi.getMode() != WIFI_AP && WiFi.getMode() != WIFI_AP_STA) {
     WiFi.mode(WIFI_AP);
     delay(80);
     if (!WiFi.softAP(g_ota.ssid, g_ota.pass)) {

@@ -1,5 +1,5 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.22
-// Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro (NV3031B)
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.23
+// Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
 // Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
 
@@ -11,19 +11,29 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.22-aio";
+  static constexpr const char* FW_VER        = "0.8.23-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
   static constexpr const char* BOARD_PREFIX  = "M9";
   static constexpr const char* RADIO_LABEL   = "LR1110";
 #elif defined(NEXUS_BOARD_L2)
+  #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.22-aio";
+  static constexpr const char* FW_VER        = "0.8.23-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
   static constexpr const char* BOARD_PREFIX  = "L2PRO";
+  static constexpr const char* RADIO_LABEL   = "SX1262";
+#elif defined(NEXUS_BOARD_P45)
+  #define NEXUS_HAS_TOUCH_VK 1
+  #include "board_crowpanel_p4.h"
+  static constexpr const char* FW_VER        = "0.8.23-aio";
+  static constexpr const char* BOARD_OTA_KEY = "P45aio";
+  static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
+  static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
+  static constexpr const char* BOARD_PREFIX  = "P45";
   static constexpr const char* RADIO_LABEL   = "SX1262";
 #else
   #ifndef NEXUS_BOARD_TDECK
@@ -31,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.22-comm";
+  static constexpr const char* FW_VER        = "0.8.23-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -79,12 +89,20 @@ static constexpr uint16_t C_MUTED   = 0x7BEF; // #787c78 muted steel
 static LGFX_Board tft;
 static LGFX_Sprite spr(&tft);
 static bool g_hasSprite = false;
+#if defined(NEXUS_BOARD_P45)
+static LGFX_Sprite g_p45SideSpr(&tft);
+static bool g_hasSideSprite = false;
+#endif
 
 #if defined(NEXUS_BOARD_M9)
 static Module loraMod(M9_LORA_CS, M9_LORA_DIO1, M9_LORA_RST, M9_LORA_BUSY, SPI);
 static LR1110 radio(&loraMod);
 #elif defined(NEXUS_BOARD_L2)
 static Module loraMod(L2_LORA_CS, L2_LORA_DIO1, L2_LORA_RST, L2_LORA_BUSY, SPI);
+static SX1262 radio(&loraMod);
+#elif defined(NEXUS_BOARD_P45)
+static P45RadioHal g_p45Hal;
+static Module loraMod(&g_p45Hal, P45_LORA_CS, P45_LORA_DIO1, P45_LORA_RST, P45_LORA_BUSY);
 static SX1262 radio(&loraMod);
 #else
 static Module loraMod(TDECK_LORA_CS, TDECK_LORA_DIO1, TDECK_LORA_RST, TDECK_LORA_BUSY, SPI);
@@ -98,6 +116,8 @@ static const char* const g_flasherSignature __attribute__((used)) =
   "THINKNODE M9 NEXUS AIO [NEXUS MT] [NEXUS MC] MeshCore v%u BLE pairing";
 #elif defined(NEXUS_BOARD_L2)
   "L2 PRO NEXUS AIO [NEXUS MT] [NEXUS MC] MeshCore v%u BLE pairing";
+#elif defined(NEXUS_BOARD_P45)
+  "CROWPANEL P4 5 NEXUS AIO 800X480 SX1262";
 #else
   "T-Deck Plus ADAPTIVE CAD RX ONLY NEXUS COMM";
 #endif
@@ -451,6 +471,8 @@ static float readBatteryVolts() {
   return (mv * 2.0f) / 1000.0f;
 #elif defined(NEXUS_BOARD_L2)
   return l2ReadBatteryVolts();
+#elif defined(NEXUS_BOARD_P45)
+  return p45ReadBatteryVolts();
 #else
   uint32_t mv = analogReadMilliVolts(TDECK_BAT_ADC);
   return (mv * 2.0f) / 1000.0f;
@@ -560,7 +582,21 @@ static void initTouchGT911() {
 static bool pollTouch(int& tx, int& ty) {
   uint32_t now = millis();
   if (now < g_bootGraceUntilMs) return false;
-#if defined(NEXUS_BOARD_L2)
+#if defined(NEXUS_BOARD_P45)
+  int rx = 0, ry = 0;
+  bool pressed = p45PollTouchRaw(rx, ry);
+  if (!pressed) {
+    if (g_touchDown && (now - g_touchUpMs) >= 60u) g_touchDown = false;
+    return false;
+  }
+  g_touchUpMs = now;
+  if (g_touchDown || (now - g_lastTouchMs) < 140u) return false;
+  g_touchDown = true;
+  g_lastTouchMs = now;
+  tx = rx;
+  ty = ry;
+  return true;
+#elif defined(NEXUS_BOARD_L2)
   uint16_t lx = 0, ly = 0;
   bool pressed = tft.getTouch(&lx, &ly);
   if (!pressed) {
@@ -1480,7 +1516,11 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
 static void showSplash(float t, const char* statusText) {
   if (g_hasSprite) {
     drawSplashFrame(spr, t, statusText);
+#if defined(NEXUS_BOARD_P45)
+    p45PresentSplash(spr);
+#else
     spr.pushSprite(0, 0);
+#endif
   } else {
     drawSplashFrame(tft, t, statusText);
   }
@@ -1703,8 +1743,8 @@ static void drawCompose(GFX& g) {
                       : (g_editMode == EDIT_MT_KEY)   ? "MT PSK KEY (Base64 / 32 or 64 Hex)"
                       : (g_editMode == EDIT_FREQ)     ? "ENTER FREQ MHz  (e.g. 910.525)"
                       :                                 "MC #CHANNEL or 16B KEY (Hex/Base64)";
-#if defined(NEXUS_BOARD_L2)
-  // L2 Pro Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
+#if defined(NEXUS_HAS_TOUCH_VK)
+  // Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
   if (isMsg) {
     char t0[16], t1[16];
     snprintf(t0, sizeof(t0), "MT:%u", unsigned(g_mtChIdx));
@@ -2516,10 +2556,94 @@ static void renderScene(GFX& g) {
   drawBottomTabs(g);
 }
 
+#if defined(NEXUS_BOARD_P45)
+static void drawP45Sidebar(LGFX_Sprite& s) {
+  s.fillScreen(0x0410);
+  drawGradRect(s, 0, 0, P45_SIDE_W, 88, 22, 4, 10, 3, 2, 5);
+  s.drawFastVLine(0, 0, P45_LCD_H, C_RED);
+  s.drawFastVLine(1, 0, P45_LCD_H, C_RED_DK);
+
+  s.setFont(&fonts::DejaVu9);
+  s.setTextColor(C_SOFT);
+  s.drawCenterString("P4 COMMAND DECK", 80, 7);
+  s.setFont(&fonts::DejaVu12);
+  s.setTextColor(C_CYAN);
+  s.drawCenterString("5\" IPS 800x480", 80, 22);
+
+  // Rear Wireless DIP switch + Battery status pill
+  bool swOk = p45IsWirelessSwitchOn();
+  uint16_t swBg = swOk ? (g_radioReady ? C_MT_DK : C_CARD2) : C_RED_DK;
+  uint16_t swBr = swOk ? (g_radioReady ? C_MT : C_GOLD) : C_RED;
+  s.fillRoundRect(8, 44, 144, 18, 5, swBg);
+  s.drawRoundRect(8, 44, 144, 18, 5, swBr);
+  s.setFont(&fonts::DejaVu9);
+  s.setTextColor(swOk ? (g_radioReady ? C_MT : C_GOLD) : C_TEXT);
+  s.drawCenterString(swOk ? (g_radioReady ? "DIP: SX1262 LIVE" : "DIP OK · NO RADIO")
+                          : "FLIP DIP -> LORA!", 80, 49);
+
+  P45BatStatus bs = p45ReadBatteryStatus();
+  char pwr[28];
+  if (bs.usbOnly) snprintf(pwr, sizeof(pwr), "USB-C POWER · 32M PSRAM");
+  else snprintf(pwr, sizeof(pwr), "BAT %.2fV (%u%%)%s", bs.volts, unsigned(bs.pct), bs.state == 1 ? " +" : "");
+  s.setTextColor(C_GOLD);
+  s.drawCenterString(pwr, 80, 69);
+  s.drawFastHLine(2, 88, P45_SIDE_W - 2, C_RED);
+
+  // Live Dual-Mesh Mini Monitor (always visible across all screens)
+  for (int i = 0; i < 2; ++i) {
+    int y = 94 + i * 44;
+    uint16_t col = (i == 0) ? C_MT : C_MC;
+    s.fillRoundRect(8, y, 144, 40, 6, i == 0 ? C_MT_DK : C_MC_DK);
+    s.drawRoundRect(8, y, 144, 40, 6, col);
+    s.setFont(&fonts::DejaVu9);
+    s.setTextColor(col);
+    s.drawString(i == 0 ? "MESHTASTIC" : "MESHCORE", 15, y + 5);
+    char fr[14];
+    snprintf(fr, sizeof(fr), "%.3f", PROFILES[i].freqMhz);
+    s.setTextColor(C_SOFT);
+    s.drawRightString(fr, 145, y + 5);
+    char cnt[28];
+    snprintf(cnt, sizeof(cnt), "RX %lu  TX %lu  OK %lu",
+             (unsigned long)g_rxCount[i], (unsigned long)g_txCount[i], (unsigned long)g_okCount[i]);
+    s.setTextColor(C_TEXT);
+    s.drawString(cnt, 15, y + 22);
+  }
+
+  // Thumb Touch D-Pad & Action Deck (y = 186..474)
+  struct SideBtn { int x, y, w, h; const char* lbl; uint16_t bg; uint16_t br; uint16_t fg; };
+  const bool inCompose = (g_screen == SCR_COMPOSE);
+  const SideBtn btns[8] = {
+    {  8, 188,  70, 52, "UP",                      C_CARD2, C_CYAN, C_TEXT },
+    { 82, 188,  70, 52, "DOWN",                    C_CARD2, C_CYAN, C_TEXT },
+    {  8, 246,  70, 52, "LEFT",                    C_CARD2, C_SOFT, C_SOFT },
+    { 82, 246,  70, 52, "RIGHT",                   C_CARD2, C_SOFT, C_SOFT },
+    {  8, 304,  70, 52, inCompose ? "SEND" : "ENTER", C_MT_DK, C_MT, C_MT },
+    { 82, 304,  70, 52, "BACK",                    C_RED_DK, C_RED, C_TEXT },
+    {  8, 362, 144, 50, g_relayEnabled ? "AUTO-RELAY: ON" : "AUTO-RELAY: OFF",
+                        g_relayEnabled ? C_MT_DK : C_CARD, g_relayEnabled ? C_MT : C_GOLD,
+                        g_relayEnabled ? C_MT : C_GOLD },
+    {  8, 418, 144, 52, "QUICK COMPOSE",           C_MAGENTA, C_RED_HI, C_TEXT },
+  };
+  s.setFont(&fonts::DejaVu12);
+  for (int i = 0; i < 8; ++i) {
+    const auto& b = btns[i];
+    s.fillRoundRect(b.x, b.y, b.w, b.h, 7, b.bg);
+    s.drawRoundRect(b.x, b.y, b.w, b.h, 7, b.br);
+    s.setTextColor(b.fg);
+    s.drawCenterString(b.lbl, b.x + b.w / 2, b.y + (b.h - 12) / 2);
+  }
+}
+#endif
+
 static void renderUi() {
   if (g_hasSprite) {
     renderScene(spr);
+#if defined(NEXUS_BOARD_P45)
+    if (g_hasSideSprite) drawP45Sidebar(g_p45SideSpr);
+    p45PresentFrame(spr, g_hasSideSprite ? &g_p45SideSpr : nullptr);
+#else
     spr.pushSprite(0, 0);
+#endif
   } else {
     renderScene(tft);
   }
@@ -2607,12 +2731,14 @@ static void enterOtaMode() {
   snprintf(suf, sizeof(suf), "%04X", unsigned(g_nodeId & 0xFFFFu));
   g_screen = SCR_OTA;
   otaCrumb(10);
-  // Free the 150 KB full-screen frame buffer so Wi-Fi + two TLS handshakes have
-  // enough contiguous heap (the OTA screen draws directly to the panel instead).
+#if !defined(NEXUS_BOARD_P45)
+  // Free the 150 KB full-screen frame buffer on ESP32-S3 so Wi-Fi + two TLS handshakes
+  // have enough contiguous internal heap (ESP32-P4 has 32 MB PSRAM + 768 KB SRAM).
   if (g_hasSprite) {
     spr.deleteSprite();
     g_hasSprite = false;
   }
+#endif
   startOtaServer(suf, BOARD_OTA_KEY, FW_VER, g_wifiSsid, g_wifiPass, renderUi, saveWifiCreds);
   g_dirty = true;
 }
@@ -3073,7 +3199,7 @@ static void handleTouchAt(int x, int y) {
   }
   if (g_screen == SCR_COMPOSE) {
     bool isMsg = (g_editMode == EDIT_MSG);
-#if defined(NEXUS_BOARD_L2)
+#if defined(NEXUS_HAS_TOUCH_VK)
     // Target pills + Channel picker + Quick PING (y = 63..84)
     if (isMsg && y >= 63 && y <= 84) {
       if (x < 180) {
@@ -3679,12 +3805,72 @@ static void pollSerial() {
   }
 }
 
+#if defined(NEXUS_BOARD_P45)
+static void handleNavEvent(uint8_t ev);
+static void handleKey(char c);
+
+static void handleP45Touch(int rx, int ry) {
+  if (wakeGate()) return;
+  if (rx < P45_MAIN_W) {
+    handleTouchAt(constrain(rx / 2, 0, 319), constrain(ry / 2, 0, 239));
+    return;
+  }
+  int sx = rx - P45_MAIN_W;
+  // Tapping the DIP/radio pill retries SX1262 init immediately if user just flipped the switch
+  if (ry >= 40 && ry <= 88) {
+    g_dirty = true;
+    return;
+  }
+  if (ry >= 94 && ry < 136)  { openChannels(0); return; }
+  if (ry >= 138 && ry < 182) { openChannels(1); return; }
+  if (ry >= 188 && ry < 242) { handleNavEvent(sx < 78 ? 1 : 2); return; } // UP / DOWN
+  if (ry >= 246 && ry < 300) { handleNavEvent(sx < 78 ? 3 : 4); return; } // LEFT / RIGHT
+  if (ry >= 304 && ry < 358) {
+    if (sx < 78) {
+      if (g_screen == SCR_COMPOSE) submitCompose();
+      else handleNavEvent(5); // ENTER
+    } else {
+      handleNavEvent(7); // BACK / CANCEL
+    }
+    return;
+  }
+  if (ry >= 362 && ry < 414) {
+    if (g_screen != SCR_OTA) handleKey('b'); // Toggle Auto-Relay
+    return;
+  }
+  if (ry >= 418 && ry < 474) {
+    if (g_screen != SCR_OTA) openCompose(false);
+    return;
+  }
+}
+
+static bool p45TryInitRadio() {
+  if (!p45IsWirelessSwitchOn()) return false;
+  int16_t st = radio.begin(
+      PROFILES[0].freqMhz, PROFILES[0].bwKhz, PROFILES[0].sf,
+      PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, P45_LORA_TCXO);
+  if (st == RADIOLIB_ERR_NONE) {
+    radio.setDio2AsRfSwitch(true);
+    radio.setRxBoostedGainMode(true);
+    radio.setDio1Action(onDio1);
+    g_radioReady = true;
+    g_tunedProfile = 0;
+    enterListenMode();
+    return true;
+  }
+  Serial.printf("CrowPanel P4 SX1262 init failed: %d\n", st);
+  return false;
+}
+#endif
+
 // ---------- Setup & Main Loop ----------
 void setup() {
 #if defined(NEXUS_BOARD_M9)
   m9BoardEarlyInit();
 #elif defined(NEXUS_BOARD_L2)
   l2BoardEarlyInit();
+#elif defined(NEXUS_BOARD_P45)
+  p45BoardEarlyInit();
 #else
   pinMode(TDECK_POWERON, OUTPUT);
   digitalWrite(TDECK_POWERON, HIGH);
@@ -3738,6 +3924,8 @@ void setup() {
   SPI.begin(M9_SPI_SCK, M9_SPI_MISO, M9_SPI_MOSI);
 #elif defined(NEXUS_BOARD_L2)
   SPI.begin(L2_LORA_SCK, L2_LORA_MISO, L2_LORA_MOSI);
+#elif defined(NEXUS_BOARD_P45)
+  // P45RadioHal manages SPI2_HOST on GPIO 26/47/48 directly
 #else
   Wire.begin(TDECK_I2C_SDA, TDECK_I2C_SCL, 100000);
   initTouchGT911();
@@ -3747,17 +3935,21 @@ void setup() {
   tft.init();
 #if defined(NEXUS_BOARD_M9)
   tft.setRotation(3);
-#elif defined(NEXUS_BOARD_L2)
-  tft.setRotation(0); // NV3031B offset_rotation=1 makes rotation 0 landscape 320x240
+#elif defined(NEXUS_BOARD_L2) || defined(NEXUS_BOARD_P45)
+  tft.setRotation(0);
 #else
   tft.setRotation(1);
 #endif
-  applyBrightness();
   tft.fillScreen(C_BG);
 
   // Full-screen 320x240 zero-flicker sprite buffer
   spr.setColorDepth(16);
   g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+#if defined(NEXUS_BOARD_P45)
+  g_p45SideSpr.setColorDepth(16);
+  g_hasSideSprite = (g_p45SideSpr.createSprite(P45_SIDE_W, P45_LCD_H) != nullptr);
+#endif
+  applyBrightness();
 
   // Exact Web UI Anubis Darkwatch intro animation while initializing LoRa radio
   uint32_t splashT0 = millis();
@@ -3780,6 +3972,17 @@ void setup() {
     g_radioReady = false;
     Serial.printf("LR1110 init failed: %d\n", st);
     runSplashPhase(splashT0, 1450, "RADIO STANDBY (CHECK ANTENNA)");
+  }
+#elif defined(NEXUS_BOARD_P45)
+  if (!p45IsWirelessSwitchOn()) {
+    g_radioReady = false;
+    Serial.println("CrowPanel P4 rear DIP switch is set to UART1 - flip to Wireless for SX1262");
+    runSplashPhase(splashT0, 1450, "FLIP REAR DIP SWITCH -> WIRELESS");
+  } else if (p45TryInitRadio()) {
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT + MC)");
+  } else {
+    g_radioReady = false;
+    runSplashPhase(splashT0, 1450, "CHECK SX1262 MODULE & ANTENNA");
   }
 #elif defined(NEXUS_BOARD_L2)
   int16_t st = radio.begin(
@@ -3844,6 +4047,11 @@ void setup() {
     showToast("M9 Keypad not detected!", 4000);
   }
 #endif
+#if defined(NEXUS_BOARD_P45)
+  if (!p45IsWirelessSwitchOn()) {
+    showToast("Flip rear DIP switch to Wireless!", 8000);
+  }
+#endif
   {
     // Report unexpected resets so crashes / watchdogs / brownouts are visible on-device
     esp_reset_reason_t rr = esp_reset_reason();
@@ -3875,7 +4083,25 @@ void loop() {
   pollTrackball();
 
   int tx = 0, ty = 0;
-  if (pollTouch(tx, ty)) handleTouchAt(tx, ty);
+  if (pollTouch(tx, ty)) {
+#if defined(NEXUS_BOARD_P45)
+    handleP45Touch(tx, ty);
+#else
+    handleTouchAt(tx, ty);
+#endif
+  }
+
+#if defined(NEXUS_BOARD_P45)
+  // Auto-bringup SX1262 live if user flips the rear DIP switch to Wireless after boot
+  static uint32_t s_lastP45RadioProbeMs = 0;
+  if (!g_radioReady && g_screen != SCR_OTA && (millis() - s_lastP45RadioProbeMs) >= 2000u) {
+    s_lastP45RadioProbeMs = millis();
+    if (p45IsWirelessSwitchOn() && p45TryInitRadio()) {
+      showToast("SX1262 online · EDF CAD active!");
+      g_dirty = true;
+    }
+  }
+#endif
 
   uint8_t rawKey = pollKeyboardRaw();
   if (rawKey) handleRawKey(rawKey);
