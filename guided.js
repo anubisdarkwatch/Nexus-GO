@@ -52,19 +52,19 @@ const options={
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','Meshtastic 2.8 Ready (LongTurbo/MediumTurbo/Lite/Narrow + auto CH0 sync), 8 regions, Custom RF, 4 ch/side, Cloud OTA, Touch QWERTY.','v0.8.24-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, Cloud OTA, Touch QWERTY.','v0.8.25-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','Meshtastic 2.8 Ready (LongTurbo/MediumTurbo/Lite/Narrow + auto CH0 sync), 8 regions, Custom RF, 4 ch/side, Cloud OTA, 37-key QWERTY.','v0.8.24-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt + Audio, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, Cloud OTA, 37-key QWERTY.','v0.8.25-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
  P45:[
-  ['p45aio','All-in-One 800×480 Command Deck (MT + MC)','2× crisp Dual-Mesh UI + P4 Command Rail, Meshtastic 2.8 Ready (LongTurbo/Lite/Narrow), 8 regions, Custom RF, Touch QWERTY, C6 Wi-Fi 6 Cloud OTA.','v0.8.24-aio']
+  ['p45aio','All-in-One 800×480 Command Deck (MT + MC)','P4 SPI/Cache Stability Fix + RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G Wi-Fi 6 Spectrum), Meshtastic 2.8 Ready, Touch QWERTY, Cloud OTA.','v0.8.25-aio']
  ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','Meshtastic 2.8 Ready (LongTurbo/MediumTurbo/Lite/Narrow + auto CH0 sync), 8 regions, Custom RF, 4 ch/side, ACK/echo, 1-click GitHub Cloud OTA.','v0.8.24-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, 4 ch/side, ACK/echo, Cloud OTA.','v0.8.25-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
