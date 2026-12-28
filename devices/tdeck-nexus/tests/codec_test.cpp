@@ -5,6 +5,7 @@
 
 #include "../include/mesh_codec.h"
 #include "../include/radio_regions.h"
+#include "../include/rf_tools.h"
 
 using namespace nexus::codec;
 
@@ -209,6 +210,62 @@ int main() {
   assert(mtDecodeFrame(sigFrame, 16 + sp, sigWrongCh, MT_DEFAULT_PSK, "LongFast") && !sigWrongCh.decrypted);
   assert(mtDecodeFrame(sigFrame, 16 + sp, sigOut, MT_DEFAULT_PSK, "LongTurbo") && sigOut.decrypted);
   assert(sigOut.portnum == 1 && sigOut.src == 0x2828BEEFu && std::string(sigOut.text) == msg28);
+
+  // 12. RF Suite: SpectrumWaterfall + 256-pt Complex I/Q FFT (ESP-SDR IQ10) + Foxhunt 0-Hop Tracker
+  nexus::rf::SpectrumWaterfall wf;
+  wf.reset(902.0f, 928.0f, -122.0f, -42.0f);
+  int ltBin = wf.freqToBin(908.750f);
+  int mcBin = wf.freqToBin(910.525f);
+  assert(ltBin >= 18 && ltBin <= 21);
+  assert(mcBin > ltBin);
+  int8_t sweep[nexus::rf::SPEC_BINS];
+  for (int i = 0; i < nexus::rf::SPEC_BINS; ++i) sweep[i] = -114;
+  sweep[ltBin] = -52;
+  wf.pushSweep(sweep);
+  assert(wf.sweeps == 1 && wf.peakBin == uint8_t(ltBin) && wf.peakDbm[ltBin] == -52);
+  assert(wf.rowByAge(0)[ltBin] > 200 && wf.rowByAge(0)[0] < 40);
+
+  // Synthetic ESP-SDR 16 MS/s IQ10 capture with strong DC offset + complex tone at +4.0 MHz (+64/256 Fs)
+  uint32_t iqWords[nexus::rf::FFT_N];
+  for (int n = 0; n < nexus::rf::FFT_N; ++n) {
+    float phase = 2.0f * 3.1415926535f * 64.0f * float(n) / float(nexus::rf::FFT_N);
+    int iv = 120 + int(lroundf(280.0f * cosf(phase))); // +120 DC offset should be removed
+    int qv = -90 + int(lroundf(280.0f * sinf(phase)));
+    uint32_t i10 = uint32_t(iv) & 0x3FFu;
+    uint32_t q10 = uint32_t(qv) & 0x3FFu;
+    iqWords[n] = i10 | (q10 << 10);
+  }
+  int8_t fftBins[nexus::rf::SPEC_BINS];
+  nexus::rf::iqWordsToSpectrum76(iqWords, fftBins);
+  int maxB = 0;
+  for (int b = 1; b < nexus::rf::SPEC_BINS; ++b) {
+    if (fftBins[b] > fftBins[maxB]) maxB = b;
+  }
+  // +Fs/4 lands at ~3/4 across FFT-shifted [-Fs/2..+Fs/2) -> bin ~57 (+/-1), and DC bin ~38 stays quiet
+  assert(maxB >= 55 && maxB <= 59);
+  assert(fftBins[maxB] - fftBins[nexus::rf::SPEC_BINS / 2] >= 25);
+
+  // LoRa Foxhunt tracker: 0-hop direct filter ignores repeater echoes, detects WARMER & COLDER
+  nexus::rf::FoxhuntTracker fox;
+  fox.reset(0, "!1d77d9f7");
+  // Multi-hop repeater echo from target must be ignored when directOnly=true
+  assert(!fox.onPacket(0, "!1d77d9f7", 2, -48.0f, 9.0f, 1000u));
+  assert(!fox.hasSignal && fox.relayIgnored == 1);
+  // Wrong sender ignored
+  assert(!fox.onPacket(0, "!deadbeef", 0, -55.0f, 7.0f, 1100u));
+  // First 0-hop direct packet locks baseline
+  assert(fox.onPacket(0, "!1d77d9f7", 0, -92.0f, -1.5f, 1200u));
+  assert(fox.hasSignal && fox.trend == nexus::rf::FOX_WAIT);
+  // Walking closer (-92 -> -78 dBm) triggers WARMER & updates BEST
+  assert(fox.onPacket(0, "!1d77d9f7", 0, -78.0f, 6.5f, 2000u));
+  assert(fox.trend == nexus::rf::FOX_WARMER && fox.bestRssi > -88.0f);
+  assert(std::string(nexus::rf::loraSnrVerdict(fox.lastSnr)) == "CLEAN LOS");
+  // Walking away (-78 -> -108 dBm) triggers COLDER while preserving BEST peak
+  float savedBest = fox.bestRssi;
+  assert(fox.onPacket(0, "!1d77d9f7", 0, -108.0f, -6.0f, 3000u));
+  assert(fox.trend == nexus::rf::FOX_COLDER && fox.bestRssi == savedBest);
+  fox.tickTimeout(40000u);
+  assert(fox.trend == nexus::rf::FOX_LOST);
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore

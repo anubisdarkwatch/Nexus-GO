@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.24
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.25
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Multi-Region + Meshtastic 2.8 Presets (LongTurbo/MediumTurbo/Lite/Narrow) + Custom RF Tuning, EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
+// Meshtastic 2.8 Ready + RF Suite (Sub-GHz Mesh Waterfall, LoRa Foxhunt Signal Tracker, 2.4G ESP-SDR Waterfall), Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.24-aio";
+  static constexpr const char* FW_VER        = "0.8.25-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.24-aio";
+  static constexpr const char* FW_VER        = "0.8.25-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.24-aio";
+  static constexpr const char* FW_VER        = "0.8.25-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.24-comm";
+  static constexpr const char* FW_VER        = "0.8.25-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -54,6 +54,8 @@
 #include "lora_phy.h"
 #include "rx_scheduler.h"
 #include "radio_regions.h"
+#include "rf_tools.h"
+#include "esp_sdr_s3.h"
 #include "ota_server.h"
 
 using namespace nexus;
@@ -61,9 +63,9 @@ using namespace nexus::codec;
 using namespace nexus::regions;
 using namespace nexus::ota;
 
-// TLS handshakes (mbedtls) run on the Arduino loop task. The default 8 KB stack can
-// overflow during Cloud OTA (handshake + UI redraws) and reboot the device.
-SET_LOOP_TASK_STACK_SIZE(16 * 1024);
+// TLS handshakes (mbedtls) + 256-pt FFT run on the Arduino loop task.
+// 24 KB stack prevents overflow across ESP32-S3 Xtensa and ESP32-P4 RISC-V.
+SET_LOOP_TASK_STACK_SIZE(24 * 1024);
 
 // ---------- Rich Anubis Darkwatch Palette (RGB565, tuned for T-Deck ST7789V) ----------
 static constexpr uint16_t C_BG      = 0x0000; // pure pitch black
@@ -164,9 +166,37 @@ static RadioProfile PROFILES[2] = {
 
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
-enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8, SCR_MSG = 9 };
+enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8, SCR_MSG = 9, SCR_RF = 10 };
 enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
+
+// ---------- RF Suite State (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR) ----------
+static rf::RfToolTab g_rfTab = rf::RF_TAB_SUBGHZ;
+static rf::SpectrumWaterfall g_rfWf;
+static rf::FoxhuntTracker g_foxhunt;
+static uint8_t g_subSpanIdx = 0;      // 0=Full Region, 1=Mesh Dual Zoom, 2=MT Narrow Zoom
+static uint8_t g_sdrPresetIdx = 1;    // 2437 MHz default
+static uint16_t g_sdrCenterMhz = 2437;
+static bool g_rfPaused = false;
+static bool g_sdrUsedWifi = false;
+static uint8_t g_subSweepCursor = 0;
+static int8_t g_subSweepBuf[rf::SPEC_BINS] = {0};
+static bool g_subRadioPrepped = false;
+static uint32_t g_lastSdrCaptureMs = 0;
+
+static constexpr uint8_t SDR24_PRESET_COUNT = 7;
+static constexpr uint16_t SDR24_PRESET_MHZ[SDR24_PRESET_COUNT] = {
+  2412, // Wi-Fi Ch 1
+  2437, // Wi-Fi Ch 6 / ISM Mid
+  2462, // Wi-Fi Ch 11
+  2440, // BLE / ELRS 2.4G Mid
+  2480, // BLE Adv Ch 39
+  2140, // 2.1 GHz AWS/LTE Downlink (6/5 LO divider)
+  1960, // 1.9 GHz PCS Downlink (6/5 LO divider)
+};
+static constexpr const char* SDR24_PRESET_LBL[SDR24_PRESET_COUNT] = {
+  "WiFi Ch1", "WiFi Ch6", "WiFi Ch11", "ELRS/BLE", "BLE Adv", "2.1G DL", "1.9G DL"
+};
 
 // Region & Modem Preset State (persisted to NVS)
 static uint8_t g_regionIdx = 0;       // 0=US, 1=EU_868, 2=UK_868, 3=ANZ, 4=NZ_865, 5=EU_433, 6=EU_866, 7=EU_N_868
@@ -1109,6 +1139,180 @@ static void retryLatestUnconfirmed() {
   showToast("No unconfirmed TX to retry");
 }
 
+// ---------- RF Suite Lifecycle & Non-Blocking Sweep Engine ----------
+static void calcSubGhzSpan(float& outStart, float& outEnd) {
+  const auto& r = REGIONS[g_regionIdx % REGION_COUNT];
+  if (g_subSpanIdx == 0) {
+    float span = r.freqEndMhz - r.freqStartMhz;
+    if (span < 1.2f) {
+      float mid = 0.5f * (r.freqStartMhz + r.freqEndMhz);
+      outStart = clampRfFreq(mid - 1.0f);
+      outEnd   = clampRfFreq(mid + 1.0f);
+    } else {
+      outStart = r.freqStartMhz;
+      outEnd   = r.freqEndMhz;
+    }
+  } else if (g_subSpanIdx == 1) {
+    float lo = min(PROFILES[0].freqMhz, PROFILES[1].freqMhz);
+    float hi = max(PROFILES[0].freqMhz, PROFILES[1].freqMhz);
+    float pad = max(1.0f, (hi - lo) * 0.35f);
+    if ((hi - lo) > 20.0f) {
+      outStart = clampRfFreq(PROFILES[0].freqMhz - 3.0f);
+      outEnd   = clampRfFreq(PROFILES[0].freqMhz + 3.0f);
+    } else {
+      outStart = clampRfFreq(lo - pad);
+      outEnd   = clampRfFreq(hi + pad);
+    }
+  } else {
+    outStart = clampRfFreq(PROFILES[0].freqMhz - 1.2f);
+    outEnd   = clampRfFreq(PROFILES[0].freqMhz + 1.2f);
+  }
+  if (outEnd <= outStart + 0.2f) outEnd = outStart + 1.0f;
+}
+
+static void stopRfSweepHardware(bool resumeMeshRx = true) {
+  espsdr::stop();
+  g_subRadioPrepped = false;
+  g_subSweepCursor = 0;
+  if (resumeMeshRx && g_radioReady) {
+    g_tunedProfile = -1;
+    enterListenMode();
+  }
+}
+
+static void configureRfTab(rf::RfToolTab tab) {
+  stopRfSweepHardware(tab == rf::RF_TAB_FOXHUNT);
+  g_rfTab = tab;
+  g_rfPaused = false;
+  if (tab == rf::RF_TAB_SUBGHZ) {
+    float f0 = 902.0f, f1 = 928.0f;
+    calcSubGhzSpan(f0, f1);
+    g_rfWf.reset(f0, f1, -124.0f, -44.0f);
+  } else if (tab == rf::RF_TAB_SDR24) {
+#if !defined(NEXUS_BOARD_P45)
+    // On ESP32-S3 without PSRAM enabled, free the 150 KB full-screen sprite before
+    // starting Wi-Fi / ESP-SDR so internal DRAM keeps >180 KB free and never starves.
+    if (g_hasSprite && ESP.getFreeHeap() < 76000u) {
+      spr.deleteSprite();
+      g_hasSprite = false;
+      tft.fillScreen(C_BG);
+    }
+#endif
+    if (g_radioReady) radio.standby();
+    g_sdrUsedWifi = true;
+    if (espsdr::hasRawIqSdr()) {
+      g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+    } else {
+      g_rfWf.reset(2400.0f, 2485.0f, -114.0f, -28.0f);
+    }
+    espsdr::start();
+  }
+  g_dirty = true;
+}
+
+static void openRfSuite(rf::RfToolTab tab = rf::RF_TAB_SUBGHZ) {
+  g_screen = SCR_RF;
+  configureRfTab(tab);
+}
+
+static void leaveRfSuite(Screen nextScr) {
+  stopRfSweepHardware(false);
+#if !defined(NEXUS_BOARD_P45)
+  if (g_sdrUsedWifi && !g_hasSprite) {
+    g_sdrUsedWifi = false;
+    g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+    if (!g_hasSprite) {
+      // Heap fragmented by ESP32-S3 Wi-Fi buffers: clean warm restart preserves .noinit Inbox
+      tft.fillScreen(C_BG);
+      tft.setFont(&fonts::DejaVu12);
+      tft.setTextColor(C_SOFT);
+      tft.drawCenterString("Resuming Dual-Mesh LoRa...", 160, 114);
+      delay(120);
+      ESP.restart();
+    }
+  }
+#endif
+  g_sdrUsedWifi = false;
+  g_screen = nextScr;
+  if (g_radioReady && nextScr != SCR_OTA) {
+    g_tunedProfile = -1;
+    enterListenMode();
+  }
+  g_dirty = true;
+}
+
+static void startFoxhuntFromInbox(int inboxIdx) {
+  if (inboxIdx < 0 || inboxIdx >= MAX_INBOX) return;
+  const InboxEntry& e = g_inbox[inboxIdx];
+  const char* who = (!e.isTx && e.sender[0]) ? e.sender : nullptr;
+  g_foxhunt.reset(e.net, who);
+  if (!e.isTx && e.rssi < 0.0f) {
+    g_foxhunt.onPacket(e.net, who ? who : "NODE", 0, e.rssi, e.snr, millis());
+  }
+  openRfSuite(rf::RF_TAB_FOXHUNT);
+  char msg[48];
+  snprintf(msg, sizeof(msg), "Tracking %s", who ? who : (e.net == 0 ? "Meshtastic" : "MeshCore"));
+  showToast(msg);
+}
+
+static void pingFoxhuntTarget() {
+  uint8_t net = (g_foxhunt.targetNet == 1) ? 1 : 0;
+  bool ok = transmitOn(net, "PING", 2600);
+  showToast(ok ? "Foxhunt PING sent · listening..." : "PING TX failed");
+  g_dirty = true;
+}
+
+static void serviceRfSuite() {
+  if (g_rfPaused) return;
+  if (g_rfTab == rf::RF_TAB_SUBGHZ) {
+    if (!g_radioReady) return;
+    if (!g_subRadioPrepped) {
+      g_ackWaitNet = -1;
+      g_dio1Irq = false;
+      radio.standby();
+      radio.setBandwidth(250.0f);
+      radio.setSpreadingFactor(7);
+      radio.setCodingRate(5);
+      g_tunedProfile = -1;
+      g_subRadioPrepped = true;
+      g_subSweepCursor = 0;
+    }
+    // Sweep 19 bins per loop() slice (~4 ms) -> full 76-bin row every 4 passes with zero input lag
+    static constexpr uint8_t SLICE_BINS = 19;
+    for (uint8_t s = 0; s < SLICE_BINS && g_subSweepCursor < rf::SPEC_BINS; ++s, ++g_subSweepCursor) {
+      float f = g_rfWf.binFreqMhz(g_subSweepCursor);
+#if defined(NEXUS_BOARD_M9)
+      radio.setFrequency(f, true);
+      float r = radio.getRSSI(false, false);
+#else
+      radio.setFrequency(f);
+      radio.startReceive();
+      delayMicroseconds(210);
+      float r = radio.getRSSI(false);
+      radio.standby();
+#endif
+      if (r > -20.0f || r < -138.0f) r = -124.0f;
+      g_subSweepBuf[g_subSweepCursor] = int8_t(constrain(int(lroundf(r)), -126, -25));
+    }
+    if (g_subSweepCursor >= rf::SPEC_BINS) {
+      g_subSweepCursor = 0;
+      g_rfWf.pushSweep(g_subSweepBuf);
+      g_dirty = true;
+    }
+  } else if (g_rfTab == rf::RF_TAB_SDR24) {
+    uint32_t now = millis();
+    uint32_t intervalMs = espsdr::hasRawIqSdr() ? 65u : 120u;
+    if ((now - g_lastSdrCaptureMs) >= intervalMs) {
+      g_lastSdrCaptureMs = now;
+      int8_t bins[rf::SPEC_BINS];
+      if (espsdr::captureSpectrum16MHz(g_sdrCenterMhz, bins)) {
+        g_rfWf.pushSweep(bins);
+        g_dirty = true;
+      }
+    }
+  }
+}
+
 // ---------- RX Packet Processing & Optional Bridge Relay ----------
 static void handleReceivedPacket(uint8_t prof) {
   uint8_t buf[256];
@@ -1169,6 +1373,18 @@ static void handleReceivedPacket(uint8_t prof) {
       uint8_t reps = 0;
       bool isEcho = (mt.src == g_nodeId) &&
                     recordTxDelivery(0, mt.pktId, 0, nullptr, DLV_ECHO, mt.hops, 0, rssi, snr, reps);
+      if (!isEcho) {
+        char mtWho[20];
+        snprintf(mtWho, sizeof(mtWho), "!%08lx", (unsigned long)mt.src);
+        if (g_foxhunt.onPacket(0, mtWho, mt.hops, rssi, snr, nowMs)) {
+#if defined(NEXUS_BOARD_M9)
+          if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT && g_foxhunt.soundClicks) {
+            int pct = rf::loraRssiToPct(g_foxhunt.fastRssi);
+            m9Beep(uint16_t(650 + pct * 15), 22);
+          }
+#endif
+        }
+      }
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
       const char* kind = mt.decrypted
         ? (mt.portnum == 1 ? "TEXT" : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : "DATA"))))
@@ -1216,6 +1432,17 @@ static void handleReceivedPacket(uint8_t prof) {
       uint8_t reps = 0;
       bool isEcho = (mc.decrypted && mc.hops >= 1 && strcmp(mc.sender, g_callsign) == 0) &&
                     recordTxDelivery(1, 0, mc.timestamp, mc.text, DLV_ECHO, mc.hops, 0, rssi, snr, reps);
+      if (!isEcho && (!mc.decrypted || strcmp(mc.sender, g_callsign) != 0)) {
+        const char* mcWho = (mc.decrypted && mc.sender[0]) ? mc.sender : "MC-RAW";
+        if (g_foxhunt.onPacket(1, mcWho, mc.hops, rssi, snr, nowMs)) {
+#if defined(NEXUS_BOARD_M9)
+          if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT && g_foxhunt.soundClicks) {
+            int pct = rf::loraRssiToPct(g_foxhunt.fastRssi);
+            m9Beep(uint16_t(650 + pct * 15), 22);
+          }
+#endif
+        }
+      }
       uint32_t dk = fnv1a(buf + 2, len > 2 ? len - 2 : len);
       bool dup = isEcho || seenBefore(1, dk, nowMs);
       const char* kind = mc.payloadType == 5 ? "GRP" :
@@ -2167,6 +2394,11 @@ static void drawMessage(GFX& g) {
     g.drawRoundRect(216, 189, 96, 22, 4, C_RED);
     g.setTextColor(C_TEXT);
     g.drawCenterString("R RETRY", 264, 196);
+  } else if (!e.isTx) {
+    g.fillRoundRect(216, 189, 96, 22, 4, C_MC_DK);
+    g.drawRoundRect(216, 189, 96, 22, 4, C_GOLD);
+    g.setTextColor(C_GOLD);
+    g.drawCenterString("F TRACK", 264, 196);
   }
   drawToast(g);
 }
@@ -2224,13 +2456,19 @@ static void drawSettings(GFX& g) {
   g.setTextColor(C_GOLD);
   g.drawString("SETTINGS", 8, 65);
 
+  // Tappable [F] RF SUITE pill in header
+  g.fillRoundRect(68, 63, 60, 12, 3, C_MC_DK);
+  g.drawRoundRect(68, 63, 60, 12, 3, C_CYAN);
+  g.setTextColor(C_CYAN);
+  g.drawCenterString("[F] RF", 98, 65);
+
   // Tappable [G] REGION pill in header
   char regBtn[20];
   snprintf(regBtn, sizeof(regBtn), "[G] %s", REGIONS[g_regionIdx].code);
-  g.fillRoundRect(114, 63, 100, 12, 3, C_MT_DK);
-  g.drawRoundRect(114, 63, 100, 12, 3, C_MT);
+  g.fillRoundRect(132, 63, 84, 12, 3, C_MT_DK);
+  g.drawRoundRect(132, 63, 84, 12, 3, C_MT);
   g.setTextColor(C_MT);
-  g.drawCenterString(regBtn, 164, 65);
+  g.drawCenterString(regBtn, 174, 65);
 
   // Tappable [O] WI-FI OTA button in header
   g.fillRoundRect(220, 63, 92, 12, 3, C_RED_DK);
@@ -2552,6 +2790,246 @@ static void drawCustomRf(GFX& g) {
 }
 
 template <typename GFX>
+static void drawRfSuite(GFX& g) {
+  g.fillRect(0, 63, 320, 151, C_BG);
+  g.setFont(&fonts::DejaVu9);
+
+  // Top mode bar: [1 SUB-G] [2 FOXHUNT] [3 2.4G SDR] [DONE]
+  const bool t0 = (g_rfTab == rf::RF_TAB_SUBGHZ);
+  const bool t1 = (g_rfTab == rf::RF_TAB_FOXHUNT);
+  const bool t2 = (g_rfTab == rf::RF_TAB_SDR24);
+
+  g.fillRoundRect(6, 64, 78, 15, 4, t0 ? C_MT : C_CARD);
+  g.drawRoundRect(6, 64, 78, 15, 4, C_MT);
+  g.setTextColor(t0 ? C_BG : C_MT);
+  g.drawCenterString("SUB-G WF", 45, 67);
+
+  g.fillRoundRect(88, 64, 84, 15, 4, t1 ? C_GOLD : C_CARD);
+  g.drawRoundRect(88, 64, 84, 15, 4, C_GOLD);
+  g.setTextColor(t1 ? C_BG : C_GOLD);
+  g.drawCenterString("FOXHUNT", 130, 67);
+
+  g.fillRoundRect(176, 64, 82, 15, 4, t2 ? C_CYAN : C_CARD);
+  g.drawRoundRect(176, 64, 82, 15, 4, C_CYAN);
+  g.setTextColor(t2 ? C_BG : C_CYAN);
+  g.drawCenterString("2.4G SDR", 217, 67);
+
+  g.fillRoundRect(262, 64, 52, 15, 4, C_CARD2);
+  g.drawRoundRect(262, 64, 52, 15, 4, C_LINE);
+  g.setTextColor(C_SOFT);
+  g.drawCenterString("DONE", 288, 67);
+
+  if (g_rfTab == rf::RF_TAB_SUBGHZ || g_rfTab == rf::RF_TAB_SDR24) {
+    // Live 76-bin spectrum + peak-hold graph (y = 81..134, h = 54)
+    const int gx = 8, gy = 81, gw = 304, gh = 54;
+    g.fillRect(gx, gy, gw, gh, C_CARD);
+    g.drawRect(gx, gy, gw, gh, C_LINE);
+    g.drawFastHLine(gx + 1, gy + 18, gw - 2, 0x1083);
+    g.drawFastHLine(gx + 1, gy + 36, gw - 2, 0x1083);
+
+    // Reference channel markers (MT & MC on Sub-GHz, Wi-Fi Ch1/6/11 on 2.4G Wi-Fi fallback)
+    if (t0) {
+      int mtB = g_rfWf.freqToBin(PROFILES[0].freqMhz);
+      int mcB = g_rfWf.freqToBin(PROFILES[1].freqMhz);
+      if (mtB >= 0) {
+        int mx = gx + mtB * 4 + 1;
+        for (int yy = gy + 2; yy < gy + gh - 2; yy += 4) g.drawFastVLine(mx, yy, 2, C_MT);
+        g.setTextColor(C_MT);
+        g.drawString("MT", constrain(mx - 6, gx + 2, gx + gw - 18), gy + 2);
+      }
+      if (mcB >= 0) {
+        int cx = gx + mcB * 4 + 1;
+        for (int yy = gy + 2; yy < gy + gh - 2; yy += 4) g.drawFastVLine(cx, yy, 2, C_CYAN);
+        g.setTextColor(C_CYAN);
+        g.drawString("MC", constrain(cx - 6, gx + 2, gx + gw - 18), gy + 11);
+      }
+    } else if (!espsdr::hasRawIqSdr()) {
+      const float chF[3] = {2412.0f, 2437.0f, 2462.0f};
+      const char* chL[3] = {"1", "6", "11"};
+      g.setTextColor(C_MUTED);
+      for (int k = 0; k < 3; ++k) {
+        int b = g_rfWf.freqToBin(chF[k]);
+        if (b >= 0) g.drawCenterString(chL[k], gx + b * 4 + 2, gy + 2);
+      }
+    } else {
+      // Center LO marker for 16 MHz raw I/Q span
+      int cx = gx + gw / 2;
+      for (int yy = gy + 2; yy < gy + gh - 2; yy += 4) g.drawFastVLine(cx, yy, 2, C_RED_HI);
+    }
+
+    for (int b = 0; b < rf::SPEC_BINS; ++b) {
+      uint8_t curN = rf::dbmToNorm(float(g_rfWf.curDbm[b]), g_rfWf.minDbm, g_rfWf.maxDbm);
+      uint8_t pkN  = rf::dbmToNorm(float(g_rfWf.peakDbm[b]), g_rfWf.minDbm, g_rfWf.maxDbm);
+      int bh = (int(curN) * (gh - 4)) / 255;
+      int ph = (int(pkN)  * (gh - 4)) / 255;
+      int bx = gx + b * 4;
+      if (bh > 0) {
+        g.fillRect(bx, gy + gh - 2 - bh, 3, bh, rf::heatColor565(curN));
+      }
+      if (ph > 0) {
+        g.drawFastHLine(bx, gy + gh - 2 - ph, 3, C_GOLD);
+      }
+    }
+
+    // 40-row scrolling color waterfall (y = 137..176, h = 40)
+    const int wy = 137;
+    for (int r = 0; r < rf::WF_ROWS; ++r) {
+      const uint8_t* row = g_rfWf.rowByAge(r);
+      for (int b = 0; b < rf::SPEC_BINS; ++b) {
+        g.drawFastHLine(gx + b * 4, wy + r, 4, rf::heatColor565(row[b]));
+      }
+    }
+    g.drawRect(gx, wy - 1, gw, rf::WF_ROWS + 2, C_LINE);
+
+    // Interactive footer bar (y = 180..209)
+    float pkFreq = g_rfWf.binFreqMhz(g_rfWf.peakBin);
+    int8_t pkDbm = g_rfWf.peakDbm[g_rfWf.peakBin];
+    char info[56];
+    if (t0) {
+      const char* spLbl = (g_subSpanIdx == 0) ? "BAND" : ((g_subSpanIdx == 1) ? "DUAL" : "ZOOM");
+      snprintf(info, sizeof(info), "[Z] %s %.1f-%.1f | PK %.2f %ddB",
+               spLbl, g_rfWf.startMhz, g_rfWf.endMhz, pkFreq, int(pkDbm));
+    } else if (espsdr::hasRawIqSdr()) {
+      snprintf(info, sizeof(info), "I/Q %uMHz (+/-8M) [Z:%s] PK %ddB",
+               unsigned(g_sdrCenterMhz), SDR24_PRESET_LBL[g_sdrPresetIdx % SDR24_PRESET_COUNT], int(pkDbm));
+    } else {
+      snprintf(info, sizeof(info), "2.4G CH1-14 (2400-2485) | PK %.0f %ddB", pkFreq, int(pkDbm));
+    }
+    g.fillRoundRect(8, 181, 244, 18, 4, C_CARD2);
+    g.drawRoundRect(8, 181, 244, 18, 4, t0 ? C_MT : C_CYAN);
+    g.setTextColor(C_TEXT);
+    g.drawString(info, 13, 186);
+
+    g.fillRoundRect(256, 181, 56, 18, 4, g_rfPaused ? C_RED_DK : C_CARD2);
+    g.drawRoundRect(256, 181, 56, 18, 4, g_rfPaused ? C_RED : C_GOLD);
+    g.setTextColor(g_rfPaused ? C_TEXT : C_GOLD);
+    g.drawCenterString(g_rfPaused ? "PAUSED" : "[C] CLR", 284, 186);
+
+    g.setTextColor(C_MUTED);
+    g.drawCenterString(t0 ? "Tap bar: Span · <-/->: Mode · Space: Pause"
+                          : (espsdr::hasRawIqSdr() ? "<-/-> or -/+: Tune 1850-2550 MHz · [Z]: Preset"
+                                                   : "Live 2.4 GHz Wi-Fi spectrum · [C]: Clear Peaks"),
+                       160, 202);
+  } else {
+    // Tab 1: LoRa Foxhunt Signal Tracker (WhereFiCYD-2 style Gaussian Bell Curve + 0-Hop Guard)
+    const char* netLbl = (g_foxhunt.targetNet == 0) ? "MT" : ((g_foxhunt.targetNet == 1) ? "MC" : "MT+MC");
+    char tgtStr[44];
+    if (g_foxhunt.targetSender[0])
+      snprintf(tgtStr, sizeof(tgtStr), "LOCK: %.16s (%s)", g_foxhunt.targetSender, netLbl);
+    else if (g_foxhunt.lastSender[0])
+      snprintf(tgtStr, sizeof(tgtStr), "ANY %s · Last: %.13s", netLbl, g_foxhunt.lastSender);
+    else
+      snprintf(tgtStr, sizeof(tgtStr), "HUNT: ANY %s NODE", netLbl);
+
+    g.fillRoundRect(8, 81, 224, 16, 4, C_CARD2);
+    g.drawRoundRect(8, 81, 224, 16, 4, C_LINE);
+    g.setTextColor(C_GOLD);
+    g.drawString(tgtStr, 13, 85);
+
+    g.fillRoundRect(236, 81, 76, 16, 4, g_foxhunt.directOnly ? C_MT_DK : C_CARD2);
+    g.drawRoundRect(236, 81, 76, 16, 4, g_foxhunt.directOnly ? C_MT : C_MUTED);
+    g.setTextColor(g_foxhunt.directOnly ? C_MT : C_SOFT);
+    g.drawCenterString(g_foxhunt.directOnly ? "[0] 0-HOP" : "[0] ALL HOP", 274, 85);
+
+    // Gaussian Bell-Curve Arena (y = 99..168, h = 70)
+    const int gx = 8, gy = 99, gw = 304, gh = 70;
+    const int baseY = gy + gh - 3;
+    g.fillRoundRect(gx, gy, gw, gh, 5, C_CARD);
+    g.drawRoundRect(gx, gy, gw, gh, 5, C_LINE);
+
+    if (g_foxhunt.hasSignal) {
+      int pct  = rf::loraRssiToPct(g_foxhunt.fastRssi);
+      int pPct = rf::loraRssiToPct(g_foxhunt.prevRssi);
+      int bPct = rf::loraRssiToPct(g_foxhunt.bestRssi);
+      float hNow  = 6.0f + (float(pct)  / 100.0f) * float(gh - 12);
+      float hPrev = 6.0f + (float(pPct) / 100.0f) * float(gh - 12);
+      const float cx = float(gx + gw / 2);
+      const float sig = 56.0f;
+
+      // Filled heat-ramp Gaussian = signal right now
+      for (int x = gx + 2; x < gx + gw - 2; ++x) {
+        float dx = float(x) - cx;
+        float gxVal = expf(-(dx * dx) / (2.0f * sig * sig));
+        int h = int(gxVal * hNow);
+        if (h > 0) {
+          uint8_t colV = uint8_t(constrain(int((0.20f + 0.80f * (float(pct) / 100.0f)) * (0.35f + 0.65f * gxVal) * 255.0f), 0, 255));
+          g.drawFastVLine(x, baseY - h, h, rf::heatColor565(colV));
+        }
+      }
+      // Crisp silver trailing outline = signal before last move (grow past it = WARMER)
+      int prevY = -1;
+      for (int x = gx + 2; x < gx + gw - 2; ++x) {
+        float dx = float(x) - cx;
+        int y = baseY - int(expf(-(dx * dx) / (2.0f * sig * sig)) * hPrev);
+        if (prevY >= 0) {
+          int yTop = min(y, prevY);
+          g.drawFastVLine(x, yTop, abs(y - prevY) + 1, C_TEXT);
+        }
+        prevY = y;
+      }
+      // Dashed gold watermark = session BEST peak
+      int bestY = baseY - int(6.0f + (float(bPct) / 100.0f) * float(gh - 12));
+      for (int x = gx + 6; x < gx + gw - 42; x += 9) {
+        g.drawFastHLine(x, bestY, 5, C_GOLD);
+      }
+      g.setTextColor(C_GOLD);
+      g.drawString("BEST", gx + gw - 36, constrain(bestY - 4, gy + 3, baseY - 10));
+
+      // Top-left live dBm + SNR LOS verdict inside arena
+      char rfStat[44];
+      snprintf(rfStat, sizeof(rfStat), "%.0f dBm (%+.0fdB) · %s",
+               g_foxhunt.fastRssi, g_foxhunt.diffDb(), rf::loraSnrVerdict(g_foxhunt.lastSnr));
+      g.setTextColor(C_SOFT);
+      g.drawString(rfStat, gx + 7, gy + 4);
+    } else {
+      g.setTextColor(C_SOFT);
+      g.drawCenterString("Waiting for 0-hop LoRa packet...", 160, gy + 24);
+      g.setTextColor(C_MUTED);
+      g.drawCenterString("Tap [PING] to elicit echo or open msg -> [F TRACK]", 160, gy + 42);
+    }
+
+    // Bottom status + Warmer/Colder pill + [P] PING + [R] RESET (y = 172..209)
+    uint16_t pillBg = C_CARD2, pillFg = C_SOFT;
+    if (g_foxhunt.trend == rf::FOX_WARMER)      { pillBg = C_GOLD;   pillFg = C_BG; }
+    else if (g_foxhunt.trend == rf::FOX_COLDER) { pillBg = C_MC;     pillFg = C_TEXT; }
+    else if (g_foxhunt.trend == rf::FOX_STEADY) { pillBg = C_MT_DK;  pillFg = C_MT; }
+    else if (g_foxhunt.trend == rf::FOX_LOST)   { pillBg = C_RED_DK; pillFg = C_RED_HI; }
+
+    g.fillRoundRect(8, 173, 76, 20, 5, pillBg);
+    g.drawRoundRect(8, 173, 76, 20, 5, pillFg == C_BG ? C_GOLD : pillFg);
+    g.setTextColor(pillFg);
+    g.drawCenterString(rf::foxTrendWord(g_foxhunt.trend), 46, 179);
+
+    char scoreBuf[32];
+    if (g_foxhunt.hasSignal) {
+      int pct = rf::loraRssiToPct(g_foxhunt.fastRssi);
+      snprintf(scoreBuf, sizeof(scoreBuf), "%d%% %s", pct, rf::foxProximityWord(pct));
+    } else {
+      snprintf(scoreBuf, sizeof(scoreBuf), "--%% (%lu rel)", (unsigned long)g_foxhunt.relayIgnored);
+    }
+    g.setTextColor(C_TEXT);
+    g.drawString(scoreBuf, 90, 179);
+
+    g.fillRoundRect(204, 173, 54, 20, 4, C_MT_DK);
+    g.drawRoundRect(204, 173, 54, 20, 4, C_MT);
+    g.setTextColor(C_MT);
+    g.drawCenterString("P PING", 231, 179);
+
+    g.fillRoundRect(262, 173, 50, 20, 4, C_CARD2);
+    g.drawRoundRect(262, 173, 50, 20, 4, C_LINE);
+    g.setTextColor(C_SOFT);
+    g.drawCenterString("R RST", 287, 179);
+
+    char sub[56];
+    snprintf(sub, sizeof(sub), "Direct 0-hop: %lu  |  Relays skipped: %lu  |  [N] Net",
+             (unsigned long)g_foxhunt.directHits, (unsigned long)g_foxhunt.relayIgnored);
+    g.setTextColor(C_MUTED);
+    g.drawCenterString(sub, 160, 199);
+  }
+  drawToast(g);
+}
+
+template <typename GFX>
 static void renderScene(GFX& g) {
   drawTopBar(g);
   switch (g_screen) {
@@ -2565,6 +3043,7 @@ static void renderScene(GFX& g) {
     case SCR_REGION:    drawRegion(g); break;
     case SCR_CUSTOM_RF: drawCustomRf(g); break;
     case SCR_MSG:       drawMessage(g); break;
+    case SCR_RF:        drawRfSuite(g); break;
   }
   drawBottomTabs(g);
 }
@@ -2666,6 +3145,7 @@ static void renderUi() {
 
 // ---------- Input Handling (QWERTY + Trackball + GT911 Touch + USB JSON) ----------
 static void openEditor(EditMode mode) {
+  if (g_screen == SCR_RF) leaveRfSuite(SCR_HOME);
   g_editMode = mode;
   g_vkSymbols = false;
   g_vkCase = (mode == EDIT_CALLSIGN) ? 2 : 0; // CAPS for callsigns, lowercase abc for messages/channels
@@ -2701,6 +3181,7 @@ static void openCompose(bool editName = false) {
 }
 
 static void openChannels(uint8_t net) {
+  if (g_screen == SCR_RF) leaveRfSuite(SCR_CHANNELS);
   g_chEditNet = (net == 1) ? 1 : 0;
   g_chEditSlot = (g_chEditNet == 0) ? g_mtChIdx : g_mcChIdx;
   g_screen = SCR_CHANNELS;
@@ -2736,6 +3217,7 @@ static void saveWifiCreds(const char* ssid, const char* pass) {
 
 static void enterOtaMode() {
   if (g_screen == SCR_OTA) return;
+  if (g_screen == SCR_RF) stopRfSweepHardware(false);
   if (g_radioReady) {
     g_ackWaitNet = -1;
     radio.standby();
@@ -3111,6 +3593,11 @@ static void handleTouchAt(int x, int y) {
   // Bottom tab bar
   if (y >= 210) {
     int tab = constrain(x / 64, 0, 4);
+    if (g_screen == SCR_RF) {
+      if (tab == 1) openCompose(false);
+      else leaveRfSuite(Screen(tab));
+      return;
+    }
     if (tab == 1) openCompose(false);
     else { g_screen = Screen(tab); g_dirty = true; }
     return;
@@ -3126,8 +3613,64 @@ static void handleTouchAt(int x, int y) {
     openCompose(false);
     return;
   }
+  // Home bottom EDF telemetry strip -> quick launch RF Suite
+  if (g_screen == SCR_HOME && y >= 170 && y < 210) {
+    openRfSuite(rf::RF_TAB_SUBGHZ);
+    return;
+  }
+  if (g_screen == SCR_RF) {
+    if (y >= 62 && y <= 80) {
+      if (x < 86) configureRfTab(rf::RF_TAB_SUBGHZ);
+      else if (x < 174) configureRfTab(rf::RF_TAB_FOXHUNT);
+      else if (x < 260) configureRfTab(rf::RF_TAB_SDR24);
+      else leaveRfSuite(SCR_SETTINGS);
+      return;
+    }
+    if (g_rfTab == rf::RF_TAB_FOXHUNT) {
+      if (y >= 80 && y <= 98) {
+        if (x >= 234) { g_foxhunt.directOnly = !g_foxhunt.directOnly; g_dirty = true; }
+        else { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; }
+        return;
+      }
+      if (y >= 170 && y < 210) {
+        if (x >= 200 && x < 260) pingFoxhuntTarget();
+        else if (x >= 260) { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; }
+        else { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; }
+        return;
+      }
+    } else {
+      if (y >= 178 && y < 210) {
+        if (x >= 254) {
+          g_rfWf.clearPeaks();
+          g_rfPaused = false;
+          g_dirty = true;
+        } else if (g_rfTab == rf::RF_TAB_SUBGHZ) {
+          g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3);
+          configureRfTab(rf::RF_TAB_SUBGHZ);
+        } else if (espsdr::hasRawIqSdr()) {
+          g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
+          g_sdrCenterMhz = SDR24_PRESET_MHZ[g_sdrPresetIdx];
+          g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+          g_dirty = true;
+        }
+        return;
+      }
+      if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr() && y >= 81 && y < 178) {
+        int step = (x < 160) ? -5 : 5;
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+        g_dirty = true;
+        return;
+      }
+    }
+    return;
+  }
   if (g_screen == SCR_SETTINGS) {
-    if (y >= 60 && y <= 76 && x >= 110 && x <= 216) {
+    if (y >= 60 && y <= 76 && x >= 66 && x < 130) {
+      openRfSuite(rf::RF_TAB_SUBGHZ);
+      return;
+    }
+    if (y >= 60 && y <= 76 && x >= 130 && x <= 218) {
       g_screen = SCR_REGION;
       g_dirty = true;
       return;
@@ -3325,6 +3868,7 @@ static void handleTouchAt(int x, int y) {
     if (y >= 186 && y <= 212) {
       if (x < 108) { g_screen = SCR_INBOX; g_dirty = true; }
       else if (x < 212) replyToMessage();
+      else if (g_msgIdx >= 0 && g_msgIdx < MAX_INBOX && !g_inbox[g_msgIdx].isTx) startFoxhuntFromInbox(g_msgIdx);
       else retryOpenMessage();
     } else if (y >= 100 && y < 186) {
       if (y < 143) { if (g_msgScroll > 0) { g_msgScroll--; g_dirty = true; } }
@@ -3409,12 +3953,57 @@ static void handleKey(char c) {
   }
 
   char lc = (c >= 'A' && c <= 'Z') ? char(c + 32) : c;
+  if (g_screen == SCR_RF) {
+    if (c == 0x1B || c == '\b' || lc == 'q') { leaveRfSuite(SCR_SETTINGS); return; }
+    if (lc == 'h') { leaveRfSuite(SCR_HOME); return; }
+    if (lc == 'i') { leaveRfSuite(SCR_INBOX); return; }
+    if (lc == 'l') { leaveRfSuite(SCR_LOG); return; }
+    if (lc == 's') { leaveRfSuite(SCR_SETTINGS); return; }
+    if (lc == 'w') { openCompose(false); return; }
+    if (c == '1') { configureRfTab(rf::RF_TAB_SUBGHZ); return; }
+    if (c == '2') { configureRfTab(rf::RF_TAB_FOXHUNT); return; }
+    if (c == '3') { configureRfTab(rf::RF_TAB_SDR24); return; }
+    if (c == ' ') { g_rfPaused = !g_rfPaused; g_dirty = true; return; }
+    if (lc == 'c') { g_rfWf.clearPeaks(); g_rfPaused = false; g_dirty = true; return; }
+    if (g_rfTab == rf::RF_TAB_SUBGHZ && (lc == 'z' || c == '+' || c == '=' || c == '-')) {
+      g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3);
+      configureRfTab(rf::RF_TAB_SUBGHZ);
+      return;
+    }
+    if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr()) {
+      if (lc == 'z') {
+        g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
+        g_sdrCenterMhz = SDR24_PRESET_MHZ[g_sdrPresetIdx];
+        g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+        g_dirty = true;
+        return;
+      }
+      if (c == '-' || c == '_' || c == '+' || c == '=') {
+        int step = (c == '-' || c == '_') ? -5 : 5;
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+        g_dirty = true;
+        return;
+      }
+    }
+    if (g_rfTab == rf::RF_TAB_FOXHUNT) {
+      if (lc == 'p' || c == '\r' || c == '\n') { pingFoxhuntTarget(); return; }
+      if (lc == 'r') { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; return; }
+      if (lc == 'n') { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; return; }
+      if (c == '0')  { g_foxhunt.directOnly = !g_foxhunt.directOnly; g_dirty = true; return; }
+    }
+    return;
+  }
   if (g_screen == SCR_MSG) {
     if (c == 0x1B || c == '\b' || c == 0x7F || c == '\r' || c == '\n' || lc == 'q') {
       g_screen = SCR_INBOX; g_dirty = true; return;
     }
     if (lc == 'w') { replyToMessage(); return; }
     if (lc == 'r') { retryOpenMessage(); return; }
+    if (lc == 'f' && g_msgIdx >= 0 && g_msgIdx < MAX_INBOX && !g_inbox[g_msgIdx].isTx) {
+      startFoxhuntFromInbox(g_msgIdx);
+      return;
+    }
   }
   if (g_screen == SCR_INBOX && (c == '\r' || c == '\n')) {
     if (g_inboxCount > 0) openMessage(g_inboxSel);
@@ -3474,6 +4063,7 @@ static void handleKey(char c) {
     case 'j': openChannels(1); break;
     case 'g': g_screen = SCR_REGION; g_dirty = true; break;
     case 'x': g_screen = SCR_CUSTOM_RF; g_dirty = true; break;
+    case 'f': openRfSuite(rf::RF_TAB_SUBGHZ); break;
     case 'o': enterOtaMode(); break;
     case 'r':
       if (g_screen == SCR_INBOX) retryLatestUnconfirmed();
@@ -3528,6 +4118,43 @@ static void handleNavEvent(uint8_t ev) {
     if (!g_ota.uploading && !g_ota.cloudBusy) {
       if (ev == 5 && g_wifiSsid[0]) triggerCloudOta(false);
       else if (ev == 5 || ev == 6 || ev == 7) exitOtaMode(ev == 6 ? SCR_HOME : SCR_SETTINGS);
+    }
+    return;
+  }
+  if (g_screen == SCR_RF) {
+    if (ev == 3) {
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 2) % 3));
+    } else if (ev == 4) {
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 1) % 3));
+    } else if (ev == 1 || ev == 2) {
+      if (g_rfTab == rf::RF_TAB_SUBGHZ) {
+        g_subSpanIdx = uint8_t((int(g_subSpanIdx) + 3 + (ev == 1 ? -1 : 1)) % 3);
+        configureRfTab(rf::RF_TAB_SUBGHZ);
+      } else if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr()) {
+        int step = (ev == 1) ? 5 : -5;
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+        g_dirty = true;
+      } else if (g_rfTab == rf::RF_TAB_FOXHUNT) {
+        g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr);
+        g_dirty = true;
+      }
+    } else if (ev == 5) {
+      if (g_rfTab == rf::RF_TAB_FOXHUNT) pingFoxhuntTarget();
+      else if (g_rfTab == rf::RF_TAB_SUBGHZ) { g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3); configureRfTab(rf::RF_TAB_SUBGHZ); }
+      else if (espsdr::hasRawIqSdr()) {
+        g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
+        g_sdrCenterMhz = SDR24_PRESET_MHZ[g_sdrPresetIdx];
+        g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+        g_dirty = true;
+      } else {
+        g_rfWf.clearPeaks();
+        g_dirty = true;
+      }
+    } else if (ev == 6) {
+      leaveRfSuite(SCR_HOME);
+    } else if (ev == 7) {
+      leaveRfSuite(SCR_SETTINGS);
     }
     return;
   }
@@ -3884,6 +4511,8 @@ static bool p45TryInitRadio() {
 
 // ---------- Setup & Main Loop ----------
 void setup() {
+  // Claim ESP32-S3 physical 0x3fcd0000 RF I/Q dump aperture (~2-4 KB) before heap fragments
+  espsdr::claimBootAperture();
 #if defined(NEXUS_BOARD_M9)
   m9BoardEarlyInit();
 #elif defined(NEXUS_BOARD_L2)
@@ -4095,8 +4724,13 @@ void setup() {
 void loop() {
   if (g_screen == SCR_OTA) {
     serviceOtaServer();
+  } else if (g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) {
+    serviceRfSuite();
   } else {
     serviceRadio();
+    if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT) {
+      g_foxhunt.tickTimeout(millis());
+    }
   }
   pollSerial();
   pollTrackball();
@@ -4140,17 +4774,18 @@ void loop() {
     g_statusToast[0] = '\0';
     g_dirty = true;
   }
-  bool rxLocked = (g_screen != SCR_OTA && g_mode == MODE_EDF_CAD && g_edf.state() == EdfState::Lock);
-  // Screen timeout: never sleep during Wi-Fi OTA
+  bool rxLocked = (g_screen != SCR_OTA && !(g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) &&
+                   g_mode == MODE_EDF_CAD && g_edf.state() == EdfState::Lock);
+  // Screen timeout: never sleep during Wi-Fi OTA or active RF Suite sweep/hunt
   uint32_t scrTo = SCR_TIMEOUT_MS[g_scrTimeoutIdx & 3];
-  if (scrTo && !g_screenOff && g_screen != SCR_OTA && (now - g_lastActivityMs) >= scrTo) {
+  if (scrTo && !g_screenOff && g_screen != SCR_OTA && g_screen != SCR_RF && (now - g_lastActivityMs) >= scrTo) {
     screenSleep();
   }
-  if (!g_screenOff && !rxLocked && (g_dirty || (g_screen == SCR_HOME && (now - g_lastUiMs) >= 650u))) {
+  if (!g_screenOff && !rxLocked && (g_dirty || ((g_screen == SCR_HOME || (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT)) && (now - g_lastUiMs) >= 650u))) {
     g_pulseStep++;
     renderUi();
   }
-  if (g_screen == SCR_OTA || g_mode != MODE_EDF_CAD) {
+  if (g_screen == SCR_OTA || (g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) || g_mode != MODE_EDF_CAD) {
     delay(2);
   } else if (!g_dio1Irq && g_edf.state() != EdfState::Lock) {
     delayMicroseconds(250);

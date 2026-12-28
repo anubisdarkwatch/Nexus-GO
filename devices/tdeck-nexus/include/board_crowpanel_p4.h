@@ -99,10 +99,15 @@ static void p45SetBacklight(uint8_t level255) {
 
 // True when the rear DIP switch is set to Wireless Module (SPI), false when set to UART1
 static bool p45IsWirelessSwitchOn() {
-  if (!g_p45Stc8Present) return true;
+  static bool cached = true;
+  static uint32_t lastMs = 0;
+  uint32_t now = millis();
+  if (lastMs && (now - lastMs) < 1500u) return cached;
+  lastMs = now;
+  if (!g_p45Stc8Present) { cached = true; return true; }
   uint8_t lv = 1;
-  if (!p45Stc8Read(P45_STC8_REG_GET_GPIO + 0, &lv)) return true;
-  return lv == 1;
+  if (p45Stc8Read(P45_STC8_REG_GET_GPIO + 0, &lv)) cached = (lv == 1);
+  return cached;
 }
 
 struct P45BatStatus {
@@ -195,13 +200,24 @@ static void p45BoardEarlyInit() {
 
 static bool p45PollTouchRaw(int& rx, int& ry) {
   if (!g_p45Gt911Addr) return false;
+  // Throttle I2C polling to ~70 Hz (14 ms) so shared GT911 + STC8 I2C bus never stalls
+  static uint32_t s_lastPollMs = 0;
+  static bool s_held = false;
+  static int s_lastX = 0, s_lastY = 0;
+  uint32_t now = millis();
+  if ((now - s_lastPollMs) < 14u) {
+    if (s_held) { rx = s_lastX; ry = s_lastY; }
+    return s_held;
+  }
+  s_lastPollMs = now;
+
   Wire.beginTransmission(g_p45Gt911Addr);
   Wire.write(0x81);
   Wire.write(0x4E);
-  if (Wire.endTransmission() != 0) return false;
-  if (Wire.requestFrom(g_p45Gt911Addr, uint8_t(1)) != 1) return false;
+  if (Wire.endTransmission() != 0) { s_held = false; return false; }
+  if (Wire.requestFrom(g_p45Gt911Addr, uint8_t(1)) != 1) { s_held = false; return false; }
   uint8_t status = Wire.read();
-  if ((status & 0x80) == 0) return false;
+  if ((status & 0x80) == 0) { s_held = false; return false; }
 
   uint8_t pts = status & 0x0F;
   bool got = false;
@@ -214,10 +230,13 @@ static bool p45PollTouchRaw(int& rx, int& ry) {
       uint16_t rawY = Wire.read() | (uint16_t(Wire.read()) << 8);
       rx = constrain(int(rawX), 0, P45_LCD_W - 1);
       ry = constrain(int(rawY), 0, P45_LCD_H - 1);
+      s_lastX = rx;
+      s_lastY = ry;
       got = true;
     }
   }
   p45ClearGt911();
+  s_held = got;
   return got;
 }
 
@@ -391,10 +410,20 @@ static void p45PresentSplash(LGFX_Sprite& mainSpr) {
 }
 
 // Native ESP-IDF SPI2 RadioLib HAL for ESP32-P4 wireless slot (SCK=26, MISO=47, MOSI=48)
+// IMPORTANT on ESP32-P4: uses SPI_DMA_DISABLED (64-byte hardware CPU FIFO) + 64B-aligned
+// member buffers so SPI transfers NEVER trigger GDMA L1 D-cache invalidation on the task stack,
+// and uses standard cache-safe GPIO ISR thunking (no UB void(*)(void)->void(*)(void*) cast).
 class P45RadioHal : public RadioLibHal {
   spi_device_handle_t _spi = nullptr;
   bool _spiReady = false;
   bool _isrInstalled = false;
+  alignas(64) uint8_t _txBuf[64] = {0};
+  alignas(64) uint8_t _rxBuf[64] = {0};
+
+  static void IRAM_ATTR _gpioIsrThunk(void* arg) {
+    auto fn = reinterpret_cast<void (*)(void)>(arg);
+    if (fn) fn();
+  }
 public:
   P45RadioHal()
       : RadioLibHal(GPIO_MODE_INPUT, GPIO_MODE_OUTPUT, 0, 1, GPIO_INTR_POSEDGE, GPIO_INTR_NEGEDGE) {}
@@ -423,22 +452,25 @@ public:
   void attachInterrupt(uint32_t interruptNum, void (*interruptCb)(void), uint32_t mode) override {
     if (interruptNum == RADIOLIB_NC) return;
     if (!_isrInstalled) {
-      gpio_install_isr_service(int(ESP_INTR_FLAG_IRAM));
-      _isrInstalled = true;
+      esp_err_t err = gpio_install_isr_service(0);
+      if (err == ESP_OK || err == ESP_ERR_INVALID_STATE) _isrInstalled = true;
     }
-    gpio_set_intr_type(static_cast<gpio_num_t>(interruptNum), static_cast<gpio_int_type_t>(mode & 0x7));
-    gpio_isr_handler_add(static_cast<gpio_num_t>(interruptNum),
-                         reinterpret_cast<void (*)(void*)>(interruptCb), nullptr);
+    gpio_num_t gp = static_cast<gpio_num_t>(interruptNum);
+    gpio_isr_handler_remove(gp);
+    gpio_set_intr_type(gp, static_cast<gpio_int_type_t>(mode & 0x7));
+    gpio_isr_handler_add(gp, &_gpioIsrThunk, reinterpret_cast<void*>(interruptCb));
   }
 
   void detachInterrupt(uint32_t interruptNum) override {
     if (interruptNum == RADIOLIB_NC) return;
-    gpio_isr_handler_remove(static_cast<gpio_num_t>(interruptNum));
-    gpio_set_intr_type(static_cast<gpio_num_t>(interruptNum), GPIO_INTR_DISABLE);
+    gpio_num_t gp = static_cast<gpio_num_t>(interruptNum);
+    gpio_isr_handler_remove(gp);
+    gpio_set_intr_type(gp, GPIO_INTR_DISABLE);
   }
 
   void delay(RadioLibTime_t ms) override {
-    vTaskDelay(pdMS_TO_TICKS(ms));
+    TickType_t ticks = (ms > 0) ? pdMS_TO_TICKS(ms) : 1;
+    vTaskDelay(ticks > 0 ? ticks : 1);
   }
 
   void delayMicroseconds(RadioLibTime_t us) override {
@@ -475,15 +507,15 @@ public:
     bus.sclk_io_num = P45_LORA_SCK;
     bus.quadwp_io_num = -1;
     bus.quadhd_io_num = -1;
-    bus.max_transfer_sz = 512;
+    bus.max_transfer_sz = 64;
 
     spi_device_interface_config_t dev = {};
     dev.mode = 0;
     dev.clock_speed_hz = 8000000;
     dev.spics_io_num = -1;
-    dev.queue_size = 4;
+    dev.queue_size = 2;
 
-    if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_CH_AUTO) == ESP_OK &&
+    if (spi_bus_initialize(SPI2_HOST, &bus, SPI_DMA_DISABLED) == ESP_OK &&
         spi_bus_add_device(SPI2_HOST, &dev, &_spi) == ESP_OK) {
       _spiReady = true;
     }
@@ -493,19 +525,17 @@ public:
 
   void spiTransfer(uint8_t* out, size_t len, uint8_t* in) override {
     if (!_spiReady || len == 0) return;
-    uint8_t txScratch[64];
-    uint8_t rxScratch[64];
     size_t off = 0;
     while (off < len) {
-      size_t chunk = min<size_t>(sizeof(txScratch), len - off);
-      if (out) memcpy(txScratch, out + off, chunk);
-      else memset(txScratch, 0x00, chunk);
+      size_t chunk = min<size_t>(sizeof(_txBuf), len - off);
+      if (out) memcpy(_txBuf, out + off, chunk);
+      else memset(_txBuf, 0x00, chunk);
       spi_transaction_t t = {};
       t.length = chunk * 8;
-      t.tx_buffer = txScratch;
-      t.rx_buffer = rxScratch;
+      t.tx_buffer = _txBuf;
+      t.rx_buffer = _rxBuf;
       spi_device_transmit(_spi, &t);
-      if (in) memcpy(in + off, rxScratch, chunk);
+      if (in) memcpy(in + off, _rxBuf, chunk);
       off += chunk;
     }
   }
