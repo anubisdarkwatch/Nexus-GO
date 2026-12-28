@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.23
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.24
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Multi-Region + Custom RF Tuning (SF/BW/CR/Freq/Preamble), EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
+// Multi-Region + Meshtastic 2.8 Presets (LongTurbo/MediumTurbo/Lite/Narrow) + Custom RF Tuning, EDF CAD TX/RX, ACK/Echo, MC 1B/2B/3B, Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.23-aio";
+  static constexpr const char* FW_VER        = "0.8.24-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.23-aio";
+  static constexpr const char* FW_VER        = "0.8.24-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.23-aio";
+  static constexpr const char* FW_VER        = "0.8.24-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.23-comm";
+  static constexpr const char* FW_VER        = "0.8.24-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -169,8 +169,8 @@ enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
 // Region & Modem Preset State (persisted to NVS)
-static uint8_t g_regionIdx = 0;       // 0=US, 1=EU_868, 2=UK_868, 3=ANZ, 4=NZ_865, 5=EU_433
-static uint8_t g_mtPresetIdx = 0;     // 0=LongFast .. 7=ShortTurbo
+static uint8_t g_regionIdx = 0;       // 0=US, 1=EU_868, 2=UK_868, 3=ANZ, 4=NZ_865, 5=EU_433, 6=EU_866, 7=EU_N_868
+static uint8_t g_mtPresetIdx = 0;     // 0=LongFast .. 8=LongTurbo .. 13=NarrowSlow
 static uint16_t g_mtCustomSlot = 0;   // 0=AUTO (djb2), else 1..numSlots
 static uint16_t g_mtEffSlot = 20;
 static uint16_t g_mtNumSlots = 104;
@@ -888,6 +888,16 @@ static void rebuildRadioProfiles(bool applyNow) {
   const auto& reg = REGIONS[g_regionIdx];
   const auto& mtp = MT_PRESETS[g_mtPresetIdx];
   const auto& mcp = MC_PRESETS[g_mcPresetIdx];
+
+  // In Meshtastic, a default primary channel ("") resolves its name & 1-byte channelHash
+  // to the active modem preset (e.g. "LongFast" -> "LongTurbo" in 2.8). Auto-sync CH0 whenever
+  // CH0 is blank or holds a standard preset name, while leaving custom CH0 names untouched.
+  if (!g_customRf[0].enabled && isMtPresetChannelName(g_mtCh[0].name) &&
+      strcmp(g_mtCh[0].name, mtp.name) != 0) {
+    strncpy(g_mtCh[0].name, mtp.name, sizeof(g_mtCh[0].name) - 1);
+    g_mtCh[0].name[sizeof(g_mtCh[0].name) - 1] = '\0';
+    if (applyNow) saveMtChannel(0);
+  }
 
   float mtFreq = mtCalcFreqMhz(g_regionIdx, g_mtPresetIdx, g_mtCustomSlot, g_mtEffSlot, g_mtNumSlots);
   if (g_mtCustomSlot > g_mtNumSlots) g_mtCustomSlot = 0;
@@ -1667,7 +1677,7 @@ static void drawHome(GFX& g) {
     // Active channel + live regional frequency inside card
     char chTag[20], freqTag[14];
     if (i == 0) {
-      snprintf(chTag, sizeof(chTag), "CH%u %.8s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+      snprintf(chTag, sizeof(chTag), "CH%u %.9s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
     } else {
       snprintf(chTag, sizeof(chTag), "CH%u %.6s %uB", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
     }
@@ -2425,7 +2435,10 @@ static void drawRegion(GFX& g) {
 
   char v0[32], v1[32], v2[36], v3[24], v4[36];
   snprintf(v0, sizeof(v0), "%s >", reg.label);
-  snprintf(v1, sizeof(v1), "%s (SF%u/%.0fk) >", mtp.name, unsigned(mtp.sf), mtp.bwKhz);
+  if (mtp.bwKhz != float(int(mtp.bwKhz)))
+    snprintf(v1, sizeof(v1), "%s (SF%u/%.1fk) >", mtp.name, unsigned(mtp.sf), mtp.bwKhz);
+  else
+    snprintf(v1, sizeof(v1), "%s (SF%u/%.0fk) >", mtp.name, unsigned(mtp.sf), mtp.bwKhz);
   if (g_mtCustomSlot == 0)
     snprintf(v2, sizeof(v2), "AUTO (S%u · %.3f) >", unsigned(g_mtEffSlot), PROFILES[0].freqMhz);
   else
@@ -2788,7 +2801,7 @@ static void cycleChannelKey(uint8_t net, uint8_t slot) {
 }
 
 static void submitCompose() {
-  if (g_draftLen <= 0) return;
+  if (g_draftLen <= 0 && !(g_editMode == EDIT_MT_CH && g_chEditSlot == 0)) return;
   if (g_editMode == EDIT_CALLSIGN) {
     strncpy(g_callsign, g_draft, sizeof(g_callsign) - 1);
     g_callsign[sizeof(g_callsign) - 1] = '\0';
@@ -2796,12 +2809,15 @@ static void submitCompose() {
     showToast("Device name saved!");
     g_screen = SCR_SETTINGS;
   } else if (g_editMode == EDIT_MT_CH) {
-    strncpy(g_mtCh[g_chEditSlot].name, g_draft, sizeof(g_mtCh[g_chEditSlot].name) - 1);
+    const char* effName = (g_draftLen == 0 && g_chEditSlot == 0)
+        ? MT_PRESETS[g_mtPresetIdx % MT_PRESET_COUNT].name
+        : g_draft;
+    strncpy(g_mtCh[g_chEditSlot].name, effName, sizeof(g_mtCh[g_chEditSlot].name) - 1);
     g_mtCh[g_chEditSlot].name[sizeof(g_mtCh[g_chEditSlot].name) - 1] = '\0';
     saveMtChannel(g_chEditSlot);
     g_mtChIdx = g_chEditSlot;
     prefs.putUChar("mt_idx", g_mtChIdx);
-    showToast("MT channel saved!");
+    showToast(g_draftLen == 0 ? "MT CH0 synced to preset!" : "MT channel saved!");
     g_screen = SCR_CHANNELS;
   } else if (g_editMode == EDIT_MT_KEY) {
     uint8_t keyBuf[32];
@@ -3736,8 +3752,11 @@ static void handleSerialLine(const String& line) {
     String psk = extractJsonStr(line, "psk");
     int si = line.indexOf("\"slot\":");
     uint8_t slot = (si >= 0) ? uint8_t(constrain(line.substring(si + 7).toInt(), 0, MAX_CH - 1)) : 0;
-    if (net == "mt" && name.length() > 0) {
-      strncpy(g_mtCh[slot].name, name.c_str(), sizeof(g_mtCh[slot].name) - 1);
+    if (net == "mt" && (name.length() > 0 || slot == 0)) {
+      const char* effName = (name.length() == 0 && slot == 0)
+          ? MT_PRESETS[g_mtPresetIdx % MT_PRESET_COUNT].name
+          : name.c_str();
+      strncpy(g_mtCh[slot].name, effName, sizeof(g_mtCh[slot].name) - 1);
       g_mtCh[slot].name[sizeof(g_mtCh[slot].name) - 1] = '\0';
       uint8_t keyBuf[32];
       uint8_t keyLen = 0;

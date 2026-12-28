@@ -147,6 +147,69 @@ int main() {
   assert(nexus::regions::stepRfBw(62.5f, 1) == 125.0f && nexus::regions::stepRfBw(500.0f, 1) == 62.5f);
   assert(nexus::regions::stepRfPreamble(16, 1) == 24 && nexus::regions::stepRfPreamble(32, 1) == 8);
 
+  // 10. Meshtastic 2.8+ presets (LongTurbo US Slot 14 = 908.750 MHz, MediumTurbo, Lite, Narrow, EU_866, EU_N_868)
+  int8_t ltIdx = nexus::regions::findMtPresetByName("LongTurbo");
+  assert(ltIdx == 8);
+  assert(nexus::regions::MT_PRESETS[ltIdx].bwKhz == 500.0f &&
+         nexus::regions::MT_PRESETS[ltIdx].sf == 11 &&
+         nexus::regions::MT_PRESETS[ltIdx].cr == 8);
+  float fUsLt = nexus::regions::mtCalcFreqMhz(0, uint8_t(ltIdx), 0, slot, nSlots);
+  assert(slot == 14 && nSlots == 52 && fUsLt > 908.749f && fUsLt < 908.751f);
+  assert(mtChannelHash("LongTurbo", MT_DEFAULT_PSK) != mtChannelHash("LongFast", MT_DEFAULT_PSK));
+
+  int8_t mtIdx = nexus::regions::findMtPresetByName("MediumTurbo");
+  assert(mtIdx == 9 && nexus::regions::MT_PRESETS[mtIdx].bwKhz == 500.0f &&
+         nexus::regions::MT_PRESETS[mtIdx].sf == 9 && nexus::regions::MT_PRESETS[mtIdx].cr == 5);
+
+  int8_t lifIdx = nexus::regions::findMtPresetByName("LiteFast");
+  int8_t eu866Idx = nexus::regions::findRegionByCode("EU_866");
+  assert(lifIdx == 10 && eu866Idx == 6);
+  float fEu866 = nexus::regions::mtCalcFreqMhz(uint8_t(eu866Idx), uint8_t(lifIdx), 0, slot, nSlots);
+  assert(nSlots == 16 && fEu866 >= 865.6f && fEu866 <= 867.6f);
+
+  int8_t nfIdx = nexus::regions::findMtPresetByName("NarrowFast");
+  int8_t eunIdx = nexus::regions::findRegionByCode("EU_N_868");
+  assert(nfIdx == 12 && eunIdx == 7 && nexus::regions::MT_PRESETS[nfIdx].bwKhz == 62.5f &&
+         nexus::regions::MT_PRESETS[nfIdx].cr == 6);
+  float fEuNarrow = nexus::regions::mtCalcFreqMhz(uint8_t(eunIdx), uint8_t(nfIdx), 0, slot, nSlots);
+  assert(nSlots == 4 && fEuNarrow >= 869.4f && fEuNarrow <= 869.65f);
+
+  // Preset channel auto-sync predicate preserves custom names
+  assert(nexus::regions::isMtPresetChannelName(""));
+  assert(nexus::regions::isMtPresetChannelName("LongFast"));
+  assert(nexus::regions::isMtPresetChannelName("LongTurbo"));
+  assert(nexus::regions::isMtPresetChannelName("NarrowSlow"));
+  assert(!nexus::regions::isMtPresetChannelName("Darkwatch"));
+  assert(!nexus::regions::isMtPresetChannelName("MyPrivateMesh"));
+
+  // 11. Meshtastic 2.8 XEdDSA signed broadcast packet (Data field 10, wire type 2, 64-byte signature)
+  uint8_t sigPb[128];
+  size_t sp = 0;
+  const char* msg28 = "Signed 2.8 LongTurbo broadcast!";
+  size_t m28Len = strlen(msg28);
+  sigPb[sp++] = (1 << 3) | 0; sigPb[sp++] = 1; // portnum = TEXT_MESSAGE_APP
+  sigPb[sp++] = (2 << 3) | 2; sigPb[sp++] = uint8_t(m28Len);
+  memcpy(sigPb + sp, msg28, m28Len); sp += m28Len;
+  sigPb[sp++] = (10 << 3) | 2; // field 10 = Data.xeddsa_signature (bytes)
+  sigPb[sp++] = 64;
+  for (int i = 0; i < 64; ++i) sigPb[sp++] = uint8_t(0xA0 + (i & 0x3F));
+
+  uint8_t sigFrame[160];
+  detail::wr32(sigFrame + 0, 0xFFFFFFFFu);
+  detail::wr32(sigFrame + 4, 0x2828BEEFu); // 2.8 pubkey-derived NodeNum
+  detail::wr32(sigFrame + 8, 0x00280001u);
+  sigFrame[12] = (3 << 5) | 3;
+  sigFrame[13] = mtChannelHash("LongTurbo", MT_DEFAULT_PSK);
+  sigFrame[14] = 0; sigFrame[15] = 0;
+  uint8_t sigNonce[16];
+  mtNonce(0x00280001u, 0x2828BEEFu, sigNonce);
+  detail::aesCtr(MT_DEFAULT_PSK, 16, sigNonce, sigPb, sigFrame + 16, sp);
+
+  MtDecoded sigOut, sigWrongCh;
+  assert(mtDecodeFrame(sigFrame, 16 + sp, sigWrongCh, MT_DEFAULT_PSK, "LongFast") && !sigWrongCh.decrypted);
+  assert(mtDecodeFrame(sigFrame, 16 + sp, sigOut, MT_DEFAULT_PSK, "LongTurbo") && sigOut.decrypted);
+  assert(sigOut.portnum == 1 && sigOut.src == 0x2828BEEFu && std::string(sigOut.text) == msg28);
+
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore
   std::printf("MT_HEX=");

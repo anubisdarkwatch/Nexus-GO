@@ -35,18 +35,21 @@ struct McPresetDef {
   uint16_t preamble;
 };
 
-static constexpr uint8_t REGION_COUNT = 6;
+static constexpr uint8_t REGION_COUNT = 8;
 static constexpr RegionDef REGIONS[REGION_COUNT] = {
-  // code,     label,            start,   end,     maxDbm, defaultMc
-  {"US",      "US (902-928)",    902.0f,  928.0f,  22,     0},
-  {"EU_868",  "EU_868 (869.5)",  869.4f,  869.65f, 22,     1},
-  {"UK_868",  "UK_868 (869.5)",  869.4f,  869.65f, 22,     1},
-  {"ANZ",     "ANZ (915-928)",   915.0f,  928.0f,  22,     3},
-  {"NZ_865",  "NZ_865 (864-868)",864.0f,  868.0f,  22,     4},
-  {"EU_433",  "EU_433 (433-434)",433.0f,  434.0f,  10,     5},
+  // code,       label,             start,   end,     maxDbm, defaultMc
+  {"US",       "US (902-928)",     902.0f,  928.0f,  22,     0},
+  {"EU_868",   "EU_868 (869.5)",   869.4f,  869.65f, 22,     1},
+  {"UK_868",   "UK_868 (869.5)",   869.4f,  869.65f, 22,     1},
+  {"ANZ",      "ANZ (915-928)",    915.0f,  928.0f,  22,     3},
+  {"NZ_865",   "NZ_865 (864-868)", 864.0f,  868.0f,  22,     4},
+  {"EU_433",   "EU_433 (433-434)", 433.0f,  434.0f,  10,     5},
+  // Meshtastic 2.8+ European SRD / Narrow sub-bands (appended to preserve NVS indices 0..5)
+  {"EU_866",   "EU_866 (865-867)", 865.6f,  867.6f,  22,     1},
+  {"EU_N_868", "EU_N_868 (869.5)", 869.4f,  869.65f, 22,     1},
 };
 
-static constexpr uint8_t MT_PRESET_COUNT = 8;
+static constexpr uint8_t MT_PRESET_COUNT = 14;
 static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
   {"LongFast",     "LF",  250.0f, 11, 5},
   {"MediumFast",   "MF",  250.0f,  9, 5},
@@ -56,6 +59,13 @@ static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
   {"LongModerate", "LM",  125.0f, 11, 8},
   {"LongSlow",     "LS",  125.0f, 12, 8},
   {"ShortTurbo",   "ST",  500.0f,  7, 5},
+  // Meshtastic 2.8+ presets (appended at 8..13 to preserve NVS indices 0..7; supported on SX1262 & LR1110)
+  {"LongTurbo",    "LT",  500.0f, 11, 8}, // Meshtastic 2.8+ US default (Slot 14 = 908.750 MHz)
+  {"MediumTurbo",  "MT",  500.0f,  9, 5},
+  {"LiteFast",     "LiF", 125.0f,  9, 5},
+  {"LiteSlow",     "LiS", 125.0f, 10, 5},
+  {"NarrowFast",   "NF",   62.5f,  7, 6},
+  {"NarrowSlow",   "NS",   62.5f,  8, 6},
 };
 
 static constexpr uint8_t MC_PRESET_COUNT = 7;
@@ -154,6 +164,12 @@ inline int8_t findMtPresetByName(const char* name) {
     if (strcmp(MT_PRESETS[i].name, name) == 0) return int8_t(i);
   }
   return -1;
+}
+
+// True when a primary Meshtastic channel name is blank or tracks a standard modem preset name
+// (so switching between LongFast, LongTurbo, MediumFast, etc. auto-syncs CH0's channelHash).
+inline bool isMtPresetChannelName(const char* name) {
+  return !name || !*name || findMtPresetByName(name) >= 0;
 }
 
 inline int8_t findMcPresetByName(const char* name) {
