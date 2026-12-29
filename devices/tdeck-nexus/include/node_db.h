@@ -285,4 +285,36 @@ private:
   uint32_t clock_ = 0;
 };
 
+// ---------- Dual-Mesh Inbox Network Filter Helpers (ALL / Meshtastic / MeshCore) ----------
+enum InboxFilter : uint8_t { INBOX_ALL = 0, INBOX_MT = 1, INBOX_MC = 2 };
+
+template <typename EntryT>
+inline bool inboxEntryMatches(const EntryT& e, InboxFilter f) {
+  return (f == INBOX_ALL) || (f == INBOX_MT && e.net == 0) || (f == INBOX_MC && e.net == 1);
+}
+
+template <typename EntryT, size_t Cap>
+inline int inboxCountFiltered(const EntryT (&ring)[Cap], int head, int totalCount, InboxFilter f) {
+  int n = 0;
+  for (int i = 0; i < totalCount; ++i) {
+    int raw = (head - 1 - i + int(Cap)) % int(Cap);
+    if (inboxEntryMatches(ring[raw], f)) ++n;
+  }
+  return n;
+}
+
+template <typename EntryT, size_t Cap>
+inline int inboxFilteredToRaw(const EntryT (&ring)[Cap], int head, int totalCount, int visRow, InboxFilter f) {
+  if (visRow < 0) return -1;
+  int seen = 0;
+  for (int i = 0; i < totalCount; ++i) {
+    int raw = (head - 1 - i + int(Cap)) % int(Cap);
+    if (inboxEntryMatches(ring[raw], f)) {
+      if (seen == visRow) return raw;
+      ++seen;
+    }
+  }
+  return -1;
+}
+
 } // namespace nexus::nodedb

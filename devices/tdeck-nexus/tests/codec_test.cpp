@@ -518,6 +518,31 @@ int main() {
     nexus::rf::SdrSignalStats spurSt{};
     nexus::rf::classifySdrSpectrum(2448, flatBins, spurSt);
     assert(spurSt.isClockSpur && std::string(spurSt.tag) == "8M CLK SPUR");
+
+    // 13g. v0.8.28: Circular Inbox ALL / MT / MC filter counts & newest-first index mapping (with ring wrap)
+    struct MockMsg { uint8_t net; int seq; };
+    MockMsg ring[8]{};
+    int head = 0, cnt = 0;
+    auto pushMock = [&](uint8_t net, int seq) {
+      ring[head] = {net, seq};
+      head = (head + 1) % 8;
+      if (cnt < 8) ++cnt;
+    };
+    // Push 10 interleaved MT (0) and MC (1) messages across an 8-slot ring so head wraps past 0
+    for (int s = 1; s <= 10; ++s) pushMock(uint8_t(s % 2 == 0 ? 1 : 0), s);
+    // Remaining 8 messages are seq 3..10 (4 MT: 9,7,5,3; 4 MC: 10,8,6,4)
+    assert(cnt == 8 && head == 2);
+    assert((nexus::nodedb::inboxCountFiltered<MockMsg, 8>(ring, head, cnt, nexus::nodedb::INBOX_ALL)) == 8);
+    assert((nexus::nodedb::inboxCountFiltered<MockMsg, 8>(ring, head, cnt, nexus::nodedb::INBOX_MT))  == 4);
+    assert((nexus::nodedb::inboxCountFiltered<MockMsg, 8>(ring, head, cnt, nexus::nodedb::INBOX_MC))  == 4);
+    int mt0 = nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 0, nexus::nodedb::INBOX_MT);
+    int mt3 = nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 3, nexus::nodedb::INBOX_MT);
+    int mc0 = nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 0, nexus::nodedb::INBOX_MC);
+    int mc3 = nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 3, nexus::nodedb::INBOX_MC);
+    assert(mt0 >= 0 && ring[mt0].seq == 9 && mt3 >= 0 && ring[mt3].seq == 3);
+    assert(mc0 >= 0 && ring[mc0].seq == 10 && mc3 >= 0 && ring[mc3].seq == 4);
+    assert((nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 4, nexus::nodedb::INBOX_MT)) == -1);
+    assert((nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, -1, nexus::nodedb::INBOX_MC)) == -1);
   }
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
