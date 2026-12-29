@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.30
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.31
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
-// ALL/MT/MC Filtered Inbox, Sky-Spy Passive Drone Remote ID + UAV OUI, Geiger Foxhunt, 1.83-2.80 GHz SDR, Cloud OTA
+// ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.30-aio";
+  static constexpr const char* FW_VER        = "0.8.31-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.30-aio";
+  static constexpr const char* FW_VER        = "0.8.31-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.30-aio";
+  static constexpr const char* FW_VER        = "0.8.31-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.30-comm";
+  static constexpr const char* FW_VER        = "0.8.31-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -488,6 +488,11 @@ static uint8_t g_brightIdx = 3;
 static uint8_t g_scrTimeoutIdx = 0;   // 0=Always On, 1=30s, 2=60s, 3=90s (NVS "scr_to")
 static constexpr uint32_t SCR_TIMEOUT_MS[4] = {0, 30000u, 60000u, 90000u};
 static constexpr const char* SCR_TIMEOUT_LBL[4] = {"ON", "30s", "60s", "90s"};
+static uint8_t g_updCheckIdx = 0;     // 0=OFF, 1=BOOT, 2=6H, 3=24H (NVS "upd_chk")
+static constexpr const char* UPD_CHK_LBL[4] = {"OFF", "BOOT", "6H", "24H"};
+static constexpr uint32_t UPD_CHK_MS[4] = {0, 0, 6u * 3600000u, 24u * 3600000u};
+static char g_availVer[24] = {0};     // latest available GitHub version if newer than FW_VER
+static uint32_t g_lastUpdCheckMs = 0;
 static uint32_t g_lastActivityMs = 0;
 static bool g_screenOff = false;
 static bool g_relayEnabled = false;
@@ -615,6 +620,41 @@ static void cycleScreenTimeout() {
   showToast(g_scrTimeoutIdx == 0 ? "Screen: Always On"
           : (g_scrTimeoutIdx == 1 ? "Screen off after 30s"
           : (g_scrTimeoutIdx == 2 ? "Screen off after 60s" : "Screen off after 90s")));
+}
+
+static bool hasUpdateAvailable() {
+  return g_availVer[0] != '\0' && isNewerVersion(g_availVer, FW_VER);
+}
+
+static void cycleUpdCheck() {
+  g_updCheckIdx = uint8_t((g_updCheckIdx + 1) & 3);
+  prefs.putUChar("upd_chk", g_updCheckIdx);
+  g_lastUpdCheckMs = millis();
+  if (g_updCheckIdx != 0 && !g_wifiSsid[0]) {
+    showToast("Save Home Wi-Fi in OTA to auto-check!");
+    return;
+  }
+  showToast(g_updCheckIdx == 0 ? "Auto-Check: OFF"
+          : (g_updCheckIdx == 1 ? "Auto-Check: On Boot"
+          : (g_updCheckIdx == 2 ? "Auto-Check: Every 6h" : "Auto-Check: Daily (24h)")));
+}
+
+static void runQuietUpdateCheck() {
+  if (!g_wifiSsid[0]) return;
+  char latest[24] = {0};
+  if (otaCheckQuiet(BOARD_OTA_KEY, g_wifiSsid, g_wifiPass, latest, sizeof(latest), 6000u)) {
+    if (isNewerVersion(latest, FW_VER)) {
+      strncpy(g_availVer, latest, sizeof(g_availVer) - 1);
+      g_availVer[sizeof(g_availVer) - 1] = '\0';
+      prefs.putString("upd_ver", g_availVer);
+      Serial.printf("[AUTO-CHK] Update available: v%s (current v%s)\n", g_availVer, FW_VER);
+    } else {
+      g_availVer[0] = '\0';
+      prefs.putString("upd_ver", "");
+      Serial.printf("[AUTO-CHK] Up to date (v%s)\n", FW_VER);
+    }
+  }
+  g_lastUpdCheckMs = millis();
 }
 
 static uint8_t pollKeyboardRaw() {
@@ -2120,7 +2160,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.30", 310, 8);
+  g.drawRightString("V0.8.31", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2306,6 +2346,15 @@ static void drawTopBar(GFX& g) {
   } else if (g_ackWaitNet >= 0) {
     g.setTextColor(C_GOLD);
     g.drawRightString("ACK WAIT", 312, 49);
+  } else if (hasUpdateAvailable()) {
+    char shortV[12], badge[20];
+    shortVersionDigits(g_availVer, shortV, sizeof(shortV));
+    snprintf(badge, sizeof(badge), "UPD %.7s", shortV);
+    bool glow = ((g_pulseStep & 1u) != 0);
+    g.fillRoundRect(238, 46, 76, 14, 4, glow ? C_GOLD : C_RED_DK);
+    g.drawRoundRect(238, 46, 76, 14, 4, glow ? C_RED_HI : C_GOLD);
+    g.setTextColor(glow ? C_BG : C_GOLD);
+    g.drawCenterString(badge, 276, 49);
   } else {
     g.setTextColor(g_radioReady ? C_MT : C_RED);
     g.drawRightString(g_radioReady ? "READY" : "NO RADIO", 312, 49);
@@ -3001,13 +3050,22 @@ static void drawSettings(GFX& g) {
   g.setTextColor(C_MT);
   g.drawCenterString(regBtn, 174, 65);
 
-  // Tappable [O] WI-FI OTA button in header
-  g.fillRoundRect(220, 63, 92, 12, 3, C_RED_DK);
-  g.drawRoundRect(220, 63, 92, 12, 3, C_RED);
-  g.setTextColor(C_TEXT);
-  g.drawCenterString("[O] WI-FI OTA", 266, 65);
+  // Tappable [O] WI-FI OTA button in header (glows gold when update available)
+  bool updReady = hasUpdateAvailable();
+  bool updGlow  = updReady && ((g_pulseStep & 1u) != 0);
+  g.fillRoundRect(220, 63, 92, 12, 3, updReady ? (updGlow ? C_GOLD : C_MT_DK) : C_RED_DK);
+  g.drawRoundRect(220, 63, 92, 12, 3, updReady ? C_GOLD : C_RED);
+  g.setTextColor(updReady ? (updGlow ? C_BG : C_GOLD) : C_TEXT);
+  if (updReady) {
+    char shortV[12], otaLbl[20];
+    shortVersionDigits(g_availVer, shortV, sizeof(shortV));
+    snprintf(otaLbl, sizeof(otaLbl), "[O] UPD %.6s", shortV);
+    g.drawCenterString(otaLbl, 266, 65);
+  } else {
+    g.drawCenterString("[O] WI-FI OTA", 266, 65);
+  }
 
-  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[36];
+  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[40];
   snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
   if (g_mtCh[g_mtChIdx].pskId == 0)
     snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
@@ -3016,7 +3074,9 @@ static void drawSettings(GFX& g) {
   snprintf(v2, sizeof(v2), "CH%u %s (%uB) >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
   snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
   snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
-  snprintf(v5, sizeof(v5), "%ddBm  Brt%u/4  Scr %s >", int(g_txPower), unsigned(g_brightIdx + 1), SCR_TIMEOUT_LBL[g_scrTimeoutIdx & 3]);
+  snprintf(v5, sizeof(v5), "%ddB B%u Scr:%s Upd:%s",
+           int(g_txPower), unsigned(g_brightIdx + 1),
+           SCR_TIMEOUT_LBL[g_scrTimeoutIdx & 3], UPD_CHK_LBL[g_updCheckIdx & 3]);
 
   const char* labels[6] = {
     "[N] Device Name",
@@ -3024,7 +3084,7 @@ static void drawSettings(GFX& g) {
     "[J] MC Channel",
     "[D] Radio Mode",
     "[B] Auto-Relay",
-    "[P/1-4/T] Pwr/Brt/Scr"
+    "[P/T/U] Pwr/Brt/Scr/Upd"
   };
   const char* vals[6] = { v0, v1, v2, v3, v4, v5 };
   uint16_t vCols[6] = { C_GOLD, C_MT, C_CYAN, C_TEXT, g_relayEnabled ? C_MT : C_RED_HI, C_SOFT };
@@ -4283,8 +4343,10 @@ static void activateSettingRow(int row, int touchX = -1) {
       break;
     case 5:
       if (touchX >= 258) {
+        cycleUpdCheck();
+      } else if (touchX >= 208) {
         cycleScreenTimeout();
-      } else if (touchX >= 205) {
+      } else if (touchX >= 170) {
         g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
         prefs.putUChar("bright", g_brightIdx);
         applyBrightness();
@@ -4413,6 +4475,11 @@ static void handleTouchAt(int x, int y) {
   if (y >= 18 && y <= 42 && x >= 180 && x <= 272) {
     g_relayEnabled = !g_relayEnabled;
     showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
+    return;
+  }
+  // Glowing UPD badge in sub-status bar -> 1-tap open Cloud OTA
+  if (y >= 44 && y <= 63 && x >= 235 && hasUpdateAvailable()) {
+    enterOtaMode();
     return;
   }
   // Home network cards: Green Meshtastic -> MT Inbox, Blue MeshCore -> MC Inbox
@@ -5029,6 +5096,9 @@ static void handleKey(char c) {
     case 't':
       cycleScreenTimeout();
       break;
+    case 'u':
+      cycleUpdCheck();
+      break;
     default: break;
   }
 }
@@ -5495,6 +5565,18 @@ void setup() {
   if (g_txPower != 10 && g_txPower != 17 && g_txPower != 22) g_txPower = 17;
   g_brightIdx = prefs.getUChar("bright", 3) & 3;
   g_scrTimeoutIdx = prefs.getUChar("scr_to", 0) & 3;
+  g_updCheckIdx = prefs.getUChar("upd_chk", 0) & 3;
+  {
+    String av = prefs.getString("upd_ver", "");
+    if (av.length() > 0 && isNewerVersion(av.c_str(), FW_VER)) {
+      strncpy(g_availVer, av.c_str(), sizeof(g_availVer) - 1);
+      g_availVer[sizeof(g_availVer) - 1] = '\0';
+    } else if (av.length() > 0) {
+      prefs.putString("upd_ver", "");
+    }
+  }
+  bool updDueAtBoot = prefs.getBool("upd_due", false);
+  if (updDueAtBoot) prefs.putBool("upd_due", false);
   loadChannelsFromPrefs();
   restoreInbox();
   loadRegionFromPrefs();
@@ -5521,6 +5603,18 @@ void setup() {
   tft.setRotation(1);
 #endif
   tft.fillScreen(C_BG);
+  applyBrightness();
+
+  // Optional quiet GitHub update check BEFORE allocating the 150 KB sprite on ESP32-S3
+  // so Wi-Fi + TLS always runs with >250 KB contiguous DRAM and zero heap fragmentation.
+  if (g_wifiSsid[0] && (updDueAtBoot || g_updCheckIdx >= 1)) {
+    tft.setFont(&fonts::DejaVu12);
+    tft.setTextColor(C_CYAN);
+    tft.drawCenterString("Checking GitHub for updates...", 160, 112);
+    runQuietUpdateCheck();
+    tft.fillScreen(C_BG);
+  }
+  g_lastUpdCheckMs = millis();
 
   // Full-screen 320x240 zero-flicker sprite buffer
   spr.setColorDepth(16);
@@ -5529,7 +5623,6 @@ void setup() {
   g_p45SideSpr.setColorDepth(16);
   g_hasSideSprite = (g_p45SideSpr.createSprite(P45_SIDE_W, P45_LCD_H) != nullptr);
 #endif
-  applyBrightness();
 
   // Exact Web UI Anubis Darkwatch intro animation while initializing LoRa radio
   uint32_t splashT0 = millis();
@@ -5718,8 +5811,24 @@ void loop() {
   if (scrTo && !g_screenOff && g_screen != SCR_OTA && g_screen != SCR_RF && (now - g_lastActivityMs) >= scrTo) {
     screenSleep();
   }
+  // Periodic scheduled update check (6H / 24H) when idle on HOME with saved Wi-Fi
+  uint32_t updPeriod = UPD_CHK_MS[g_updCheckIdx & 3];
+  if (updPeriod && g_wifiSsid[0] && g_screen == SCR_HOME && !rxLocked &&
+      (now - g_lastUpdCheckMs) >= updPeriod && (now - g_lastActivityMs) >= 15000u) {
+    g_lastUpdCheckMs = now;
+#if defined(NEXUS_BOARD_P45)
+    runQuietUpdateCheck();
+    g_dirty = true;
+#else
+    // On ESP32-S3, defer quiet TLS check to a clean warm restart (preserves .noinit Inbox!)
+    prefs.putBool("upd_due", true);
+    delay(60);
+    ESP.restart();
+#endif
+  }
   const bool liveRfHud = (g_screen == SCR_RF && (g_rfTab == rf::RF_TAB_FOXHUNT || g_rfTab == rf::RF_TAB_SKYSPY));
-  if (!g_screenOff && !rxLocked && (g_dirty || ((g_screen == SCR_HOME || liveRfHud) && (now - g_lastUiMs) >= 650u))) {
+  const bool pulseUpd  = hasUpdateAvailable() && g_screen != SCR_OTA && g_screen != SCR_COMPOSE;
+  if (!g_screenOff && !rxLocked && (g_dirty || ((g_screen == SCR_HOME || liveRfHud || pulseUpd) && (now - g_lastUiMs) >= 650u))) {
     g_pulseStep++;
     renderUi();
   }

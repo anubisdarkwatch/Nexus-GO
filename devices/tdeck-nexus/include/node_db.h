@@ -326,4 +326,50 @@ inline int inboxFilteredToRaw(const EntryT (&ring)[Cap], int head, int totalCoun
   return -1;
 }
 
+// ---------- Firmware Semver Comparison Helpers (for Quiet Cloud Update Checks) ----------
+inline bool parseSemver3(const char* s, int& maj, int& min, int& pat) {
+  maj = min = pat = 0;
+  if (!s || !*s) return false;
+  if (*s == 'v' || *s == 'V') ++s;
+  int vals[3] = {0, 0, 0};
+  int part = 0;
+  bool anyDigit = false;
+  for (; *s && part < 3; ++s) {
+    if (*s >= '0' && *s <= '9') {
+      vals[part] = vals[part] * 10 + (*s - '0');
+      anyDigit = true;
+    } else if (*s == '.') {
+      ++part;
+    } else {
+      break; // stop at "-aio", "-comm", etc.
+    }
+  }
+  if (!anyDigit) return false;
+  maj = vals[0]; min = vals[1]; pat = vals[2];
+  return true;
+}
+
+// Returns true strictly when remoteVer > curVer (guards against stale CDN downgrades)
+inline bool isNewerVersion(const char* remoteVer, const char* curVer) {
+  int rMaj, rMin, rPat, cMaj, cMin, cPat;
+  if (!parseSemver3(remoteVer, rMaj, rMin, rPat)) return false;
+  if (!parseSemver3(curVer, cMaj, cMin, cPat)) return false;
+  if (rMaj != cMaj) return rMaj > cMaj;
+  if (rMin != cMin) return rMin > cMin;
+  return rPat > cPat;
+}
+
+inline void shortVersionDigits(const char* ver, char* out, size_t cap) {
+  if (!out || cap == 0) return;
+  out[0] = '\0';
+  if (!ver) return;
+  if (*ver == 'v' || *ver == 'V') ++ver;
+  size_t n = 0;
+  while (ver[n] && ver[n] != '-' && n + 1 < cap) {
+    out[n] = ver[n];
+    ++n;
+  }
+  out[n] = '\0';
+}
+
 } // namespace nexus::nodedb

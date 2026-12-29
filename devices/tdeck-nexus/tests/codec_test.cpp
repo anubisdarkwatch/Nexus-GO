@@ -672,6 +672,17 @@ int main() {
       assert(!gFox.pollGeigerTick(1020u, hz)); // too soon (< 55 ms)
       assert(gFox.pollGeigerTick(1060u, hz));  // >= 55 ms fires next tick!
       assert(!gFox.pollGeigerTick(20000u, hz)); // > 15s stale auto-silences Geiger!
+
+      // 14e. v0.8.31: Semver comparison & short badge digits for quiet OTA auto-check
+      assert(nexus::nodedb::isNewerVersion("0.8.32-aio", "0.8.31-aio"));
+      assert(nexus::nodedb::isNewerVersion("0.9.0-comm", "0.8.31-comm"));
+      assert(nexus::nodedb::isNewerVersion("1.0.0", "0.99.99-aio"));
+      assert(!nexus::nodedb::isNewerVersion("0.8.31-aio", "0.8.31-aio"));
+      assert(!nexus::nodedb::isNewerVersion("0.8.30-aio", "0.8.31-aio"));
+      assert(!nexus::nodedb::isNewerVersion("", "0.8.31-aio"));
+      char sv[12];
+      nexus::nodedb::shortVersionDigits("0.8.32-comm", sv, sizeof(sv));
+      assert(std::string(sv) == "0.8.32");
     }
   }
 

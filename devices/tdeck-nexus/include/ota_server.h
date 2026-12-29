@@ -603,4 +603,66 @@ static void serviceOtaServer() {
   if (g_ota.active && g_otaSrv) g_otaSrv->handleClient();
 }
 
+// Quiet, STA-only manifest check (no SoftAP started). Fetches ota.json from GitHub HTTPS,
+// extracts boardKey's "version" into outVer, and immediately turns Wi-Fi OFF.
+// On ESP32-S3, call at boot before allocating the 150 KB framebuffer so TLS has >250 KB heap.
+static bool otaCheckQuiet(const char* boardKey, const char* savedSsid, const char* savedPass,
+                          char* outVer, size_t outCap, uint32_t wifiTimeoutMs = 6000u) {
+  if (!boardKey || !savedSsid || !*savedSsid || !outVer || outCap < 8) return false;
+  outVer[0] = '\0';
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect(false);
+  delay(40);
+  WiFi.begin(savedSsid, savedPass ? savedPass : "");
+
+  uint32_t t0 = millis();
+  while (WiFi.status() != WL_CONNECTED && (millis() - t0) < wifiTimeoutMs) {
+    delay(120);
+  }
+  if (WiFi.status() != WL_CONNECTED) {
+    WiFi.disconnect(true);
+    WiFi.mode(WIFI_OFF);
+    return false;
+  }
+
+  configTime(0, 0, "pool.ntp.org", "time.google.com");
+  uint32_t nt0 = millis();
+  while (time(nullptr) < 1700000000L && (millis() - nt0) < 1500u) {
+    delay(80);
+  }
+
+  bool ok = false;
+  {
+    WiFiClientSecure client;
+    client.setCACert(OTA_ROOT_CA_PEM);
+    client.setTimeout(8);
+    HTTPClient http;
+    http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+    http.setTimeout(8000);
+    if (http.begin(client, OTA_MANIFEST_URL)) {
+      int code = http.GET();
+      if (code == 200) {
+        String json = http.getString();
+        String keyPat = String("\"") + boardKey + "\"";
+        int kpos = json.indexOf(keyPat);
+        if (kpos >= 0) {
+          String ver = otaJsonStr(json, kpos, "version");
+          if (ver.length() > 0 && ver.length() < outCap) {
+            strncpy(outVer, ver.c_str(), outCap - 1);
+            outVer[outCap - 1] = '\0';
+            ok = true;
+          }
+        }
+      }
+      http.end();
+    }
+    client.stop();
+  }
+
+  WiFi.disconnect(true);
+  WiFi.mode(WIFI_OFF);
+  return ok;
+}
+
 } // namespace nexus::ota
