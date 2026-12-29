@@ -31,7 +31,7 @@ export const boards={
  ],
  "P45": [
   "CrowPanel 5 P4",
-  "0.8.26-aio",
+  "0.8.27-aio",
   "ESP32-P4",
   [
    16
@@ -180,11 +180,11 @@ export const images={
   ]
  },
  "DeckAio": {
-  "sha": "cbabdf82421861dcd2fd7120a117321760c4ba70601c88dda0257a27b23f72e9",
-  "len": 1253136,
+  "sha": "be8dadb2675487a8d36de359939f69054c40d54fb584c840d948d0ab4d2a4b8d",
+  "len": 1278512,
   "slots": [],
-  "version": "0.8.26-comm",
-  "appSHA": "cf741d3357b42e66bdecbbb26ba61e4a9f85fe695135b6c7256213d746a4d1c6"
+  "version": "0.8.27-comm",
+  "appSHA": "e7e5ce539e9972ecfca2af271bb240504bb28d76cd739ed767226876b0b59a1b"
  },
  "Lab": {
   "sha": "b30a141df4f2a992223eb4bf74726b4d235f928db44d83ddc7ee90fa72f82030",
@@ -271,25 +271,25 @@ export const images={
   "appSHA": "7466c350f9cc7b0a5717bfc8b00f76a272ca5ee20049edabcba7818cbd13168c"
  },
  "M9aio": {
-  "sha": "97643f5594a821ea56ae70601bd5e01965bbed265ddfc820ee80a5f231c42a57",
-  "len": 1262688,
+  "sha": "2a9e5411621add64486163cb4e9b6137cb5d0c03d094218b75c0d72b38b9ed1b",
+  "len": 1287920,
   "slots": [],
-  "version": "0.8.26-aio",
-  "appSHA": "344af416db57990154d19fd22d62fc08ee04fe98676a6a728f678a1cfa3bf2a4"
+  "version": "0.8.27-aio",
+  "appSHA": "cb2f3576ea678fe93cafe43cde2fe0c7e755e438371618716dfecdd36015e40f"
  },
  "L2aio": {
-  "sha": "db620b5724b4dde028b127d81ffbe79a6755af6130d80b944d6c0af36a04bb12",
-  "len": 1254448,
+  "sha": "dcb6319918fde00cad0bd1ae6112047033f6b8462456c767b292a41a00caded8",
+  "len": 1280128,
   "slots": [],
-  "version": "0.8.26-aio",
-  "appSHA": "ba21cf5b5c460e7ec8180cedeb5f7fa3908c366d64f2a1d8d4d3c1a1899321b2"
+  "version": "0.8.27-aio",
+  "appSHA": "b3511fc783da4097a8ffd33d76e5ee8a4d18ad468188499124952eaba91f3a10"
  },
  "P45aio": {
-  "sha": "f1b62fb2197b65c3262b41296a39992c0c5dabbb8977374676d489ce6cd0d584",
-  "len": 1341376,
+  "sha": "20c9e3a154d4fe8d12ab251190ddf3bd297d54dd8b4590c69554e026d80c57db",
+  "len": 1368336,
   "slots": [],
-  "version": "0.8.26-aio",
-  "appSHA": "c7826d128da88f55646d36f2255799737c886d93450216ccfba34fb80fe62913"
+  "version": "0.8.27-aio",
+  "appSHA": "8eb2f1b551f7675b97908d66e01ed010ac22ff3591ab4dfd3e0318d771133689"
  },
  "M9fs": {
   "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",
