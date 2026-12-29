@@ -114,6 +114,15 @@ public:
     return n;
   }
 
+  // Number of known peers on one network (0 = Meshtastic, 1 = MeshCore)
+  size_t countNet(uint8_t net) const {
+    size_t n = 0;
+    for (size_t i = 0; i < Cap; ++i) {
+      if (entries_[i].used && entries_[i].net == net) ++n;
+    }
+    return n;
+  }
+
   const NodeEntry* findMt(uint32_t nodeId) const {
     if (nodeId == 0 || nodeId == 0xFFFFFFFFu) return nullptr;
     for (size_t i = 0; i < Cap; ++i) {

@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.29
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.30
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Passive Drone Remote ID + UAV OUI, Geiger Foxhunt, 1.83-2.80 GHz SDR, Cloud OTA
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.29-aio";
+  static constexpr const char* FW_VER        = "0.8.30-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.29-aio";
+  static constexpr const char* FW_VER        = "0.8.30-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.29-aio";
+  static constexpr const char* FW_VER        = "0.8.30-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.29-comm";
+  static constexpr const char* FW_VER        = "0.8.30-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -2120,7 +2120,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.29", 310, 8);
+  g.drawRightString("V0.8.30", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2363,19 +2363,26 @@ static void drawHome(GFX& g) {
     g.setTextColor(border);
     g.drawString(i == 0 ? "Meshtastic" : "MeshCore", x + 28, y + 7);
 
-    // Big crisp RX counter
+    // Big crisp MESSAGE counter (matches the MT / MC Inbox feed opened when tapping this card)
+    const int msgN = inboxCountFiltered<InboxEntry, MAX_INBOX>(g_inbox, g_inboxHead, g_inboxCount,
+                                                               i == 0 ? INBOX_MT : INBOX_MC);
+    const unsigned nodeN = unsigned(g_nodeDb.countNet(uint8_t(i)));
     char num[16];
-    snprintf(num, sizeof(num), "%lu", (unsigned long)g_rxCount[i]);
+    snprintf(num, sizeof(num), "%d", msgN);
     g.setFont(&fonts::Font4);
     g.setTextColor(i == 0 ? C_MT : C_CYAN);
     g.drawString(num, x + 10, y + 29);
 
     g.setFont(&fonts::DejaVu9);
+    char msgLbl[24];
+    if (nodeN > 0) snprintf(msgLbl, sizeof(msgLbl), "MSGS · %u NODE%s", nodeN, nodeN == 1 ? "" : "S");
+    else           snprintf(msgLbl, sizeof(msgLbl), "MESSAGES");
     g.setTextColor(C_SOFT);
-    g.drawRightString("RAW RX", x + w - 9, y + 29);
-    char txStr[28];
-    snprintf(txStr, sizeof(txStr), "TX %lu OK %lu", (unsigned long)g_txCount[i], (unsigned long)g_okCount[i]);
-    g.setTextColor(g_okCount[i] > 0 ? C_MT : C_GOLD);
+    g.drawRightString(msgLbl, x + w - 9, y + 29);
+    char txStr[32];
+    snprintf(txStr, sizeof(txStr), "RAW %lu TX %lu OK %lu", (unsigned long)g_rxCount[i],
+             (unsigned long)g_txCount[i], (unsigned long)g_okCount[i]);
+    g.setTextColor(g_okCount[i] > 0 ? C_MT : C_MUTED);
     g.drawRightString(txStr, x + w - 9, y + 40);
 
     // Active channel + live regional frequency inside card
@@ -3827,9 +3834,10 @@ static void drawP45Sidebar(LGFX_Sprite& s) {
       snprintf(fr, sizeof(fr), "%.3f", PROFILES[i].freqMhz);
     s.setTextColor(C_SOFT);
     s.drawRightString(fr, 145, y + 5);
-    char cnt[28];
-    snprintf(cnt, sizeof(cnt), "RX %lu  TX %lu  OK %lu",
-             (unsigned long)g_rxCount[i], (unsigned long)g_txCount[i], (unsigned long)g_okCount[i]);
+    char cnt[40];
+    snprintf(cnt, sizeof(cnt), "MSG %d  RAW %lu  TX %lu",
+             inboxCountFiltered<InboxEntry, MAX_INBOX>(g_inbox, g_inboxHead, g_inboxCount, i == 0 ? INBOX_MT : INBOX_MC),
+             (unsigned long)g_rxCount[i], (unsigned long)g_txCount[i]);
     s.setTextColor(C_TEXT);
     s.drawString(cnt, 15, y + 22);
   }

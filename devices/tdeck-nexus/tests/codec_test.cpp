@@ -435,6 +435,8 @@ int main() {
     db.upsertMcAdvert(advDec.sender, advDec.advertType, advDec.pubkeyPrefix,
                       advDec.hasPos, advDec.latE7, advDec.lonE7, -61.0f, 10.0f, 0, 120u);
     assert(db.findBySenderLabel(1, "GulfTower") != nullptr);
+    // v0.8.30: per-network node counts shown on Home cards ("MSGS · n NODES")
+    assert(db.countNet(0) == 1 && db.countNet(1) == 1 && db.count() == 2);
 
     // 13e. Meshtastic Unicast Auto-ACK guards + AES-CTR & 2.8 AES-CCM ROUTING_APP ACK roundtrip
     const uint32_t myId = 0x44556677u;
