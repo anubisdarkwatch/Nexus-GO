@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.28
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.29
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
-// ALL/MT/MC Filtered Inbox + Home-Card Chat Flow, NodeDB Callsigns + Auto-ACK + GPS Foxhunt, 1.83-2.80 GHz SDR, Cloud OTA
+// ALL/MT/MC Filtered Inbox, Sky-Spy Passive Drone Remote ID + UAV OUI, Geiger Foxhunt, 1.83-2.80 GHz SDR, Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.28-aio";
+  static constexpr const char* FW_VER        = "0.8.29-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.28-aio";
+  static constexpr const char* FW_VER        = "0.8.29-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.28-aio";
+  static constexpr const char* FW_VER        = "0.8.29-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.28-comm";
+  static constexpr const char* FW_VER        = "0.8.29-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -56,6 +56,7 @@
 #include "rx_scheduler.h"
 #include "radio_regions.h"
 #include "rf_tools.h"
+#include "sky_spy.h"
 #include "esp_sdr_s3.h"
 #include "ota_server.h"
 
@@ -201,6 +202,26 @@ static uint8_t g_subSweepCursor = 0;
 static int8_t g_subSweepBuf[rf::SPEC_BINS] = {0};
 static bool g_subRadioPrepped = false;
 static uint32_t g_lastSdrCaptureMs = 0;
+
+// Sky-Spy Passive Drone Remote ID (ASTM F3411) + UAV OUI Recon State
+static skyspy::SkyTrackTable<16> g_skyTable;
+static uint8_t  g_skySelIdx = 0;
+static bool     g_skyActive = false;
+static bool     g_skyAudioAlerts = true;
+static uint8_t  g_skyHopIdx = 0;
+static uint8_t  g_skyCurCh  = 6;
+static uint32_t g_lastSkyHopMs = 0;
+static uint8_t  g_skyChirpRem = 0;
+static uint32_t g_nextSkyChirpMs = 0;
+static constexpr uint8_t SKY_HOP_SEQ[18] = {6, 1, 6, 11, 6, 2, 3, 4, 6, 5, 7, 8, 6, 9, 10, 11, 12, 13};
+#if !defined(NEXUS_BOARD_P45)
+static portMUX_TYPE g_skyMux = portMUX_INITIALIZER_UNLOCKED;
+static skyspy::SkyParsedFrame g_skyQueue[8];
+static uint8_t g_skyQHead = 0;
+static uint8_t g_skyQCount = 0;
+#else
+static bool g_skyP4ScanRunning = false;
+#endif
 
 static constexpr uint8_t SDR24_PRESET_COUNT = 10;
 static constexpr uint16_t SDR24_PRESET_MHZ[SDR24_PRESET_COUNT] = {
@@ -1337,8 +1358,145 @@ static void calcSubGhzSpan(float& outStart, float& outEnd) {
   if (outEnd <= outStart + 0.2f) outEnd = outStart + 1.0f;
 }
 
+// ---------- Sky-Spy Passive 2.4 GHz Promiscuous / Wi-Fi Recon & Geiger Foxhunt ----------
+#if !defined(NEXUS_BOARD_P45)
+static void skyWifiPromiscCb(void* buf, wifi_promiscuous_pkt_type_t type) {
+  if (type != WIFI_PKT_MGMT || !buf) return;
+  const wifi_promiscuous_pkt_t* pkt = static_cast<const wifi_promiscuous_pkt_t*>(buf);
+  int sigLen = pkt->rx_ctrl.sig_len;
+  if (sigLen < 24) return;
+  // Strip trailing 4-byte 802.11 FCS appended by ESP32 MAC hardware
+  size_t frameLen = (sigLen > 28) ? size_t(sigLen - 4) : size_t(sigLen);
+  skyspy::SkyParsedFrame parsed;
+  if (!skyspy::parse80211MgmtFrame(pkt->payload, frameLen, int8_t(pkt->rx_ctrl.rssi),
+                                   uint8_t(pkt->rx_ctrl.channel), parsed)) {
+    return;
+  }
+  portENTER_CRITICAL(&g_skyMux);
+  uint8_t slot = uint8_t((g_skyQHead + g_skyQCount) & 7u);
+  g_skyQueue[slot] = parsed;
+  if (g_skyQCount < 8u) g_skyQCount++;
+  else g_skyQHead = uint8_t((g_skyQHead + 1u) & 7u);
+  portEXIT_CRITICAL(&g_skyMux);
+}
+#endif
+
+static void startSkySpyHardware() {
+  if (g_skyActive) return;
+#if !defined(NEXUS_BOARD_P45)
+  if (g_hasSprite && ESP.getFreeHeap() < 76000u) {
+    spr.deleteSprite();
+    g_hasSprite = false;
+    tft.fillScreen(C_BG);
+  }
+  g_sdrUsedWifi = true;
+  portENTER_CRITICAL(&g_skyMux);
+  g_skyQHead = 0;
+  g_skyQCount = 0;
+  portEXIT_CRITICAL(&g_skyMux);
+
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  esp_wifi_set_ps(WIFI_PS_NONE);
+  wifi_promiscuous_filter_t filt{};
+  filt.filter_mask = WIFI_PROMIS_FILTER_MASK_MGMT;
+  esp_wifi_set_promiscuous_filter(&filt);
+  esp_wifi_set_promiscuous_rx_cb(&skyWifiPromiscCb);
+  esp_wifi_set_promiscuous(true);
+  g_skyHopIdx = 0;
+  g_skyCurCh = SKY_HOP_SEQ[0];
+  esp_wifi_set_channel(g_skyCurCh, WIFI_SECOND_CHAN_NONE);
+  g_lastSkyHopMs = millis();
+#else
+  WiFi.mode(WIFI_STA);
+  WiFi.disconnect();
+  WiFi.scanNetworks(true, true, true, 105);
+  g_skyP4ScanRunning = true;
+  g_skyCurCh = 6;
+#endif
+  g_skyActive = true;
+}
+
+static void stopSkySpyHardware() {
+  if (!g_skyActive) return;
+#if !defined(NEXUS_BOARD_P45)
+  esp_wifi_set_promiscuous(false);
+  esp_wifi_set_promiscuous_rx_cb(nullptr);
+#else
+  WiFi.scanDelete();
+  g_skyP4ScanRunning = false;
+#endif
+  WiFi.mode(WIFI_OFF);
+  g_skyActive = false;
+  g_skyChirpRem = 0;
+#if defined(NEXUS_BOARD_L2)
+  l2PcaWrite(L2_EXP_LED_USER, false);
+#endif
+}
+
+static void emitSkySpyJson(const skyspy::SkyTrack& t) {
+  if (!g_jsonSerial) return;
+  char macStr[18];
+  snprintf(macStr, sizeof(macStr), "%02x:%02x:%02x:%02x:%02x:%02x",
+           unsigned(t.mac[0]), unsigned(t.mac[1]), unsigned(t.mac[2]),
+           unsigned(t.mac[3]), unsigned(t.mac[4]), unsigned(t.mac[5]));
+  int alt = (t.heightAglM > -900) ? int(t.heightAglM) : (t.altGeoM > -900 ? int(t.altGeoM) : 0);
+  // Includes exact colonelpanichacks/Sky-Spy + drone-mesh-mapper JSON keys for USB map compatibility
+  Serial.printf("{\"type\":\"sky_spy\",\"rid\":%s,\"vendor\":\"%s\",\"mac\":\"%s\",\"rssi\":%d,"
+                "\"drone_lat\":%.6f,\"drone_long\":%.6f,\"drone_altitude\":%d,"
+                "\"pilot_lat\":%.6f,\"pilot_long\":%.6f,\"basic_id\":\"%s\"}\n",
+                t.isRemoteId ? "true" : "false",
+                t.vendor, macStr, int(t.rssi),
+                t.hasPos ? (double(t.latE7) * 1e-7) : 0.0,
+                t.hasPos ? (double(t.lonE7) * 1e-7) : 0.0,
+                alt,
+                t.hasPilotPos ? (double(t.pilotLatE7) * 1e-7) : 0.0,
+                t.hasPilotPos ? (double(t.pilotLonE7) * 1e-7) : 0.0,
+                t.uasId[0] ? t.uasId : t.ssid);
+}
+
+static void transmitSkySpyAlert() {
+  size_t cnt = g_skyTable.count();
+  if (cnt == 0) {
+    showToast("No UAV / Remote ID track to report");
+    return;
+  }
+  if (g_skySelIdx >= cnt) g_skySelIdx = 0;
+  const skyspy::SkyTrack* sel = g_skyTable.byRecency(g_skySelIdx);
+  if (!sel) return;
+  char alertMsg[120];
+  skyspy::formatSkyMeshAlert(*sel, alertMsg, sizeof(alertMsg));
+  TxTarget alertTgt = (g_target == TGT_MC) ? TGT_MC : ((g_target == TGT_BOTH) ? TGT_BOTH : TGT_MT);
+  sendCompose(alertTgt, alertMsg);
+}
+
+static void serviceFoxhuntGeiger() {
+  uint32_t now = millis();
+  g_foxhunt.tickTimeout(now);
+  bool wasOn = g_foxhunt.geigerPulseOn;
+  uint16_t hz = 0;
+  if (g_foxhunt.pollGeigerTick(now, hz)) {
+#if defined(NEXUS_BOARD_M9)
+    m9Beep(hz, 18);
+#elif defined(NEXUS_BOARD_L2)
+    l2PcaWrite(L2_EXP_LED_USER, true);
+#endif
+    g_dirty = true;
+  } else if (wasOn != g_foxhunt.geigerPulseOn) {
+#if defined(NEXUS_BOARD_L2)
+    l2PcaWrite(L2_EXP_LED_USER, false);
+#endif
+    g_dirty = true;
+  }
+}
+
 static void stopRfSweepHardware(bool resumeMeshRx = true) {
   espsdr::stop();
+  stopSkySpyHardware();
+#if defined(NEXUS_BOARD_L2)
+  l2PcaWrite(L2_EXP_LED_USER, false);
+#endif
+  g_foxhunt.geigerPulseOn = false;
   g_subRadioPrepped = false;
   g_subSweepCursor = 0;
   if (resumeMeshRx && g_radioReady) {
@@ -1348,7 +1506,8 @@ static void stopRfSweepHardware(bool resumeMeshRx = true) {
 }
 
 static void configureRfTab(rf::RfToolTab tab) {
-  stopRfSweepHardware(tab == rf::RF_TAB_FOXHUNT);
+  const bool keepMeshLoRaLive = (tab == rf::RF_TAB_FOXHUNT || tab == rf::RF_TAB_SKYSPY);
+  stopRfSweepHardware(keepMeshLoRaLive);
   g_rfTab = tab;
   g_rfPaused = false;
   if (tab == rf::RF_TAB_SUBGHZ) {
@@ -1375,6 +1534,8 @@ static void configureRfTab(rf::RfToolTab tab) {
       g_rfWf.reset(2400.0f, 2485.0f, -114.0f, -28.0f);
     }
     espsdr::start();
+  } else if (tab == rf::RF_TAB_SKYSPY) {
+    startSkySpyHardware();
   }
   g_dirty = true;
 }
@@ -1479,6 +1640,79 @@ static void serviceRfSuite() {
         g_dirty = true;
       }
     }
+  } else if (g_rfTab == rf::RF_TAB_SKYSPY) {
+    uint32_t now = millis();
+    // Non-blocking 3-chirp Sky-Spy new-drone alert cadence
+    if (g_skyChirpRem > 0 && now >= g_nextSkyChirpMs) {
+      g_skyChirpRem--;
+      g_nextSkyChirpMs = now + 135u;
+#if defined(NEXUS_BOARD_M9)
+      if (g_skyAudioAlerts) m9Beep(1180 + (2 - g_skyChirpRem) * 260, 55);
+#elif defined(NEXUS_BOARD_L2)
+      if (g_skyAudioAlerts) l2PcaWrite(L2_EXP_LED_USER, (g_skyChirpRem & 1) == 0);
+#endif
+    }
+#if !defined(NEXUS_BOARD_P45)
+    // Drain lock-protected promiscuous 802.11 OpenDroneID / UAV-OUI detection queue
+    for (int drain = 0; drain < 8; ++drain) {
+      skyspy::SkyParsedFrame ev;
+      bool hasEv = false;
+      portENTER_CRITICAL(&g_skyMux);
+      if (g_skyQCount > 0) {
+        ev = g_skyQueue[g_skyQHead];
+        g_skyQHead = uint8_t((g_skyQHead + 1u) & 7u);
+        g_skyQCount--;
+        hasEv = true;
+      }
+      portEXIT_CRITICAL(&g_skyMux);
+      if (!hasEv) break;
+      bool isNew = g_skyTable.upsert(ev, now);
+      const skyspy::SkyTrack* newest = g_skyTable.byRecency(0);
+      if (newest) emitSkySpyJson(*newest);
+      if (isNew && g_skyAudioAlerts) {
+        g_skyChirpRem = 3;
+        g_nextSkyChirpMs = now;
+      }
+      g_dirty = true;
+    }
+    // Weighted 2.4 GHz channel hop (biases NAN/Beacon Ch 6 + Ch 1/11 while covering Ch 1..13)
+    if ((now - g_lastSkyHopMs) >= 140u) {
+      g_lastSkyHopMs = now;
+      g_skyHopIdx = uint8_t((g_skyHopIdx + 1u) % sizeof(SKY_HOP_SEQ));
+      g_skyCurCh = SKY_HOP_SEQ[g_skyHopIdx];
+      esp_wifi_set_channel(g_skyCurCh, WIFI_SECOND_CHAN_NONE);
+      if ((g_skyHopIdx & 3u) == 0u) g_dirty = true;
+    }
+#else
+    int16_t st = WiFi.scanComplete();
+    if (st >= 0) {
+      for (int n = 0; n < st; ++n) {
+        const uint8_t* bssid = WiFi.BSSID(n);
+        String ssid = WiFi.SSID(n);
+        const char* vOui  = skyspy::lookupUavOui(bssid);
+        const char* vSsid = skyspy::lookupUavSsid(ssid.c_str());
+        const char* vend  = vOui ? vOui : vSsid;
+        if (vend && bssid) {
+          skyspy::SkyParsedFrame f{};
+          f.isOuiMatch = true;
+          f.isRemoteId = (strcmp(vend, "RemoteID") == 0 || strcmp(vend, "ASTM-RID") == 0);
+          memcpy(f.mac, bssid, 6);
+          f.rssi    = int8_t(constrain(int(WiFi.RSSI(n)), -127, -10));
+          f.channel = uint8_t(constrain(int(WiFi.channel(n)), 1, 14));
+          strncpy(f.vendor, vend, sizeof(f.vendor) - 1);
+          strncpy(f.ssid, ssid.c_str(), sizeof(f.ssid) - 1);
+          bool isNew = g_skyTable.upsert(f, now);
+          const skyspy::SkyTrack* newest = g_skyTable.byRecency(0);
+          if (newest && isNew) emitSkySpyJson(*newest);
+        }
+      }
+      WiFi.scanDelete();
+      WiFi.scanNetworks(true, true, true, 105);
+      g_dirty = true;
+    } else if (st == WIFI_SCAN_FAILED) {
+      WiFi.scanNetworks(true, true, true, 105);
+    }
+#endif
   }
 }
 
@@ -1605,12 +1839,7 @@ static void handleReceivedPacket(uint8_t prof) {
           hit = g_foxhunt.onPacket(0, g_foxhunt.targetSender, mt.hops, rssi, snr, nowMs);
         }
         if (hit) {
-#if defined(NEXUS_BOARD_M9)
-          if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT && g_foxhunt.soundClicks) {
-            int pct = rf::loraRssiToPct(g_foxhunt.fastRssi);
-            m9Beep(uint16_t(650 + pct * 15), 22);
-          }
-#endif
+          g_foxhunt.lastGeigerMs = 0; // trigger immediate Geiger cadence update on fresh packet
         }
       }
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
@@ -1891,7 +2120,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.28", 310, 8);
+  g.drawRightString("V0.8.29", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3102,30 +3331,37 @@ static void drawRfSuite(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
 
-  // Top mode bar: [1 SUB-G] [2 FOXHUNT] [3 2.4G SDR] [DONE]
+  // Top 4-mode bar: [1 SUB-G] [2 FOXHUNT] [3 2.4G SDR] [4 SKY-SPY] [EXIT]
   const bool t0 = (g_rfTab == rf::RF_TAB_SUBGHZ);
   const bool t1 = (g_rfTab == rf::RF_TAB_FOXHUNT);
   const bool t2 = (g_rfTab == rf::RF_TAB_SDR24);
+  const bool t3 = (g_rfTab == rf::RF_TAB_SKYSPY);
+  const uint16_t skyCol = (g_skyTable.count() > 0) ? C_RED_HI : C_MC_VIO;
 
-  g.fillRoundRect(6, 64, 78, 15, 4, t0 ? C_MT : C_CARD);
-  g.drawRoundRect(6, 64, 78, 15, 4, C_MT);
+  g.fillRoundRect(5, 64, 63, 15, 4, t0 ? C_MT : C_CARD);
+  g.drawRoundRect(5, 64, 63, 15, 4, C_MT);
   g.setTextColor(t0 ? C_BG : C_MT);
-  g.drawCenterString("SUB-G WF", 45, 67);
+  g.drawCenterString("SUB-G", 36, 67);
 
-  g.fillRoundRect(88, 64, 84, 15, 4, t1 ? C_GOLD : C_CARD);
-  g.drawRoundRect(88, 64, 84, 15, 4, C_GOLD);
+  g.fillRoundRect(71, 64, 67, 15, 4, t1 ? C_GOLD : C_CARD);
+  g.drawRoundRect(71, 64, 67, 15, 4, C_GOLD);
   g.setTextColor(t1 ? C_BG : C_GOLD);
-  g.drawCenterString("FOXHUNT", 130, 67);
+  g.drawCenterString("FOXHUNT", 104, 67);
 
-  g.fillRoundRect(176, 64, 82, 15, 4, t2 ? C_CYAN : C_CARD);
-  g.drawRoundRect(176, 64, 82, 15, 4, C_CYAN);
+  g.fillRoundRect(141, 64, 67, 15, 4, t2 ? C_CYAN : C_CARD);
+  g.drawRoundRect(141, 64, 67, 15, 4, C_CYAN);
   g.setTextColor(t2 ? C_BG : C_CYAN);
-  g.drawCenterString("2.4G SDR", 217, 67);
+  g.drawCenterString("2.4G SDR", 174, 67);
 
-  g.fillRoundRect(262, 64, 52, 15, 4, C_CARD2);
-  g.drawRoundRect(262, 64, 52, 15, 4, C_LINE);
+  g.fillRoundRect(211, 64, 63, 15, 4, t3 ? skyCol : C_CARD);
+  g.drawRoundRect(211, 64, 63, 15, 4, skyCol);
+  g.setTextColor(t3 ? C_BG : skyCol);
+  g.drawCenterString("SKY-SPY", 242, 67);
+
+  g.fillRoundRect(277, 64, 38, 15, 4, C_CARD2);
+  g.drawRoundRect(277, 64, 38, 15, 4, C_LINE);
   g.setTextColor(C_SOFT);
-  g.drawCenterString("DONE", 288, 67);
+  g.drawCenterString("EXIT", 296, 67);
 
   if (g_rfTab == rf::RF_TAB_SUBGHZ || g_rfTab == rf::RF_TAB_SDR24) {
     // Live 76-bin spectrum + peak-hold graph (y = 81..134, h = 54)
@@ -3233,8 +3469,8 @@ static void drawRfSuite(GFX& g) {
                           : (espsdr::hasRawIqSdr() ? "RX-ONLY 1830-2799 MHz · -/+ Tune · [Z] Band"
                                                    : "Live 2.4 GHz Wi-Fi spectrum · [C]: Clear Peaks"),
                        160, 202);
-  } else {
-    // Tab 1: LoRa Foxhunt Signal Tracker (WhereFiCYD-2 style Gaussian Bell Curve + 0-Hop Guard)
+  } else if (g_rfTab == rf::RF_TAB_FOXHUNT) {
+    // Tab 1: LoRa Foxhunt Signal Tracker (WhereFiCYD-2 Bell Curve + ouispy-foxhunter Geiger Cadence)
     const char* netLbl = (g_foxhunt.targetNet == 0) ? "MT" : ((g_foxhunt.targetNet == 1) ? "MC" : "MT+MC");
     char tgtStr[44];
     if (g_foxhunt.targetSender[0])
@@ -3298,12 +3534,20 @@ static void drawRfSuite(GFX& g) {
       g.setTextColor(C_GOLD);
       g.drawString("BEST", gx + gw - 36, constrain(bestY - 4, gy + 3, baseY - 10));
 
-      // Top-left live dBm + SNR LOS verdict + optional NodeDB GPS distance/bearing inside arena
+      // Top-left live dBm + SNR LOS verdict + top-right continuous Geiger strobe indicator
       char rfStat[48];
       snprintf(rfStat, sizeof(rfStat), "%.0f dBm (%+.0fdB) · %s",
                g_foxhunt.fastRssi, g_foxhunt.diffDb(), rf::loraSnrVerdict(g_foxhunt.lastSnr));
       g.setTextColor(C_SOFT);
       g.drawString(rfStat, gx + 7, gy + 4);
+
+      uint16_t geigBg = !g_foxhunt.soundClicks ? C_CARD2 : (g_foxhunt.geigerPulseOn ? C_GOLD : C_MT_DK);
+      uint16_t geigBr = !g_foxhunt.soundClicks ? C_MUTED : (g_foxhunt.geigerPulseOn ? C_GOLD : C_MT);
+      uint16_t geigFg = !g_foxhunt.soundClicks ? C_MUTED : (g_foxhunt.geigerPulseOn ? C_BG   : C_MT);
+      g.fillRoundRect(gx + gw - 62, gy + 3, 58, 12, 3, geigBg);
+      g.drawRoundRect(gx + gw - 62, gy + 3, 58, 12, 3, geigBr);
+      g.setTextColor(geigFg);
+      g.drawCenterString(g_foxhunt.soundClicks ? "[M] GEIG" : "[M] MUTE", gx + gw - 33, gy + 5);
 
       const char* lookupWho = g_foxhunt.targetSender[0] ? g_foxhunt.targetSender : g_foxhunt.lastSender;
       const NodeEntry* gpsNode = g_nodeDb.findBySenderLabel(g_foxhunt.targetNet, lookupWho);
@@ -3360,11 +3604,157 @@ static void drawRfSuite(GFX& g) {
     g.drawCenterString("R RST", 287, 179);
 
     char sub[56];
-    snprintf(sub, sizeof(sub), "0-hop:%lu | Skip:%lu | Peers:%u | [A] ID",
-             (unsigned long)g_foxhunt.directHits, (unsigned long)g_foxhunt.relayIgnored,
-             unsigned(g_nodeDb.count()));
+    uint32_t gIv = g_foxhunt.hasSignal ? rf::geigerIntervalMs(rf::loraRssiToPct(g_foxhunt.fastRssi)) : 0u;
+    if (g_foxhunt.soundClicks && gIv > 0) {
+      snprintf(sub, sizeof(sub), "Geiger %lums | 0-hop:%lu | Peers:%u | [M] Mute",
+               (unsigned long)gIv, (unsigned long)g_foxhunt.directHits, unsigned(g_nodeDb.count()));
+    } else {
+      snprintf(sub, sizeof(sub), "0-hop:%lu | Skip:%lu | Peers:%u | [M] Geiger",
+               (unsigned long)g_foxhunt.directHits, (unsigned long)g_foxhunt.relayIgnored,
+               unsigned(g_nodeDb.count()));
+    }
     g.setTextColor(C_MUTED);
     g.drawCenterString(sub, 160, 199);
+  } else {
+    // Tab 3: SKY-SPY Passive Drone Remote ID (ASTM F3411) + UAV Wi-Fi OUI Recon
+    const size_t nTracks = g_skyTable.count();
+    const size_t nRid    = g_skyTable.remoteIdCount();
+    if (nTracks > 0 && g_skySelIdx >= nTracks) g_skySelIdx = 0;
+
+    char stHdr[48];
+#if !defined(NEXUS_BOARD_P45)
+    snprintf(stHdr, sizeof(stHdr), "CH%u SCAN · UAV:%u (RID:%u) · PKT:%lu",
+             unsigned(g_skyCurCh), unsigned(nTracks), unsigned(nRid),
+             (unsigned long)g_skyTable.totalFrames());
+#else
+    snprintf(stHdr, sizeof(stHdr), "2.4G C6 RECON · UAV:%u · PKT:%lu",
+             unsigned(nTracks), (unsigned long)g_skyTable.totalFrames());
+#endif
+    g.fillRoundRect(8, 81, 224, 16, 4, nTracks > 0 ? C_RED_DK : C_CARD2);
+    g.drawRoundRect(8, 81, 224, 16, 4, nTracks > 0 ? C_RED_HI : C_LINE);
+    g.setTextColor(nTracks > 0 ? C_GOLD : C_CYAN);
+    g.drawString(stHdr, 13, 85);
+
+    g.fillRoundRect(236, 81, 76, 16, 4, g_skyAudioAlerts ? C_MT_DK : C_CARD2);
+    g.drawRoundRect(236, 81, 76, 16, 4, g_skyAudioAlerts ? C_MT : C_MUTED);
+    g.setTextColor(g_skyAudioAlerts ? C_MT : C_MUTED);
+    g.drawCenterString(g_skyAudioAlerts ? "[M] ALERT" : "[M] MUTED", 274, 85);
+
+    // Main Sky-Spy Aircraft / UAV Telemetry Card (y = 99..169, h = 70)
+    const int gx = 8, gy = 99, gw = 304, gh = 70;
+    g.fillRoundRect(gx, gy, gw, gh, 5, C_CARD);
+    g.drawRoundRect(gx, gy, gw, gh, 5, nRid > 0 ? C_GOLD : (nTracks > 0 ? C_MC_VIO : C_LINE));
+
+    const skyspy::SkyTrack* sel = (nTracks > 0) ? g_skyTable.byRecency(g_skySelIdx) : nullptr;
+    if (!sel) {
+      g.setTextColor(C_TEXT);
+      g.drawCenterString("Passive ASTM F3411 Remote ID + UAV OUI", 160, gy + 14);
+      g.setTextColor(C_CYAN);
+#if !defined(NEXUS_BOARD_P45)
+      g.drawCenterString("Sniffing Wi-Fi NAN (Ch 6) & Beacons (Ch 1-13)...", 160, gy + 31);
+#else
+      g.drawCenterString("Scanning 2.4 GHz UAV OUIs & RemoteID SSIDs...", 160, gy + 31);
+#endif
+      g.setTextColor(C_MT);
+      g.drawCenterString("Dual-Mesh LoRa (MT + MC) stays LIVE in background", 160, gy + 49);
+    } else {
+      char macTail[12];
+      snprintf(macTail, sizeof(macTail), "%02X:%02X:%02X",
+               unsigned(sel->mac[3]), unsigned(sel->mac[4]), unsigned(sel->mac[5]));
+      const char* mainId = sel->uasId[0] ? sel->uasId : (sel->ssid[0] ? sel->ssid : macTail);
+
+      char line1L[44], line1R[24];
+      snprintf(line1L, sizeof(line1L), "[%s %u/%u] %s · %.16s",
+               sel->isRemoteId ? "RID" : "OUI",
+               unsigned(g_skySelIdx + 1), unsigned(nTracks),
+               sel->vendor[0] ? sel->vendor : "UAV", mainId);
+      snprintf(line1R, sizeof(line1R), "%ddBm C%u", int(sel->rssi), unsigned(sel->channel));
+      g.setTextColor(sel->isRemoteId ? C_GOLD : C_MC_VIO);
+      g.drawString(line1L, gx + 7, gy + 5);
+      g.setTextColor(C_MT);
+      g.drawRightString(line1R, gx + gw - 7, gy + 5);
+
+      char line2[54];
+      if (sel->hasPos) {
+        int alt = (sel->heightAglM > -900) ? int(sel->heightAglM) : int(sel->altGeoM);
+        snprintf(line2, sizeof(line2), "UAV: %.5f, %.5f  ·  ALT %dm",
+                 double(sel->latE7) * 1e-7, double(sel->lonE7) * 1e-7, alt);
+        g.setTextColor(C_TEXT);
+      } else {
+        snprintf(line2, sizeof(line2), "MAC %02X:%02X:%02X:%s  ·  Peak %ddBm (%lu pkts)",
+                 unsigned(sel->mac[0]), unsigned(sel->mac[1]), unsigned(sel->mac[2]),
+                 macTail, int(sel->peakRssi), (unsigned long)sel->packets);
+        g.setTextColor(C_SOFT);
+      }
+      g.drawString(line2, gx + 7, gy + 19);
+
+      char line3[54];
+      if (sel->isRemoteId) {
+        int spd = (sel->speedMps >= 0.0f) ? int(lroundf(sel->speedMps)) : 0;
+        if (sel->headingDeg < 360u) {
+          snprintf(line3, sizeof(line3), "SPD %d m/s · HDG %u deg (%s) · %s",
+                   spd, unsigned(sel->headingDeg), cardinal8(int(sel->headingDeg)),
+                   skyspy::uaTypeShort(sel->uaType));
+        } else {
+          snprintf(line3, sizeof(line3), "SPD %d m/s · TYPE %s · PKTS %lu",
+                   spd, skyspy::uaTypeShort(sel->uaType), (unsigned long)sel->packets);
+        }
+        g.setTextColor(C_CYAN);
+      } else {
+        snprintf(line3, sizeof(line3), "SSID: %s", sel->ssid[0] ? sel->ssid : "(hidden / probe frame)");
+        g.setTextColor(C_CYAN);
+      }
+      g.drawString(line3, gx + 7, gy + 33);
+
+      char line4[54];
+      if (sel->hasPilotPos && sel->hasPos) {
+        char rb[28];
+        formatRangeBearing(sel->pilotLatE7, sel->pilotLonE7, sel->latE7, sel->lonE7, rb, sizeof(rb));
+        snprintf(line4, sizeof(line4), "PILOT %.4f,%.4f -> %s",
+                 double(sel->pilotLatE7) * 1e-7, double(sel->pilotLonE7) * 1e-7, rb);
+        g.setTextColor(C_GOLD);
+      } else if (sel->hasPilotPos) {
+        snprintf(line4, sizeof(line4), "PILOT: %.5f, %.5f",
+                 double(sel->pilotLatE7) * 1e-7, double(sel->pilotLonE7) * 1e-7);
+        g.setTextColor(C_GOLD);
+      } else {
+        uint32_t ageS = (millis() - sel->lastSeenMs) / 1000u;
+        snprintf(line4, sizeof(line4), "Seen %lus ago · Tap card / Up/Dn to cycle UAVs", (unsigned long)ageS);
+        g.setTextColor(C_MUTED);
+      }
+      g.drawString(line4, gx + 7, gy + 47);
+
+      // Live RSSI proximity heat bar along bottom of card
+      uint8_t norm = rf::dbmToNorm(float(sel->rssi), -102.0f, -34.0f);
+      int barW = (int(norm) * (gw - 14)) / 255;
+      g.fillRect(gx + 7, gy + 61, gw - 14, 4, C_CARD2);
+      if (barW > 0) g.fillRect(gx + 7, gy + 61, barW, 4, rf::heatColor565(norm));
+    }
+
+    // Bottom action row: [T] ALERT MESH | [N] TGT | [C] CLEAR
+    const char* tgtName = (g_target == TGT_MC) ? "MC" : ((g_target == TGT_BOTH) ? "MT+MC" : "MT");
+    uint16_t tgtCol = (g_target == TGT_MC) ? C_MC : ((g_target == TGT_BOTH) ? C_RED_HI : C_MT);
+    char alertLbl[24];
+    snprintf(alertLbl, sizeof(alertLbl), "[T] SEND -> %s", tgtName);
+    g.fillRoundRect(8, 173, 134, 20, 4, nTracks > 0 ? (g_target == TGT_MC ? C_MC_DK : C_MT_DK) : C_CARD2);
+    g.drawRoundRect(8, 173, 134, 20, 4, nTracks > 0 ? tgtCol : C_LINE);
+    g.setTextColor(nTracks > 0 ? tgtCol : C_MUTED);
+    g.drawCenterString(alertLbl, 75, 179);
+
+    char netBtn[20];
+    snprintf(netBtn, sizeof(netBtn), "[N] %s", tgtName);
+    g.fillRoundRect(146, 173, 86, 20, 4, C_CARD2);
+    g.drawRoundRect(146, 173, 86, 20, 4, tgtCol);
+    g.setTextColor(tgtCol);
+    g.drawCenterString(netBtn, 189, 179);
+
+    g.fillRoundRect(236, 173, 76, 20, 4, C_CARD2);
+    g.drawRoundRect(236, 173, 76, 20, 4, C_GOLD);
+    g.setTextColor(C_GOLD);
+    g.drawCenterString("[C] CLEAR", 274, 179);
+
+    g.setTextColor(C_MUTED);
+    g.drawCenterString("ASTM F3411 + DJI/Autel/Parrot/Skydio OUI · USB JSON live", 160, 199);
   }
   drawToast(g);
 }
@@ -4029,10 +4419,11 @@ static void handleTouchAt(int x, int y) {
   }
   if (g_screen == SCR_RF) {
     if (y >= 62 && y <= 80) {
-      if (x < 86) configureRfTab(rf::RF_TAB_SUBGHZ);
-      else if (x < 174) configureRfTab(rf::RF_TAB_FOXHUNT);
-      else if (x < 260) configureRfTab(rf::RF_TAB_SDR24);
-      else leaveRfSuite(SCR_SETTINGS);
+      if (x < 70)       configureRfTab(rf::RF_TAB_SUBGHZ);
+      else if (x < 140) configureRfTab(rf::RF_TAB_FOXHUNT);
+      else if (x < 210) configureRfTab(rf::RF_TAB_SDR24);
+      else if (x < 275) configureRfTab(rf::RF_TAB_SKYSPY);
+      else              leaveRfSuite(SCR_SETTINGS);
       return;
     }
     if (g_rfTab == rf::RF_TAB_FOXHUNT) {
@@ -4042,6 +4433,16 @@ static void handleTouchAt(int x, int y) {
         return;
       }
       if (y >= 99 && y < 170) {
+        if (x >= 242 && y <= 118) {
+          g_foxhunt.soundClicks = !g_foxhunt.soundClicks;
+          g_foxhunt.geigerPulseOn = false;
+#if defined(NEXUS_BOARD_L2)
+          l2PcaWrite(L2_EXP_LED_USER, false);
+#endif
+          showToast(g_foxhunt.soundClicks ? "Geiger clicks ON" : "Geiger clicks MUTED");
+          g_dirty = true;
+          return;
+        }
         const char* who = g_foxhunt.targetSender[0] ? g_foxhunt.targetSender : g_foxhunt.lastSender;
         const NodeEntry* gn = g_nodeDb.findBySenderLabel(g_foxhunt.targetNet, who);
         if (gn && gn->hasPos) {
@@ -4062,6 +4463,24 @@ static void handleTouchAt(int x, int y) {
         if (x >= 200 && x < 260) pingFoxhuntTarget();
         else if (x >= 260) { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; }
         else { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; }
+        return;
+      }
+    } else if (g_rfTab == rf::RF_TAB_SKYSPY) {
+      if (y >= 80 && y <= 98 && x >= 234) {
+        g_skyAudioAlerts = !g_skyAudioAlerts;
+        showToast(g_skyAudioAlerts ? "Sky-Spy alerts ON" : "Sky-Spy alerts MUTED");
+        g_dirty = true;
+        return;
+      }
+      if (y >= 99 && y < 170 && g_skyTable.count() > 0) {
+        g_skySelIdx = uint8_t((g_skySelIdx + 1u) % g_skyTable.count());
+        g_dirty = true;
+        return;
+      }
+      if (y >= 170 && y < 210) {
+        if (x < 144)      transmitSkySpyAlert();
+        else if (x < 234) { g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true; }
+        else              { g_skyTable.clear(); g_skySelIdx = 0; showToast("Sky-Spy tracks cleared"); g_dirty = true; }
         return;
       }
     } else {
@@ -4393,8 +4812,17 @@ static void handleKey(char c) {
     if (c == '1') { configureRfTab(rf::RF_TAB_SUBGHZ); return; }
     if (c == '2') { configureRfTab(rf::RF_TAB_FOXHUNT); return; }
     if (c == '3') { configureRfTab(rf::RF_TAB_SDR24); return; }
+    if (c == '4') { configureRfTab(rf::RF_TAB_SKYSPY); return; }
     if (c == ' ') { g_rfPaused = !g_rfPaused; g_dirty = true; return; }
-    if (lc == 'c') { g_rfWf.clearPeaks(); g_rfPaused = false; g_dirty = true; return; }
+    if (lc == 'c') {
+      if (g_rfTab == rf::RF_TAB_SKYSPY) {
+        g_skyTable.clear(); g_skySelIdx = 0; showToast("Sky-Spy tracks cleared");
+      } else {
+        g_rfWf.clearPeaks(); g_rfPaused = false;
+      }
+      g_dirty = true;
+      return;
+    }
     if (g_rfTab == rf::RF_TAB_SUBGHZ && (lc == 'z' || c == '+' || c == '=' || c == '-')) {
       g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3);
       configureRfTab(rf::RF_TAB_SUBGHZ);
@@ -4436,9 +4864,29 @@ static void handleKey(char c) {
         g_dirty = true;
         return;
       }
+      if (lc == 'm') {
+        g_foxhunt.soundClicks = !g_foxhunt.soundClicks;
+        g_foxhunt.geigerPulseOn = false;
+#if defined(NEXUS_BOARD_L2)
+        l2PcaWrite(L2_EXP_LED_USER, false);
+#endif
+        showToast(g_foxhunt.soundClicks ? "Geiger clicks ON" : "Geiger clicks MUTED");
+        g_dirty = true;
+        return;
+      }
       if (lc == 'r') { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; return; }
       if (lc == 'n') { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; return; }
       if (c == '0')  { g_foxhunt.directOnly = !g_foxhunt.directOnly; g_dirty = true; return; }
+    }
+    if (g_rfTab == rf::RF_TAB_SKYSPY) {
+      if (lc == 't' || c == '\r' || c == '\n') { transmitSkySpyAlert(); return; }
+      if (lc == 'n') { g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true; return; }
+      if (lc == 'm') {
+        g_skyAudioAlerts = !g_skyAudioAlerts;
+        showToast(g_skyAudioAlerts ? "Sky-Spy alerts ON" : "Sky-Spy alerts MUTED");
+        g_dirty = true;
+        return;
+      }
     }
     return;
   }
@@ -4589,9 +5037,9 @@ static void handleNavEvent(uint8_t ev) {
   }
   if (g_screen == SCR_RF) {
     if (ev == 3) {
-      configureRfTab(rf::RfToolTab((int(g_rfTab) + 2) % 3));
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 3) % 4));
     } else if (ev == 4) {
-      configureRfTab(rf::RfToolTab((int(g_rfTab) + 1) % 3));
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 1) % 4));
     } else if (ev == 1 || ev == 2) {
       if (g_rfTab == rf::RF_TAB_SUBGHZ) {
         g_subSpanIdx = uint8_t((int(g_subSpanIdx) + 3 + (ev == 1 ? -1 : 1)) % 3);
@@ -4604,9 +5052,14 @@ static void handleNavEvent(uint8_t ev) {
       } else if (g_rfTab == rf::RF_TAB_FOXHUNT) {
         g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr);
         g_dirty = true;
+      } else if (g_rfTab == rf::RF_TAB_SKYSPY && g_skyTable.count() > 0) {
+        size_t n = g_skyTable.count();
+        g_skySelIdx = uint8_t((g_skySelIdx + n + (ev == 1 ? -1 : 1)) % n);
+        g_dirty = true;
       }
     } else if (ev == 5) {
       if (g_rfTab == rf::RF_TAB_FOXHUNT) pingFoxhuntTarget();
+      else if (g_rfTab == rf::RF_TAB_SKYSPY) transmitSkySpyAlert();
       else if (g_rfTab == rf::RF_TAB_SUBGHZ) { g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3); configureRfTab(rf::RF_TAB_SUBGHZ); }
       else if (espsdr::hasRawIqSdr()) {
         g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
@@ -5196,14 +5649,16 @@ void setup() {
 }
 
 void loop() {
+  const bool rfTakesLoRa = (g_screen == SCR_RF && (g_rfTab == rf::RF_TAB_SUBGHZ || g_rfTab == rf::RF_TAB_SDR24));
   if (g_screen == SCR_OTA) {
     serviceOtaServer();
-  } else if (g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) {
+  } else if (rfTakesLoRa) {
     serviceRfSuite();
   } else {
     serviceRadio();
-    if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT) {
-      g_foxhunt.tickTimeout(millis());
+    if (g_screen == SCR_RF) {
+      if (g_rfTab == rf::RF_TAB_FOXHUNT) serviceFoxhuntGeiger();
+      else if (g_rfTab == rf::RF_TAB_SKYSPY) serviceRfSuite();
     }
   }
   pollSerial();
@@ -5248,18 +5703,19 @@ void loop() {
     g_statusToast[0] = '\0';
     g_dirty = true;
   }
-  bool rxLocked = (g_screen != SCR_OTA && !(g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) &&
+  bool rxLocked = (g_screen != SCR_OTA && !rfTakesLoRa &&
                    g_mode == MODE_EDF_CAD && g_edf.state() == EdfState::Lock);
   // Screen timeout: never sleep during Wi-Fi OTA or active RF Suite sweep/hunt
   uint32_t scrTo = SCR_TIMEOUT_MS[g_scrTimeoutIdx & 3];
   if (scrTo && !g_screenOff && g_screen != SCR_OTA && g_screen != SCR_RF && (now - g_lastActivityMs) >= scrTo) {
     screenSleep();
   }
-  if (!g_screenOff && !rxLocked && (g_dirty || ((g_screen == SCR_HOME || (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT)) && (now - g_lastUiMs) >= 650u))) {
+  const bool liveRfHud = (g_screen == SCR_RF && (g_rfTab == rf::RF_TAB_FOXHUNT || g_rfTab == rf::RF_TAB_SKYSPY));
+  if (!g_screenOff && !rxLocked && (g_dirty || ((g_screen == SCR_HOME || liveRfHud) && (now - g_lastUiMs) >= 650u))) {
     g_pulseStep++;
     renderUi();
   }
-  if (g_screen == SCR_OTA || (g_screen == SCR_RF && g_rfTab != rf::RF_TAB_FOXHUNT) || g_mode != MODE_EDF_CAD) {
+  if (g_screen == SCR_OTA || rfTakesLoRa || g_mode != MODE_EDF_CAD) {
     delay(2);
   } else if (!g_dio1Irq && g_edf.state() != EdfState::Lock) {
     delayMicroseconds(250);

@@ -23,8 +23,9 @@ static constexpr uint16_t SDR_S3_MAX_MHZ = 2799; // Measured ESP32-S3 synthesize
 
 enum RfToolTab : uint8_t {
   RF_TAB_SUBGHZ  = 0, // 410-930 MHz SX1262/LR1110 ISM band waterfall
-  RF_TAB_FOXHUNT = 1, // LoRa Foxhunt bell-curve & Warmer/Colder tracker
-  RF_TAB_SDR24   = 2, // 1.85-2.55 GHz ESP-SDR I/Q FFT (S3) / 2.4 GHz Wi-Fi 6 scan (P4)
+  RF_TAB_FOXHUNT = 1, // LoRa Foxhunt bell-curve, Warmer/Colder & Geiger cadence tracker
+  RF_TAB_SDR24   = 2, // 1.83-2.80 GHz ESP-SDR I/Q FFT (S3) / 2.4 GHz Wi-Fi 6 scan (P4)
+  RF_TAB_SKYSPY  = 3, // Passive Drone Remote ID (ASTM F3411) + UAV Wi-Fi OUI Recon
 };
 
 enum FoxTrend : uint8_t {
@@ -537,11 +538,29 @@ inline const char* loraSnrVerdict(float snrDb) {
   return "DEEP NOISE";
 }
 
+// Continuous RSSI-driven Geiger-counter cadence (inspired by colonelpanichacks/ouispy-foxhunter, MIT):
+// Maps proximity percentage [0..100] -> inter-pulse interval in milliseconds (55 ms machine-gun .. 850 ms slow)
+inline uint32_t geigerIntervalMs(int pct) {
+  if (pct >= 90) return 55u;   // INSANE SPEED / RIGHT HERE
+  if (pct >= 75) return 110u;  // ULTRA FAST / VERY CLOSE
+  if (pct >= 60) return 200u;  // FAST / CLOSE
+  if (pct >= 40) return 360u;  // MEDIUM
+  if (pct >= 20) return 580u;  // SLOW
+  return 850u;                 // VERY SLOW / FAR
+}
+
+inline uint16_t geigerToneHz(int pct) {
+  int p = (pct < 0) ? 0 : ((pct > 100) ? 100 : pct);
+  return uint16_t(700 + p * 12); // 700 Hz far -> 1900 Hz right on top
+}
+
 struct FoxhuntTracker {
   uint8_t targetNet = 2;     // 0=MT, 1=MC, 2=ANY (MT+MC)
   char targetSender[24] = {0}; // "" = any sender, else exact "!1d77d9f7" or MC name
   bool directOnly = true;    // true = only score 0-hop packets so nearby repeaters don't spoof RSSI
-  bool soundClicks = true;   // Geiger audio ticks on boards with buzzer
+  bool soundClicks = true;   // Continuous Geiger audio/LED ticks (ouispy-foxhunter style)
+  bool geigerPulseOn = false;// Visual strobe state toggled on each Geiger tick
+  uint32_t lastGeigerMs = 0; // Last Geiger tick timestamp
   bool hasSignal = false;
   float fastRssi = -125.0f;
   float slowRssi = -125.0f;  // trailing baseline for Warmer/Colder delta
@@ -623,7 +642,27 @@ struct FoxhuntTracker {
   void tickTimeout(uint32_t nowMs, uint32_t lostAfterMs = 25000u) {
     if (hasSignal && (nowMs - lastHitMs) > lostAfterMs) {
       trend = FOX_LOST;
+      geigerPulseOn = false;
     }
+  }
+
+  // Non-blocking Geiger scheduler: returns true when a proximity tick should fire right now.
+  // Automatically silences once target goes stale (> staleSilenceMs) so it never drones on lost targets.
+  bool pollGeigerTick(uint32_t nowMs, uint16_t& outFreqHz, uint32_t staleSilenceMs = 15000u) {
+    if (!soundClicks || !hasSignal || trend == FOX_LOST || (nowMs - lastHitMs) > staleSilenceMs) {
+      geigerPulseOn = false;
+      return false;
+    }
+    int pct = loraRssiToPct(fastRssi);
+    uint32_t iv = geigerIntervalMs(pct);
+    if ((nowMs - lastGeigerMs) < iv) {
+      if (geigerPulseOn && (nowMs - lastGeigerMs) >= 32u) geigerPulseOn = false;
+      return false;
+    }
+    lastGeigerMs = nowMs;
+    geigerPulseOn = true;
+    outFreqHz = geigerToneHz(pct);
+    return true;
   }
 
   float diffDb() const { return hasSignal ? (fastRssi - prevRssi) : 0.0f; }

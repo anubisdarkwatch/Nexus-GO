@@ -8,6 +8,7 @@
 #include "../include/node_db.h"
 #include "../include/radio_regions.h"
 #include "../include/rf_tools.h"
+#include "../include/sky_spy.h"
 
 using namespace nexus::codec;
 
@@ -543,6 +544,133 @@ int main() {
     assert(mc0 >= 0 && ring[mc0].seq == 10 && mc3 >= 0 && ring[mc3].seq == 4);
     assert((nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, 4, nexus::nodedb::INBOX_MT)) == -1);
     assert((nexus::nodedb::inboxFilteredToRaw<MockMsg, 8>(ring, head, cnt, -1, nexus::nodedb::INBOX_MC)) == -1);
+
+    // 14. v0.8.29: Sky-Spy ASTM F3411 OpenDroneID (Beacon IE + NAN Action + BLE 0xFFFA) + UAV OUI + Geiger Cadence
+    {
+      // Build a 3-message ASTM F3411 MessagePack (BasicID + Location + System/Operator)
+      uint8_t pack[3 + 3 * 25] = {0};
+      pack[0] = (0x0Fu << 4) | 0x02u; // PACKED, proto v2
+      pack[1] = 25;                   // SingleMessageSize = 25
+      pack[2] = 3;                    // MsgPackSize = 3
+
+      // Msg 0: BasicID (Serial Number = 1, Helicopter/Multirotor = 2)
+      uint8_t* m0 = pack + 3;
+      m0[0] = (0x00u << 4) | 0x02u;
+      m0[1] = (1u << 4) | 2u;
+      memcpy(m0 + 2, "1581F45TB23090012345", 20);
+
+      // Msg 1: Location (Airborne = 2, EWDirection = 1 => +180 deg, SpeedMult = 0 => *0.25 m/s)
+      uint8_t* m1 = pack + 3 + 25;
+      m1[0] = (0x01u << 4) | 0x02u;
+      m1[1] = (2u << 4) | 0x02u; // status=2 (Airborne), ewDir=1, speedMult=0
+      m1[2] = 45;                // 45 + 180 = 225 deg (SW)
+      m1[3] = 60;                // 60 * 0.25 = 15.0 m/s
+      m1[4] = 4;                 // +2.0 m/s vertical
+      detail::wr32(m1 + 5, uint32_t(302672000));   // 30.2672000 N
+      detail::wr32(m1 + 9, uint32_t(-977431000));  // -97.7431000 W
+      uint16_t encAltGeo = uint16_t((250 + 1000) * 2); // 250m HAE
+      uint16_t encHeight = uint16_t((118 + 1000) * 2); // 118m AGL
+      m1[15] = uint8_t(encAltGeo & 0xFF); m1[16] = uint8_t(encAltGeo >> 8);
+      m1[17] = uint8_t(encHeight & 0xFF); m1[18] = uint8_t(encHeight >> 8);
+
+      // Msg 2: System (Operator Live GNSS at 30.2650000, -97.7410000)
+      uint8_t* m2 = pack + 3 + 50;
+      m2[0] = (0x04u << 4) | 0x02u;
+      m2[1] = 1u; // Live GNSS
+      detail::wr32(m2 + 2, uint32_t(302650000));
+      detail::wr32(m2 + 6, uint32_t(-977410000));
+
+      // 14a. Wrap inside an 802.11 Beacon frame with ASD-STAN Vendor IE (FA:0B:BC / 0x0D) from DJI OUI 60:60:1F
+      uint8_t bcn[200] = {0};
+      bcn[0] = 0x80; // Beacon
+      memset(bcn + 4, 0xFF, 6);
+      const uint8_t djiMac[6] = {0x60, 0x60, 0x1F, 0xAA, 0xBB, 0xCC};
+      memcpy(bcn + 10, djiMac, 6);
+      memcpy(bcn + 16, djiMac, 6);
+      size_t bo = 36; // after 24B mgmt hdr + 12B fixed beacon params
+      bcn[bo++] = 0x00; bcn[bo++] = 7; memcpy(bcn + bo, "RID-UAV", 7); bo += 7;
+      bcn[bo++] = 0xDD;
+      bcn[bo++] = uint8_t(4 + 1 + sizeof(pack));
+      bcn[bo++] = 0xFA; bcn[bo++] = 0x0B; bcn[bo++] = 0xBC; bcn[bo++] = 0x0D;
+      bcn[bo++] = 0x07; // msg_counter
+      memcpy(bcn + bo, pack, sizeof(pack)); bo += sizeof(pack);
+
+      nexus::skyspy::SkyParsedFrame pf;
+      assert(nexus::skyspy::parse80211MgmtFrame(bcn, bo, -54, 6, pf));
+      assert(pf.isRemoteId && pf.isOuiMatch && std::string(pf.vendor) == "DJI");
+      assert(std::string(pf.uasId) == "1581F45TB23090012345");
+      assert(pf.hasPos && pf.latE7 == 302672000 && pf.lonE7 == -977431000);
+      assert(pf.heightAglM == 118 && pf.altGeoM == 250);
+      assert(pf.headingDeg == 225 && pf.speedMps > 14.9f && pf.speedMps < 15.1f);
+      assert(pf.hasPilotPos && pf.pilotLatE7 == 302650000 && pf.pilotLonE7 == -977410000);
+
+      // 14b. Wrap inside an 802.11 Wi-Fi NAN Action Frame (DA = 51:6F:9A:01:00:00, svc = 88:69:19:9D:92:09)
+      uint8_t nan[200] = {0};
+      nan[0] = 0xD0; // Action
+      const uint8_t nanDa[6] = {0x51, 0x6F, 0x9A, 0x01, 0x00, 0x00};
+      const uint8_t skydioMac[6] = {0x38, 0x1D, 0x14, 0x11, 0x22, 0x33};
+      memcpy(nan + 4, nanDa, 6);
+      memcpy(nan + 10, skydioMac, 6);
+      nan[24] = 0x04; nan[25] = 0x09;
+      nan[26] = 0x50; nan[27] = 0x6F; nan[28] = 0x9A; nan[29] = 0x13;
+      size_t no = 30;
+      nan[no++] = 0x03; // Service Descriptor Attribute
+      uint16_t sdaLen = uint16_t(10 + 1 + sizeof(pack));
+      nan[no++] = uint8_t(sdaLen & 0xFF); nan[no++] = uint8_t(sdaLen >> 8);
+      const uint8_t svcId[6] = {0x88, 0x69, 0x19, 0x9D, 0x92, 0x09};
+      memcpy(nan + no, svcId, 6); no += 6;
+      nan[no++] = 0x01; // instance_id
+      nan[no++] = 0x00; // requestor_instance_id
+      nan[no++] = 0x10; // service_control (Service Info Present)
+      nan[no++] = uint8_t(1 + sizeof(pack)); // service_info_length
+      nan[no++] = 0x42; // message_counter
+      memcpy(nan + no, pack, sizeof(pack)); no += sizeof(pack);
+
+      nexus::skyspy::SkyParsedFrame nanPf;
+      assert(nexus::skyspy::parse80211MgmtFrame(nan, no, -61, 6, nanPf));
+      assert(nanPf.isRemoteId && std::string(nanPf.vendor) == "Skydio" && nanPf.heightAglM == 118);
+
+      // 14c. Bluetooth LE Service Data (AD type 0x16, UUID 0xFFFA, App 0x0D) + non-drone Wi-Fi rejection
+      uint8_t bleAdv[36] = {0};
+      bleAdv[0] = uint8_t(1 + 4 + 25); // AD length
+      bleAdv[1] = 0x16;                // Service Data - 16-bit UUID
+      bleAdv[2] = 0xFA; bleAdv[3] = 0xFF; bleAdv[4] = 0x0D; bleAdv[5] = 0x01;
+      memcpy(bleAdv + 6, m0, 25);
+      nexus::skyspy::SkyParsedFrame blePf;
+      assert(nexus::skyspy::parseBleAdvForOdid(bleAdv, sizeof(bleAdv), skydioMac, -67, blePf));
+      assert(blePf.isRemoteId && std::string(blePf.uasId) == "1581F45TB23090012345");
+
+      // Ordinary home router beacon must NOT trigger Sky-Spy
+      uint8_t homeBcn[64] = {0};
+      homeBcn[0] = 0x80;
+      homeBcn[10] = 0xAA; homeBcn[11] = 0xBB; homeBcn[12] = 0xCC;
+      homeBcn[36] = 0x00; homeBcn[37] = 8; memcpy(homeBcn + 38, "HomeWiFi", 8);
+      nexus::skyspy::SkyParsedFrame homePf;
+      assert(!nexus::skyspy::parse80211MgmtFrame(homeBcn, 46, -45, 1, homePf));
+
+      // SkyTrackTable<16> upsert + recency ordering + Mesh Alert <= 118 chars
+      nexus::skyspy::SkyTrackTable<16> skyDb;
+      skyDb.clear();
+      assert(skyDb.upsert(pf, 1000u));     // new track -> returns true
+      assert(!skyDb.upsert(pf, 1200u));    // update same MAC -> returns false
+      assert(skyDb.upsert(nanPf, 1500u));  // second aircraft -> returns true
+      assert(skyDb.count() == 2 && skyDb.remoteIdCount() == 2);
+      assert(std::string(skyDb.byRecency(0)->vendor) == "Skydio");
+      char alertStr[120];
+      nexus::skyspy::formatSkyMeshAlert(*skyDb.byRecency(1), alertStr, sizeof(alertStr));
+      assert(std::string(alertStr).find("[SKY] RID") == 0 && strlen(alertStr) < 118);
+
+      // 14d. ouispy-foxhunter continuous Geiger cadence intervals & stale cutoff
+      nexus::rf::FoxhuntTracker gFox;
+      gFox.reset(0, "!1d77d9f7");
+      uint16_t hz = 0;
+      assert(!gFox.pollGeigerTick(100u, hz)); // silent before first lock
+      gFox.onPacket(0, "!1d77d9f7", 0, -48.0f, 9.0f, 1000u); // ~96% -> 55 ms rapid-fire
+      assert(gFox.pollGeigerTick(1000u, hz) && hz > 1700);
+      assert(!gFox.pollGeigerTick(1020u, hz)); // too soon (< 55 ms)
+      assert(gFox.pollGeigerTick(1060u, hz));  // >= 55 ms fires next tick!
+      assert(!gFox.pollGeigerTick(20000u, hz)); // > 15s stale auto-silences Geiger!
+    }
   }
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
