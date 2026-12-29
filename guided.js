@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=1921';
+import {boards,images} from './catalog.js?v=1924';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=1921';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=1924';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
@@ -52,19 +52,19 @@ const options={
   ['standalone','I boot into Meshtastic or Nexus','Back up the P4 and install or update Nexus over USB. The C6 radio stays on Meshtastic.','Full install']
  ],
  L2:[
-  ['l2aio','All-in-One Standalone (No companion)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, Cloud OTA, Touch QWERTY.','v0.8.25-aio'],
+  ['l2aio','All-in-One Standalone (No companion)','Simultaneous Meshtastic 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD, RF Suite (Sub-GHz/2.4G Waterfall + Foxhunt), Cloud OTA, Touch QWERTY.','v0.8.26-aio'],
   ['bridge','Bridge two radios (BLE companion)','Full Meshtastic + MeshCore BLE companion with custom channels 0–7 and PIN arrows.','v0.4.3'],
   ['remote','Connect to a D1001','Keep the dual-radio BLE bridge and add remote controls on your reTerminal.','v0.4.3R']
  ],
  M9:[
-  ['m9aio','All-in-One Standalone (No companion)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt + Audio, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, Cloud OTA, 37-key QWERTY.','v0.8.25-aio'],
+  ['m9aio','All-in-One Standalone (No companion)','Simultaneous Meshtastic 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD, RF Suite (Sub-GHz/2.4G Waterfall + Foxhunt + Audio), Cloud OTA, 37-key QWERTY.','v0.8.26-aio'],
   ['m9bridge','BLE Bridge (Full Meshtastic + MC companion)','Run full Meshtastic 2.8.4 + custom channels paired to a MeshCore BLE companion + on-device Compose.','v0.4.1']
  ],
  P45:[
-  ['p45aio','All-in-One 800×480 Command Deck (MT + MC)','P4 SPI/Cache Stability Fix + RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G Wi-Fi 6 Spectrum), Meshtastic 2.8 Ready, Touch QWERTY, Cloud OTA.','v0.8.25-aio']
+  ['p45aio','All-in-One 800×480 Command Deck (MT + MC)','Simultaneous Meshtastic 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD, P4 SPI Fix, RF Suite, Touch QWERTY, Cloud OTA.','v0.8.26-aio']
  ],
  Deck:[
-  ['deckaio','All-in-One Communicator (MT + MC)','RF Suite (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR), Meshtastic 2.8 Ready, 8 regions, Custom RF, 4 ch/side, ACK/echo, Cloud OTA.','v0.8.25-comm'],
+  ['deckaio','All-in-One Communicator (MT + MC)','Simultaneous Meshtastic 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD, RF Suite (Sub-GHz/2.4G Waterfall + Foxhunt), 4 ch/side, Cloud OTA.','v0.8.26-comm'],
   ['deckrx','Field Receiver (Nano Vision group)','Original RX-only Nexus GO monitor paired to a Nano Vision recorder using a .nxkey.','v0.7.0-dev']
  ],
  D1001:[
