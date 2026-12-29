@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.25
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.26
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Meshtastic 2.8 Ready + RF Suite (Sub-GHz Mesh Waterfall, LoRa Foxhunt Signal Tracker, 2.4G ESP-SDR Waterfall), Cloud OTA
+// Meshtastic 2.8 LongTurbo + 2.7 LongFast Simultaneous Dual-MT + MeshCore EDF CAD, RF Suite, Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.25-aio";
+  static constexpr const char* FW_VER        = "0.8.26-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.25-aio";
+  static constexpr const char* FW_VER        = "0.8.26-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.25-aio";
+  static constexpr const char* FW_VER        = "0.8.26-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.25-comm";
+  static constexpr const char* FW_VER        = "0.8.26-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -135,7 +135,7 @@ static bool g_touchDown = false;
 static bool g_vkSymbols = false;
 static uint8_t g_vkCase = 0; // 0=abc (lowercase), 1=SHFT (one-shot upper), 2=CAPS (locked upper)
 
-// ---------- Dynamic Regional Profiles (0 = MT, 1 = MC) ----------
+// ---------- Dynamic Regional Profiles (0 = MT Primary, 1 = MC, 2 = MT Companion 2.7/2.8) ----------
 struct RadioProfile {
   const char* label;
   const char* shortLabel;
@@ -148,10 +148,11 @@ struct RadioProfile {
   phy::LoraProfile phy;
 };
 
-static char g_mtProfLabel[28] = "MT LongFast";
-static char g_mcProfLabel[28] = "MC US/CA Narrow";
+static char g_mtProfLabel[28]  = "MT LongFast";
+static char g_mcProfLabel[28]  = "MC US/CA Narrow";
+static char g_mt2ProfLabel[28] = "MT LongTurbo";
 
-static RadioProfile PROFILES[2] = {
+static RadioProfile PROFILES[3] = {
   {
     g_mtProfLabel, "MT",
     906.875f, 250.0f, 11, 5, 0x2B, 16,
@@ -161,6 +162,11 @@ static RadioProfile PROFILES[2] = {
     g_mcProfLabel, "MC",
     910.525f, 62.5f, 7, 5, 0x12, 32,
     {g_mcProfLabel, 910.525f, 62.5f, 7, 5, 0x12, 32, 0, true, false}
+  },
+  {
+    g_mt2ProfLabel, "MT",
+    908.750f, 500.0f, 11, 8, 0x2B, 16,
+    {g_mt2ProfLabel, 908.750f, 500.0f, 11, 8, 0x2B, 16, 0, true, false}
   }
 };
 
@@ -207,6 +213,11 @@ static uint16_t g_mtNumSlots = 104;
 static uint8_t g_mtHopLimit = 3;      // 1..7
 static uint8_t g_mcPresetIdx = 0;     // 0=US/CA Narrow .. 6=US/CA SF8
 static uint8_t g_regRow = 0;
+static bool g_dualMtEnabled = true;   // Simultaneous MT 2.7 LongFast + 2.8 LongTurbo RX in EDF CAD
+static bool g_dualMtActive = false;   // True when PROFILES[2] is scheduled alongside MT[0] + MC[1]
+static uint8_t g_mt2PresetIdx = MT_PRESET_LONG_TURBO;
+static uint16_t g_mt2EffSlot = 14;
+static uint16_t g_mt2NumSlots = 52;
 
 // Per-network Custom RF Overrides (0=MT, 1=MC, persisted to NVS)
 static CustomRfOverride g_customRf[2];
@@ -342,6 +353,7 @@ struct InboxEntry {
   uint8_t repeats;
   uint8_t lastHops;
   uint8_t chSlot;
+  uint8_t rxPreset; // MT preset index message arrived on (e.g. LongTurbo 8 vs LongFast 0)
   uint32_t pktId;
   uint32_t txTs;
   uint32_t txMs;
@@ -700,7 +712,8 @@ static void pushLog(uint8_t net, bool isTx, bool isDup, const char* type, uint16
 }
 
 static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint8_t chSlot,
-                     const char* chName, const char* sender, const char* text, float rssi, float snr) {
+                     const char* chName, const char* sender, const char* text, float rssi, float snr,
+                     uint8_t rxPreset = 0xFF) {
   int idx = g_inboxHead;
   InboxEntry& e = g_inbox[idx];
   e.net = net;
@@ -709,6 +722,7 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.repeats = 0;
   e.lastHops = 0;
   e.chSlot = chSlot;
+  e.rxPreset = (rxPreset == 0xFF) ? g_mtPresetIdx : rxPreset;
   e.pktId = pktId;
   e.txTs = txTs;
   e.txMs = millis();
@@ -784,15 +798,31 @@ static void emitJsonRx(uint8_t prof, const uint8_t* buf, size_t len, float rssi,
   Serial.println("\"}");
 }
 
-// ---------- SX1262 / LR1110 Profile Tuning & EDF CAD ----------
+// ---------- SX1262 / LR1110 Profile Tuning & Zero-Drop CAD_GOTO_RX EDF CAD ----------
+static void applyRadioRxPatches() {
+  radio.setRxBoostedGainMode(true);
+#if !defined(NEXUS_BOARD_M9)
+  // Semtech/Meshtastic 2.8 SX1262 register 0x08B5 bit 0 patch for improved RX sensitivity
+  loraMod.SPIsetRegValue(0x08B5, 0x01, 0, 0);
+#endif
+}
+
 static bool tuneProfile(uint8_t idx) {
-  if (idx > 1) return false;
+  if (idx >= 3) return false;
   if (g_tunedProfile == int8_t(idx)) return true;
   uint32_t t0 = micros();
   const auto& p = PROFILES[idx];
   int16_t st = radio.standby();
   if (st == RADIOLIB_ERR_NONE) st = radio.setFrequency(p.freqMhz);
   if (st == RADIOLIB_ERR_NONE) st = radio.setBandwidth(p.bwKhz);
+#if !defined(NEXUS_BOARD_M9)
+  // Semtech SX1262 Datasheet §15.1: RadioLib's setBandwidth() & startChannelScan() do NOT
+  // run fixSensitivity(). Bit 2 of 0x0889 MUST be 0 for 500 kHz LoRa (LongTurbo) and 1 otherwise.
+  if (st == RADIOLIB_ERR_NONE) {
+    uint8_t sensBit = (fabsf(p.bwKhz - 500.0f) < 0.5f) ? 0x00 : 0x04;
+    loraMod.SPIsetRegValue(RADIOLIB_SX126X_REG_SENSITIVITY_CONFIG, sensBit, 2, 2);
+  }
+#endif
   if (st == RADIOLIB_ERR_NONE) st = radio.setSpreadingFactor(p.sf);
   if (st == RADIOLIB_ERR_NONE) st = radio.setCodingRate(p.cr);
   if (st == RADIOLIB_ERR_NONE) st = radio.setSyncWord(p.sync);
@@ -813,21 +843,20 @@ static constexpr RadioLibIrqFlags_t LOCK_RX_IRQ =
   (1UL << RADIOLIB_IRQ_PREAMBLE_DETECTED) |
   (1UL << RADIOLIB_IRQ_HEADER_VALID) |
   (1UL << RADIOLIB_IRQ_HEADER_ERR) |
-  (1UL << RADIOLIB_IRQ_CRC_ERR);
+  (1UL << RADIOLIB_IRQ_CRC_ERR) |
+  (1UL << RADIOLIB_IRQ_TIMEOUT);
 
-static bool startLockReceive() {
-  g_dio1Irq = false;
-#if defined(NEXUS_BOARD_M9)
-  int16_t st = radio.startReceive(RADIOLIB_LR11X0_RX_TIMEOUT_INF, LOCK_RX_IRQ, LOCK_RX_IRQ, 0);
-#else
-  int16_t st = radio.startReceive(RADIOLIB_SX126X_RX_TIMEOUT_INF, LOCK_RX_IRQ, LOCK_RX_IRQ, 0);
-#endif
-  if (st != RADIOLIB_ERR_NONE) {
-    g_radioErrors++;
-    return false;
-  }
-  return true;
-}
+// Status-enable mask during CAD_GOTO_RX: CAD verdict + full RX status (PREAMBLE/HEADER_VALID for EDF lock)
+static constexpr RadioLibIrqFlags_t CAD_GOTO_RX_FLAGS =
+  RADIOLIB_IRQ_CAD_DEFAULT_FLAGS | LOCK_RX_IRQ;
+
+// DIO1 trigger mask during CAD_GOTO_RX: CAD verdict + terminal RX events only
+static constexpr RadioLibIrqFlags_t CAD_GOTO_RX_DIO_MASK =
+  RADIOLIB_IRQ_CAD_DEFAULT_MASK |
+  (1UL << RADIOLIB_IRQ_RX_DONE) |
+  (1UL << RADIOLIB_IRQ_HEADER_ERR) |
+  (1UL << RADIOLIB_IRQ_CRC_ERR) |
+  (1UL << RADIOLIB_IRQ_TIMEOUT);
 
 static uint8_t cadSymCode(uint8_t syms) {
 #if defined(NEXUS_BOARD_M9)
@@ -847,19 +876,25 @@ static bool startEdfCad(uint8_t prof, const phy::CadParams& cad) {
   if (!tuneProfile(prof)) return false;
   if (g_retuneUs > 0) g_edf.recordRetuneUs(g_retuneUs);
   g_dio1Irq = false;
+  // Hardware CAD -> RX auto-transition (GOTO_RX) prevents dropping into Standby RC on short
+  // 65.5 ms Meshtastic 2.8 LongTurbo preambles and uses each chip's native Semtech detPeak table.
+  const RadioLibTime_t rxTimeoutUs =
+      RadioLibTime_t(phy::airtimeUs(PROFILES[prof].phy, 255) + 120000u);
   ChannelScanConfig_t cfg = {
     .cad = {
       .symNum   = cadSymCode(cad.symbols),
-      .detPeak  = cad.det_peak,
-      .detMin   = cad.det_min,
 #if defined(NEXUS_BOARD_M9)
-      .exitMode = RADIOLIB_LR11X0_CAD_EXIT_MODE_STBY_RC,
+      .detPeak  = RADIOLIB_LR11X0_CAD_PARAM_DEFAULT,
+      .detMin   = RADIOLIB_LR11X0_CAD_PARAM_DEFAULT,
+      .exitMode = RADIOLIB_LR11X0_CAD_EXIT_MODE_RX,
 #else
-      .exitMode = RADIOLIB_SX126X_CAD_GOTO_STDBY,
+      .detPeak  = RADIOLIB_SX126X_CAD_PARAM_DEFAULT,
+      .detMin   = RADIOLIB_SX126X_CAD_PARAM_DEFAULT,
+      .exitMode = RADIOLIB_SX126X_CAD_GOTO_RX,
 #endif
-      .timeout  = 0,
-      .irqFlags = RADIOLIB_IRQ_CAD_DEFAULT_FLAGS,
-      .irqMask  = RADIOLIB_IRQ_CAD_DEFAULT_MASK,
+      .timeout  = rxTimeoutUs,
+      .irqFlags = CAD_GOTO_RX_FLAGS,
+      .irqMask  = CAD_GOTO_RX_DIO_MASK,
     }
   };
   g_cadStartUs = micros();
@@ -886,6 +921,9 @@ static void initScheduler() {
   g_edf.clear();
   g_edf.addProfile(PROFILES[0].phy);
   g_edf.addProfile(PROFILES[1].phy);
+  if (g_dualMtActive) {
+    g_edf.addProfile(PROFILES[2].phy);
+  }
 }
 
 static void executeEdfAction(const EdfAction& act) {
@@ -929,7 +967,9 @@ static void rebuildRadioProfiles(bool applyNow) {
     if (applyNow) saveMtChannel(0);
   }
 
-  float mtFreq = mtCalcFreqMhz(g_regionIdx, g_mtPresetIdx, g_mtCustomSlot, g_mtEffSlot, g_mtNumSlots);
+  // When CH0 has a custom non-preset name (e.g. "Darkwatch"), Meshtastic hashes that custom name for slot
+  const char* slotChName = (!isMtPresetChannelName(g_mtCh[0].name)) ? g_mtCh[0].name : mtp.name;
+  float mtFreq = mtCalcFreqMhz(g_regionIdx, g_mtPresetIdx, g_mtCustomSlot, g_mtEffSlot, g_mtNumSlots, slotChName);
   if (g_mtCustomSlot > g_mtNumSlots) g_mtCustomSlot = 0;
 
   snprintf(g_mtProfLabel, sizeof(g_mtProfLabel), "MT %s %s", reg.code, mtp.name);
@@ -975,6 +1015,30 @@ static void rebuildRadioProfiles(bool applyNow) {
   PROFILES[1].phy = {g_mcProfLabel, PROFILES[1].freqMhz, PROFILES[1].bwKhz,
                      PROFILES[1].sf, PROFILES[1].cr, 0x12, PROFILES[1].preamble, 0, true, false};
 
+  // Optional 3rd EDF CAD profile: simultaneous Meshtastic 2.7 LongFast + 2.8 LongTurbo reception
+  int8_t compPreset = (!g_customRf[0].enabled && g_mtCustomSlot == 0 && g_dualMtEnabled)
+      ? mtCompanion28Preset(g_regionIdx, g_mtPresetIdx)
+      : -1;
+  if (compPreset >= 0) {
+    g_dualMtActive = true;
+    g_mt2PresetIdx = uint8_t(compPreset);
+    const auto& mt2 = MT_PRESETS[g_mt2PresetIdx];
+    const char* compSlotCh = (!isMtPresetChannelName(g_mtCh[0].name)) ? g_mtCh[0].name : mt2.name;
+    float mt2Freq = mtCalcFreqMhz(g_regionIdx, g_mt2PresetIdx, 0, g_mt2EffSlot, g_mt2NumSlots, compSlotCh);
+    snprintf(g_mt2ProfLabel, sizeof(g_mt2ProfLabel), "MT %s %s", reg.code, mt2.name);
+    PROFILES[2].label      = g_mt2ProfLabel;
+    PROFILES[2].shortLabel = "MT";
+    PROFILES[2].freqMhz    = mt2Freq;
+    PROFILES[2].bwKhz      = mt2.bwKhz;
+    PROFILES[2].sf         = mt2.sf;
+    PROFILES[2].cr         = mt2.cr;
+    PROFILES[2].sync       = 0x2B;
+    PROFILES[2].preamble   = 16;
+    PROFILES[2].phy        = {g_mt2ProfLabel, mt2Freq, mt2.bwKhz, mt2.sf, mt2.cr, 0x2B, 16, 0, true, false};
+  } else {
+    g_dualMtActive = false;
+  }
+
   if (g_txPower > reg.maxTxDbm) g_txPower = reg.maxTxDbm;
   if (applyNow && g_radioReady) {
     g_tunedProfile = -1;
@@ -1008,6 +1072,26 @@ static void saveRegionToPrefs() {
   prefs.putUShort("mt_slot", g_mtCustomSlot);
   prefs.putUChar("mt_hops", g_mtHopLimit);
   prefs.putUChar("mc_pre", g_mcPresetIdx);
+  prefs.putBool("mt_dual", g_dualMtEnabled);
+}
+
+static void toggleMt28Preset() {
+  g_customRf[0].enabled = false;
+  saveCustomRf(0);
+  g_mtCustomSlot = 0;
+  g_mtPresetIdx = (g_mtPresetIdx == MT_PRESET_LONG_TURBO) ? MT_PRESET_LONG_FAST : MT_PRESET_LONG_TURBO;
+  rebuildRadioProfiles(true);
+  saveRegionToPrefs();
+  char msg[56];
+  if (g_dualMtActive && g_mode == MODE_EDF_CAD) {
+    snprintf(msg, sizeof(msg), "MT TX: %s %.3f (2.7+2.8 RX ON)",
+             MT_PRESETS[g_mtPresetIdx].name, PROFILES[0].freqMhz);
+  } else {
+    snprintf(msg, sizeof(msg), "MT -> %s (%.3f MHz)",
+             MT_PRESETS[g_mtPresetIdx].name, PROFILES[0].freqMhz);
+  }
+  showToast(msg);
+  g_dirty = true;
 }
 
 static void loadRegionFromPrefs() {
@@ -1017,6 +1101,7 @@ static void loadRegionFromPrefs() {
   g_mtHopLimit = prefs.getUChar("mt_hops", 3);
   if (g_mtHopLimit < 1 || g_mtHopLimit > 7) g_mtHopLimit = 3;
   g_mcPresetIdx = prefs.getUChar("mc_pre", REGIONS[g_regionIdx].defaultMcPreset) % MC_PRESET_COUNT;
+  g_dualMtEnabled = prefs.getBool("mt_dual", true);
   for (uint8_t n = 0; n < 2; ++n) {
     char k[12];
     snprintf(k, sizeof(k), "crf_en%u", unsigned(n)); g_customRf[n].enabled = prefs.getBool(k, false);
@@ -1327,15 +1412,18 @@ static void handleReceivedPacket(uint8_t prof) {
   float snr  = radio.getSNR();
   uint32_t nowMs = millis();
 
-  g_rxCount[prof]++;
-  g_lastRssi[prof] = rssi;
-  g_lastSnr[prof] = snr;
-  g_hasRf[prof] = true;
+  const uint8_t net = (prof == 1) ? 1 : 0;
+  const uint8_t rxMtPreset = (prof == 2) ? g_mt2PresetIdx : g_mtPresetIdx;
+  g_rxCount[net]++;
+  g_lastRssi[net] = rssi;
+  g_lastSnr[net] = snr;
+  g_hasRf[net] = true;
 
   emitJsonRx(prof, buf, len, rssi, snr);
 
-  if (prof == 0) {
-    // Try active MT channel first, then remaining 3 saved MT slots
+  if (net == 0) {
+    // Try active MT channel first, then remaining 3 saved MT slots, then official
+    // Meshtastic 2.8 setDefaultPresetCryptoForHash fallback (LongTurbo / LongFast default PSK)
     MtDecoded mt;
     bool parsed = false;
     uint8_t matchedSlot = g_mtChIdx;
@@ -1348,6 +1436,25 @@ static void handleReceivedPacket(uint8_t prof) {
       if (mtDecodeFrame(buf, len, cand, psk, g_mtCh[slot].name, pskLen)) {
         if (!parsed) { mt = cand; parsed = true; }
         if (cand.decrypted) { mt = cand; matchedSlot = slot; matchedCh = g_mtCh[slot].name; break; }
+      }
+    }
+    if (!mt.decrypted) {
+      const char* presetFallback[3] = {
+        MT_PRESETS[rxMtPreset % MT_PRESET_COUNT].name,
+        "LongTurbo",
+        "LongFast"
+      };
+      for (int k = 0; k < 3; ++k) {
+        MtDecoded cand;
+        if (mtDecodeFrame(buf, len, cand, MT_DEFAULT_PSK, presetFallback[k], 16)) {
+          if (!parsed) { mt = cand; parsed = true; }
+          if (cand.decrypted) {
+            mt = cand;
+            matchedSlot = 0;
+            matchedCh = presetFallback[k];
+            break;
+          }
+        }
       }
     }
     if (parsed) {
@@ -1387,7 +1494,8 @@ static void handleReceivedPacket(uint8_t prof) {
       }
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
       const char* kind = mt.decrypted
-        ? (mt.portnum == 1 ? "TEXT" : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : "DATA"))))
+        ? (mt.portnum == 1 ? (prof == 2 ? "TXT28" : "TEXT")
+                           : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : "DATA"))))
         : "ENC";
       pushLog(0, false, dup, isEcho ? "ECHO" : kind, uint16_t(len), rssi, snr);
 
@@ -1401,7 +1509,7 @@ static void handleReceivedPacket(uint8_t prof) {
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
         char sender[20];
         snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
-        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr);
+        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr, rxMtPreset);
         // Strict channel & DM isolation: ONLY relay broadcasts from the active MT channel
         if (g_relayEnabled && mt.isBroadcast && matchedSlot == g_mtChIdx &&
             strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
@@ -1514,19 +1622,28 @@ static void serviceRadio() {
       g_dio1Irq = false;
       uint32_t cadElapsed = nowUs - g_cadStartUs;
       g_edf.recordCadUs(g_edf.activeProfile(), cadElapsed);
-      int16_t res = radio.getChannelScanResult();
-      bool detected = (res == RADIOLIB_LORA_DETECTED);
+      uint32_t irq = radio.getIrqFlags();
+#if defined(NEXUS_BOARD_M9)
+      bool detected = (irq & RADIOLIB_LR11X0_IRQ_CAD_DETECTED) != 0;
+#else
+      bool detected = (irq & RADIOLIB_SX126X_IRQ_CAD_DETECTED) != 0;
+#endif
       EdfAction act = g_edf.onCadDone(detected, nowUs);
-      if (detected) {
-        if (!startLockReceive()) {
-          executeEdfAction(g_edf.onRxDone(false, micros()));
-        }
-      } else {
+      if (!detected) {
         executeEdfAction(act);
+        return;
       }
-      return;
+      // Chip already auto-transitioned from CAD -> RX in silicon (CAD_GOTO_RX / CAD_EXIT_MODE_RX).
+      // Clear ONLY the latched CAD bits so DIO1 releases cleanly without touching PREAMBLE/HEADER/RX_DONE.
+#if defined(NEXUS_BOARD_M9)
+      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_CAD_DONE | RADIOLIB_LR11X0_IRQ_CAD_DETECTED);
+#else
+      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_CAD_DONE | RADIOLIB_SX126X_IRQ_CAD_DETECTED);
+#endif
+      // Fall straight through into EdfState::Lock to service any already-latched PREAMBLE/HEADER/RX_DONE
     }
-  } else if (g_edf.state() == EdfState::Lock) {
+  }
+  if (g_edf.state() == EdfState::Lock) {
     // Poll hardware IRQ flags directly while locked so PREAMBLE_DETECTED and
     // HEADER_VALID are never missed and are cleared immediately for DIO1 edges.
     g_dio1Irq = false;
@@ -1543,14 +1660,14 @@ static void serviceRadio() {
     if (irq & (RADIOLIB_LR11X0_IRQ_RX_DONE | RADIOLIB_LR11X0_IRQ_CRC_ERR)) {
       uint8_t prof = g_edf.activeProfile();
       bool ok = (irq & RADIOLIB_LR11X0_IRQ_RX_DONE) && !(irq & RADIOLIB_LR11X0_IRQ_CRC_ERR);
-      if (ok) { handleReceivedPacket(prof); m9Beep(prof == 0 ? 1046 : 1568, 35); }
+      if (ok) { handleReceivedPacket(prof); m9Beep(prof == 1 ? 1568 : 1046, 35); }
       else { radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_RX_DONE | RADIOLIB_LR11X0_IRQ_CRC_ERR); }
       EdfAction nextAct = g_edf.onRxDone(ok, micros());
       if (g_ackWaitNet < 0) executeEdfAction(nextAct);
       return;
     }
-    if (irq & RADIOLIB_LR11X0_IRQ_HEADER_ERR) {
-      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_HEADER_ERR);
+    if (irq & (RADIOLIB_LR11X0_IRQ_HEADER_ERR | RADIOLIB_LR11X0_IRQ_TIMEOUT)) {
+      radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_HEADER_ERR | RADIOLIB_LR11X0_IRQ_TIMEOUT);
       executeEdfAction(g_edf.onRxDone(false, micros()));
       return;
     }
@@ -1572,8 +1689,8 @@ static void serviceRadio() {
       if (g_ackWaitNet < 0) executeEdfAction(nextAct);
       return;
     }
-    if (irq & RADIOLIB_SX126X_IRQ_HEADER_ERR) {
-      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_ERR);
+    if (irq & (RADIOLIB_SX126X_IRQ_HEADER_ERR | RADIOLIB_SX126X_IRQ_TIMEOUT)) {
+      radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_HEADER_ERR | RADIOLIB_SX126X_IRQ_TIMEOUT);
       executeEdfAction(g_edf.onRxDone(false, micros()));
       return;
     }
@@ -1643,7 +1760,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.22", 310, 8);
+  g.drawRightString("V0.8.26", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -1902,13 +2019,19 @@ static void drawHome(GFX& g) {
     g.drawRightString(txStr, x + w - 9, y + 40);
 
     // Active channel + live regional frequency inside card
-    char chTag[20], freqTag[14];
+    char chTag[20], freqTag[18];
     if (i == 0) {
-      snprintf(chTag, sizeof(chTag), "CH%u %.9s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+      if (g_dualMtActive && g_mode == MODE_EDF_CAD) {
+        snprintf(chTag, sizeof(chTag), "CH%u %.7s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+        snprintf(freqTag, sizeof(freqTag), "%.1f+%.1f", PROFILES[0].freqMhz, PROFILES[2].freqMhz);
+      } else {
+        snprintf(chTag, sizeof(chTag), "CH%u %.9s", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+        snprintf(freqTag, sizeof(freqTag), "%.3f", PROFILES[0].freqMhz);
+      }
     } else {
       snprintf(chTag, sizeof(chTag), "CH%u %.6s %uB", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
+      snprintf(freqTag, sizeof(freqTag), "%.3f", PROFILES[1].freqMhz);
     }
-    snprintf(freqTag, sizeof(freqTag), "%.3f", PROFILES[i].freqMhz);
     g.setTextColor(i == 0 ? C_MT : C_CYAN);
     g.drawString(chTag, x + 10, y + 51);
     g.setTextColor(C_MUTED);
@@ -2653,14 +2776,21 @@ static void drawRegion(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_MT);
-  g.drawString("REGION & PRESETS", 8, 66);
+  g.drawString("REGION & RF", 8, 66);
+
+  // 1-tap [V] MT 2.8 LongTurbo <-> 2.7 LongFast toggle pill
+  bool isLt = (g_mtPresetIdx == MT_PRESET_LONG_TURBO);
+  g.fillRoundRect(92, 63, 80, 15, 4, isLt ? C_MT : C_MT_DK);
+  g.drawRoundRect(92, 63, 80, 15, 4, C_MT);
+  g.setTextColor(isLt ? C_BG : C_MT);
+  g.drawCenterString(isLt ? "[V] 2.8 LT" : "[V] -> 2.8", 132, 66);
 
   // [X] CUSTOM RF pill next to DONE
   bool anyCrf = g_customRf[0].enabled || g_customRf[1].enabled;
-  g.fillRoundRect(160, 63, 90, 15, 4, anyCrf ? C_RED_DK : C_CARD2);
-  g.drawRoundRect(160, 63, 90, 15, 4, anyCrf ? C_GOLD : C_CYAN);
+  g.fillRoundRect(176, 63, 74, 15, 4, anyCrf ? C_RED_DK : C_CARD2);
+  g.drawRoundRect(176, 63, 74, 15, 4, anyCrf ? C_GOLD : C_CYAN);
   g.setTextColor(anyCrf ? C_GOLD : C_CYAN);
-  g.drawCenterString("[X] CUSTOM RF", 205, 66);
+  g.drawCenterString("[X] CUSTOM", 213, 66);
 
   g.fillRoundRect(254, 63, 58, 15, 4, C_CARD2);
   g.drawRoundRect(254, 63, 58, 15, 4, C_LINE);
@@ -2707,11 +2837,17 @@ static void drawRegion(GFX& g) {
     g.drawRightString(vals[i], 304, y + 5);
   }
 
-  // Live RF summary strip
+  // Live RF summary strip (shows Dual-MT 2.7+2.8 companion RX when active)
   char sum[64];
-  snprintf(sum, sizeof(sum), "MT %.3f SF%u  |  MC %.3f SF%u CR4/%u",
-           PROFILES[0].freqMhz, unsigned(PROFILES[0].sf),
-           PROFILES[1].freqMhz, unsigned(PROFILES[1].sf), unsigned(PROFILES[1].cr));
+  if (g_dualMtActive && g_mode == MODE_EDF_CAD) {
+    snprintf(sum, sizeof(sum), "MT %.3f + %s %.3f | MC %.3f",
+             PROFILES[0].freqMhz, MT_PRESETS[g_mt2PresetIdx].shortName,
+             PROFILES[2].freqMhz, PROFILES[1].freqMhz);
+  } else {
+    snprintf(sum, sizeof(sum), "MT %.3f SF%u  |  MC %.3f SF%u CR4/%u",
+             PROFILES[0].freqMhz, unsigned(PROFILES[0].sf),
+             PROFILES[1].freqMhz, unsigned(PROFILES[1].sf), unsigned(PROFILES[1].cr));
+  }
   g.fillRoundRect(8, 189, 304, 19, 4, C_CARD2);
   g.drawRoundRect(8, 189, 304, 19, 4, C_LINE);
   g.setTextColor(C_CYAN);
@@ -2831,11 +2967,18 @@ static void drawRfSuite(GFX& g) {
     if (t0) {
       int mtB = g_rfWf.freqToBin(PROFILES[0].freqMhz);
       int mcB = g_rfWf.freqToBin(PROFILES[1].freqMhz);
+      int mt2B = g_dualMtActive ? g_rfWf.freqToBin(PROFILES[2].freqMhz) : -1;
       if (mtB >= 0) {
         int mx = gx + mtB * 4 + 1;
         for (int yy = gy + 2; yy < gy + gh - 2; yy += 4) g.drawFastVLine(mx, yy, 2, C_MT);
         g.setTextColor(C_MT);
         g.drawString("MT", constrain(mx - 6, gx + 2, gx + gw - 18), gy + 2);
+      }
+      if (mt2B >= 0) {
+        int m2x = gx + mt2B * 4 + 1;
+        for (int yy = gy + 2; yy < gy + gh - 2; yy += 4) g.drawFastVLine(m2x, yy, 2, C_GOLD);
+        g.setTextColor(C_GOLD);
+        g.drawString(MT_PRESETS[g_mt2PresetIdx].shortName, constrain(m2x - 6, gx + 2, gx + gw - 18), gy + 20);
       }
       if (mcB >= 0) {
         int cx = gx + mcB * 4 + 1;
@@ -3090,8 +3233,11 @@ static void drawP45Sidebar(LGFX_Sprite& s) {
     s.setFont(&fonts::DejaVu9);
     s.setTextColor(col);
     s.drawString(i == 0 ? "MESHTASTIC" : "MESHCORE", 15, y + 5);
-    char fr[14];
-    snprintf(fr, sizeof(fr), "%.3f", PROFILES[i].freqMhz);
+    char fr[16];
+    if (i == 0 && g_dualMtActive && g_mode == MODE_EDF_CAD)
+      snprintf(fr, sizeof(fr), "%.1f+%.1f", PROFILES[0].freqMhz, PROFILES[2].freqMhz);
+    else
+      snprintf(fr, sizeof(fr), "%.3f", PROFILES[i].freqMhz);
     s.setTextColor(C_SOFT);
     s.drawRightString(fr, 145, y + 5);
     char cnt[28];
@@ -3552,6 +3698,19 @@ static void replyToMessage() {
   uint8_t slot = e.chSlot % MAX_CH;
   char mention[40] = {0};
   if (!e.isTx && net == 1 && e.sender[0]) snprintf(mention, sizeof(mention), "@[%.30s] ", e.sender);
+  // If replying to an incoming Meshtastic 2.8 LongTurbo (or 2.7 LongFast) message received on
+  // the companion Dual-MT profile, auto-align our primary MT TX preset so the reply lands on-air!
+  if (!e.isTx && net == 0 && !g_customRf[0].enabled &&
+      e.rxPreset < MT_PRESET_COUNT && e.rxPreset != g_mtPresetIdx) {
+    g_mtPresetIdx = e.rxPreset;
+    g_mtCustomSlot = 0;
+    rebuildRadioProfiles(true);
+    saveRegionToPrefs();
+    char tmsg[52];
+    snprintf(tmsg, sizeof(tmsg), "MT TX aligned -> %s (%.3f)",
+             MT_PRESETS[g_mtPresetIdx].name, PROFILES[0].freqMhz);
+    showToast(tmsg);
+  }
   g_target = (net == 0) ? TGT_MT : TGT_MC;
   if (net == 0 && g_mtChIdx != slot) selectChannelSlot(0, slot);
   if (net == 1 && g_mcChIdx != slot) selectChannelSlot(1, slot);
@@ -3686,7 +3845,11 @@ static void handleTouchAt(int x, int y) {
     }
   }
   if (g_screen == SCR_REGION) {
-    if (y >= 60 && y <= 80 && x >= 156 && x <= 250) {
+    if (y >= 60 && y <= 80 && x >= 90 && x < 174) {
+      toggleMt28Preset();
+      return;
+    }
+    if (y >= 60 && y <= 80 && x >= 174 && x <= 250) {
       g_screen = SCR_CUSTOM_RF;
       g_dirty = true;
       return;
@@ -4031,6 +4194,7 @@ static void handleKey(char c) {
   }
   if (g_screen == SCR_REGION) {
     if (c == 0x1B || c == '\b' || lc == 's') { g_screen = SCR_SETTINGS; g_dirty = true; return; }
+    if (lc == 'v') { toggleMt28Preset(); return; }
     if (lc == 'x') { g_screen = SCR_CUSTOM_RF; g_dirty = true; return; }
     if (lc >= '1' && lc <= '5') { activateRegionRow(int(lc - '1'), 1); return; }
     if (c == '-' || c == '_') { activateRegionRow(g_regRow, -1); return; }
@@ -4103,6 +4267,9 @@ static void handleKey(char c) {
       prefs.putUChar("bright", g_brightIdx);
       applyBrightness();
       g_dirty = true;
+      break;
+    case 'v':
+      toggleMt28Preset();
       break;
     case 't':
       cycleScreenTimeout();
@@ -4314,15 +4481,20 @@ static String extractJsonStr(const String& line, const char* key) {
 
 static void handleSerialLine(const String& line) {
   if (line.indexOf("\"cmd\":\"state\"") >= 0 || line.indexOf("\"cmd\": \"state\"") >= 0) {
-    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"region\":\"%s\",\"mt_preset\":\"%s\",\"mt_freq\":%.3f,\"mc_preset\":\"%s\",\"mc_freq\":%.3f,\"mt_hops\":%u,\"profile\":\"%s\",\"mt_ch\":\"%s\",\"mc_ch\":\"%s\",\"mc_path\":%u,\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu,\"mt_ok\":%lu,\"mc_ok\":%lu}\n",
+    Serial.printf("{\"ok\":true,\"type\":\"state\",\"board\":\"%s\",\"fw\":\"%s\",\"region\":\"%s\",\"mt_preset\":\"%s\",\"mt_freq\":%.3f,\"mt_dual\":%s,\"mt2_freq\":%.3f,\"mc_preset\":\"%s\",\"mc_freq\":%.3f,\"mt_hops\":%u,\"profile\":\"%s\",\"mt_ch\":\"%s\",\"mc_ch\":\"%s\",\"mc_path\":%u,\"rx_ready\":%s,\"mt_rx\":%lu,\"mc_rx\":%lu,\"mt_ok\":%lu,\"mc_ok\":%lu}\n",
                   BOARD_NAME, FW_VER, REGIONS[g_regionIdx].code,
                   MT_PRESETS[g_mtPresetIdx].name, PROFILES[0].freqMhz,
+                  g_dualMtActive ? "true" : "false", g_dualMtActive ? PROFILES[2].freqMhz : 0.0f,
                   MC_PRESETS[g_mcPresetIdx].name, PROFILES[1].freqMhz,
                   unsigned(g_mtHopLimit),
                   g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"),
                   g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes),
                   g_radioReady ? "true" : "false", (unsigned long)g_rxCount[0], (unsigned long)g_rxCount[1],
                   (unsigned long)g_okCount[0], (unsigned long)g_okCount[1]);
+  } else if (line.indexOf("\"cmd\":\"toggle_mt28\"") >= 0) {
+    toggleMt28Preset();
+    Serial.printf("{\"ok\":true,\"mt_preset\":\"%s\",\"mt_freq\":%.3f,\"mt_dual\":%s}\n",
+                  MT_PRESETS[g_mtPresetIdx].name, PROFILES[0].freqMhz, g_dualMtActive ? "true" : "false");
   } else if (line.indexOf("\"cmd\":\"set_region\"") >= 0) {
     String r = extractJsonStr(line, "region");
     int8_t ri = findRegionByCode(r.c_str());
@@ -4497,10 +4669,10 @@ static bool p45TryInitRadio() {
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, P45_LORA_TCXO);
   if (st == RADIOLIB_ERR_NONE) {
     radio.setDio2AsRfSwitch(true);
-    radio.setRxBoostedGainMode(true);
+    applyRadioRxPatches();
     radio.setDio1Action(onDio1);
     g_radioReady = true;
-    g_tunedProfile = 0;
+    g_tunedProfile = -1;
     enterListenMode();
     return true;
   }
@@ -4611,10 +4783,11 @@ void setup() {
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, M9_LORA_TCXO);
   if (st == RADIOLIB_ERR_NONE) {
     radio.setRfSwitchTable(M9_RFSWITCH_PINS, M9_RFSWITCH_TABLE);
+    applyRadioRxPatches();
     radio.setPacketReceivedAction(onDio1);
     g_radioReady = true;
-    g_tunedProfile = 0;
-    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT + MC)");
+    g_tunedProfile = -1;
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT 2.7/2.8 + MC)");
     enterListenMode();
   } else {
     g_radioReady = false;
@@ -4627,7 +4800,7 @@ void setup() {
     Serial.println("CrowPanel P4 rear DIP switch is set to UART1 - flip to Wireless for SX1262");
     runSplashPhase(splashT0, 1450, "FLIP REAR DIP SWITCH -> WIRELESS");
   } else if (p45TryInitRadio()) {
-    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT + MC)");
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT 2.7/2.8 + MC)");
   } else {
     g_radioReady = false;
     runSplashPhase(splashT0, 1450, "CHECK SX1262 MODULE & ANTENNA");
@@ -4638,10 +4811,11 @@ void setup() {
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, L2_LORA_TCXO);
   if (st == RADIOLIB_ERR_NONE) {
     radio.setDio2AsRfSwitch(true);
+    applyRadioRxPatches();
     radio.setDio1Action(onDio1);
     g_radioReady = true;
-    g_tunedProfile = 0;
-    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT + MC)");
+    g_tunedProfile = -1;
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT 2.7/2.8 + MC)");
     enterListenMode();
   } else {
     g_radioReady = false;
@@ -4654,10 +4828,11 @@ void setup() {
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, TDECK_LORA_TCXO);
   if (st == RADIOLIB_ERR_NONE) {
     radio.setDio2AsRfSwitch(true);
+    applyRadioRxPatches();
     radio.setDio1Action(onDio1);
     g_radioReady = true;
-    g_tunedProfile = 0;
-    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT + MC)");
+    g_tunedProfile = -1;
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT 2.7/2.8 + MC)");
     enterListenMode();
   } else {
     g_radioReady = false;

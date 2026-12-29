@@ -283,6 +283,97 @@ inline void aes128Ctr(const uint8_t key[16], const uint8_t nonce[16], const uint
   aesCtr(key, 16, nonce, in, out, len);
 }
 
+// ---------- Meshtastic 2.8+ RFC-3610 AES-CCM (L=2, M=12, 13-byte nonce, <=30B AAD) ----------
+inline void aesEncrypt16(const uint8_t* rk, size_t keyLen, const uint8_t in[16], uint8_t out[16]) {
+  if (keyLen == 32) aes256EncryptBlock(rk, in, out);
+  else              aes128EncryptBlock(rk, in, out);
+}
+
+inline void aesCcmMac(const uint8_t* rk, size_t keyLen, size_t M, const uint8_t nonce13[13],
+                      const uint8_t* aad, size_t aadLen, const uint8_t* plain, size_t plainLen,
+                      uint8_t x[16]) {
+  uint8_t b[16] = {0};
+  b[0] = uint8_t((aadLen ? 0x40u : 0u) | (((M - 2u) / 2u) << 3) | 1u); // L=2 => L'=1
+  memcpy(b + 1, nonce13, 13);
+  b[14] = uint8_t((plainLen >> 8) & 0xFFu);
+  b[15] = uint8_t(plainLen & 0xFFu);
+  aesEncrypt16(rk, keyLen, b, x);
+  if (aadLen > 0) {
+    uint8_t ab[32] = {0};
+    ab[0] = uint8_t((aadLen >> 8) & 0xFFu);
+    ab[1] = uint8_t(aadLen & 0xFFu);
+    memcpy(ab + 2, aad, aadLen);
+    for (int i = 0; i < 16; ++i) ab[i] ^= x[i];
+    aesEncrypt16(rk, keyLen, ab, x);
+    if (aadLen > 14) {
+      for (int i = 0; i < 16; ++i) ab[16 + i] ^= x[i];
+      aesEncrypt16(rk, keyLen, ab + 16, x);
+    }
+  }
+  size_t full = plainLen / 16u;
+  size_t rem  = plainLen % 16u;
+  for (size_t blk = 0; blk < full; ++blk) {
+    for (int i = 0; i < 16; ++i) x[i] ^= plain[blk * 16u + i];
+    aesEncrypt16(rk, keyLen, x, x);
+  }
+  if (rem > 0) {
+    for (size_t i = 0; i < rem; ++i) x[i] ^= plain[full * 16u + i];
+    aesEncrypt16(rk, keyLen, x, x);
+  }
+}
+
+inline void aesCcmCtrCrypt(const uint8_t* rk, size_t keyLen, const uint8_t nonce13[13],
+                           const uint8_t* in, uint8_t* out, size_t len, uint8_t s0[16]) {
+  uint8_t a[16] = {0};
+  a[0] = 1u; // L=2 => L'=1
+  memcpy(a + 1, nonce13, 13);
+  a[14] = 0; a[15] = 0;
+  aesEncrypt16(rk, keyLen, a, s0);
+  uint16_t ctr = 1;
+  for (size_t off = 0; off < len; off += 16u, ++ctr) {
+    a[14] = uint8_t((ctr >> 8) & 0xFFu);
+    a[15] = uint8_t(ctr & 0xFFu);
+    uint8_t ks[16];
+    aesEncrypt16(rk, keyLen, a, ks);
+    size_t n = (len - off < 16u) ? (len - off) : 16u;
+    for (size_t i = 0; i < n; ++i) out[off + i] = in[off + i] ^ ks[i];
+  }
+}
+
+inline bool aesCcmEncrypt(const uint8_t* key, size_t keyLen, const uint8_t nonce13[13],
+                          const uint8_t* aad, size_t aadLen,
+                          const uint8_t* plain, size_t plainLen,
+                          uint8_t* cipherAndTag, size_t tagLen = 12) {
+  if ((keyLen != 16 && keyLen != 32) || aadLen > 30 || tagLen < 4 || tagLen > 16 || (tagLen & 1)) return false;
+  uint8_t rk[240];
+  if (keyLen == 32) aes256Expand(key, rk);
+  else              aes128Expand(key, rk);
+  uint8_t x[16], s0[16];
+  aesCcmMac(rk, keyLen, tagLen, nonce13, aad, aadLen, plain, plainLen, x);
+  aesCcmCtrCrypt(rk, keyLen, nonce13, plain, cipherAndTag, plainLen, s0);
+  for (size_t i = 0; i < tagLen; ++i) cipherAndTag[plainLen + i] = x[i] ^ s0[i];
+  return true;
+}
+
+inline bool aesCcmDecrypt(const uint8_t* key, size_t keyLen, const uint8_t nonce13[13],
+                          const uint8_t* aad, size_t aadLen,
+                          const uint8_t* cipherAndTag, size_t totalLen,
+                          uint8_t* plainOut, size_t tagLen = 12) {
+  if ((keyLen != 16 && keyLen != 32) || aadLen > 30 || totalLen <= tagLen ||
+      tagLen < 4 || tagLen > 16 || (tagLen & 1)) return false;
+  uint8_t rk[240];
+  if (keyLen == 32) aes256Expand(key, rk);
+  else              aes128Expand(key, rk);
+  size_t cLen = totalLen - tagLen;
+  uint8_t x[16], s0[16];
+  aesCcmCtrCrypt(rk, keyLen, nonce13, cipherAndTag, plainOut, cLen, s0);
+  aesCcmMac(rk, keyLen, tagLen, nonce13, aad, aadLen, plainOut, cLen, x);
+  volatile uint8_t diff = 0;
+  const uint8_t* tag = cipherAndTag + cLen;
+  for (size_t i = 0; i < tagLen; ++i) diff |= uint8_t((x[i] ^ s0[i]) ^ tag[i]);
+  return diff == 0;
+}
+
 inline uint32_t rd32(const uint8_t* p) {
   return uint32_t(p[0]) | (uint32_t(p[1]) << 8) | (uint32_t(p[2]) << 16) | (uint32_t(p[3]) << 24);
 }
@@ -306,11 +397,16 @@ inline size_t writeVarint(uint8_t* p, uint32_t v) {
 
 inline bool readVarint(const uint8_t* buf, size_t len, size_t& pos, uint32_t& out) {
   out = 0;
-  for (uint32_t shift = 0; shift < 35; shift += 7) {
+  uint64_t acc = 0;
+  for (uint32_t i = 0; i < 10; ++i) {
     if (pos >= len) return false;
     uint8_t b = buf[pos++];
-    out |= uint32_t(b & 0x7F) << shift;
-    if (b < 0x80) return true;
+    acc |= uint64_t(b & 0x7Fu) << (i * 7u);
+    if (b < 0x80u) {
+      if (i == 9 && b > 0x01u) return false; // 10th byte of 64-bit protobuf varint holds at most 1 bit
+      out = uint32_t(acc & 0xFFFFFFFFULL);
+      return true;
+    }
   }
   return false;
 }
@@ -335,6 +431,7 @@ struct MtDecoded {
   bool wantAck = false;
   bool isBroadcast = false;
   bool decrypted = false;
+  bool aead = false;       // true when authenticated via Meshtastic 2.8+ AES-CCM (use_aead)
   uint32_t portnum = 0;    // 1=TEXT, 3=POS, 4=NODEINFO, 5=ROUTING_APP
   uint32_t requestId = 0;  // Data.request_id (field 6) for ACKs/replies
   int32_t routingErr = -1; // Routing.error_reason (0=NONE/ACK, >0=NAK, -1=not routing)
@@ -347,6 +444,13 @@ inline uint8_t mtChannelHash(const char* name, const uint8_t* psk, size_t pskLen
   for (const char* p = eff; *p; ++p) h ^= uint8_t(*p);
   for (size_t i = 0; i < pskLen; ++i) h ^= psk[i];
   return h;
+}
+
+static constexpr uint8_t MT_AEAD_HASH_XOR = 0xAE;
+static constexpr size_t  MT_AEAD_TAG_LEN  = 12;
+
+inline uint8_t mtAeadChannelHash(const char* name, const uint8_t* psk, size_t pskLen = 16) {
+  return uint8_t(mtChannelHash(name, psk, pskLen) ^ MT_AEAD_HASH_XOR);
 }
 
 // Official Meshtastic 1-byte simple PSK expansion (pskId 1..10 -> AQ==..Cg==; 0 = unencrypted)
@@ -539,14 +643,34 @@ inline bool mtDecodeFrame(
   out.channelHash = raw[13];
   out.isBroadcast = (out.dest == 0xFFFFFFFFu);
 
-  if (out.channelHash != mtChannelHash(channelName, psk, pskLen)) return true;
+  const uint8_t ctrHash  = mtChannelHash(channelName, psk, pskLen);
+  const uint8_t aeadHash = uint8_t(ctrHash ^ MT_AEAD_HASH_XOR);
+  if (out.channelHash != ctrHash && out.channelHash != aeadHash) return true;
 
-  size_t ctLen = len - 16;
-  if (ctLen > 240) return true;
-  uint8_t plain[240];
+  size_t rawPayloadLen = len - 16;
+  if (rawPayloadLen > 255) return true;
+  uint8_t plain[256];
   uint8_t nonce[16];
   mtNonce(out.pktId, out.src, nonce);
-  detail::aesCtr(psk, pskLen, nonce, raw + 16, plain, ctLen);
+  size_t ctLen = rawPayloadLen;
+  if (out.channelHash == aeadHash && rawPayloadLen > MT_AEAD_TAG_LEN) {
+    // Meshtastic 2.8+ AES-CCM channel AEAD: L=2, M=12, AAD = [from LE32][to LE32]
+    uint8_t aad[8];
+    detail::wr32(aad + 0, out.src);
+    detail::wr32(aad + 4, out.dest);
+    if (detail::aesCcmDecrypt(psk, pskLen, nonce, aad, sizeof(aad), raw + 16, rawPayloadLen, plain, MT_AEAD_TAG_LEN)) {
+      ctLen = rawPayloadLen - MT_AEAD_TAG_LEN;
+      out.aead = true;
+    } else if (out.channelHash == ctrHash) {
+      detail::aesCtr(psk, pskLen, nonce, raw + 16, plain, ctLen);
+    } else {
+      return true;
+    }
+  } else if (out.channelHash == ctrHash) {
+    detail::aesCtr(psk, pskLen, nonce, raw + 16, plain, ctLen);
+  } else {
+    return true;
+  }
 
   // Parse protobuf meshtastic.Data fields (1=portnum, 2=payload, 6=request_id fixed32)
   size_t pos = 0;

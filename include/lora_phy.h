@@ -70,14 +70,22 @@ inline uint32_t airtimeUs(const LoraProfile& p, uint16_t payload_len) {
   return uint32_t((n_pre + n_payload) * ts + 0.5);
 }
 
-// Semtech AN1200.48 starting points for SX126x CAD.
+// Semtech AN1200.48 / DS.SX1261-2.W.APP rev 1.1 p.92 CAD parameters.
+// Wide-BW profiles (>=250 kHz, e.g. Meshtastic LongFast 250k/SF11 and 2.8 LongTurbo 500k/SF11)
+// use 2-symbol CAD (10.2 ms on LongTurbo, 20.5 ms on LongFast) so 65.5 ms LongTurbo preambles
+// retain >=10 symbols for sync-word lock AND simultaneous 3-profile (LongFast + LongTurbo + MC)
+// EDF CAD stays comfortably under 75% radio utilization.
 inline CadParams defaultCad(const LoraProfile& p) {
+  if (p.bw_khz >= 250.0f && p.sf <= 11) {
+    uint8_t peak = (p.sf <= 8) ? 22 : uint8_t(p.sf + 13); // SF9->22, SF10->23, SF11->24
+    return {2, peak, 10};
+  }
   switch (p.sf) {
     case 5: case 6: case 7: case 8: return {2, 22, 10};
     case 9:  return {4, 23, 10};
     case 10: return {4, 24, 10};
-    case 11: return {4, 25, 10};
-    default: return {8, 28, 10};
+    case 11: return {4, 24, 10};
+    default: return {4, 25, 10};
   }
 }
 

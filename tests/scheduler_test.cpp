@@ -51,18 +51,22 @@ static void testEdfCadScheduler() {
   uint32_t t = 1000;
   auto a = edf2.start(t);
   assert(a.kind == EdfActionKind::StartCad);
-  assert(a.profile == 1); // MC US has tighter deadline than MT LongFast
+  assert(a.profile == 1); // MC US (51.4ms period) has tighter deadline than MT LongFast (77.2ms)
   t += 6000;
   a = edf2.onCadDone(false, t);
   assert(a.kind == EdfActionKind::StartCad);
-  assert(a.profile == 1); // MC's renewed deadline (58.6ms) is still earlier than MT's (61.8ms)
+  assert(a.profile == 1); // MC's renewed deadline (58.4ms) is still earlier than MT's (78.2ms)
   t += 6000;
   a = edf2.onCadDone(false, t);
   assert(a.kind == EdfActionKind::StartCad);
-  assert(a.profile == 0); // Now MT LongFast (61.8ms) is earlier than MC (64.6ms)
+  assert(a.profile == 1); // MC (64.4ms) still ahead of MT (78.2ms)
+  t += 22000;
+  a = edf2.onCadDone(false, t);
+  assert(a.kind == EdfActionKind::StartCad);
+  assert(a.profile == 0); // Now MT LongFast (78.2ms) is earlier than MC (86.4ms)
 
   // Hit on MT -> enters Lock; false alarm early-abort triggers after verifyUs
-  t += 38000;
+  t += 21000;
   a = edf2.onCadDone(true, t);
   assert(a.kind == EdfActionKind::None);
   assert(edf2.state() == EdfState::Lock);
@@ -74,7 +78,7 @@ static void testEdfCadScheduler() {
 
   // Calibration updates retune EMA without crashing or zeroing periods
   edf2.recordRetuneUs(600);
-  edf2.recordCadUs(0, 38000);
+  edf2.recordCadUs(0, 21000);
   assert(edf2.calibratedRetuneUs() == 600);
   assert(edf2.slot(0).periodUs > 0);
 
@@ -97,6 +101,55 @@ static void testEdfCadScheduler() {
   assert(edf3.profileCount() == 3);
   assert(edf3.utilization() > 1.0);
   assert(edf3.start(1000).profile == 2); // LoRaWAN 8-sym has tightest deadline
+
+  // 3-profile Dual-MT (2.7 LongFast 906.875 + 2.8 LongTurbo 908.750) + MeshCore (910.525):
+  // Verify schedulability (<78% utilization even at 1.2ms hardware retune) and 100% preamble catch
+  // across 400 arrival phases for all 3 profiles using zero-drop CAD_GOTO_RX handoff!
+  phy::LoraProfile mt28{"MT LongTurbo", 908.750f, 500.0f, 11, 8, 0x2B, 16, 0, true, false};
+  assert(std::fabs(phy::symbolUs(mt28) - 4096.0) < 1.0);
+  assert(std::fabs(phy::preambleUs(mt28) - 65536.0) < 1.0);
+
+  EdfCadScheduler dualMt;
+  assert(dualMt.addProfile(mt) == 0);
+  assert(dualMt.addProfile(mc) == 1);
+  assert(dualMt.addProfile(mt28) == 2);
+  dualMt.recordRetuneUs(1200);
+  assert(dualMt.utilization() > 0.45 && dualMt.utilization() < 0.78);
+
+  const phy::LoraProfile simProfs[3] = {mt, mc, mt28};
+  for (uint8_t targetProf = 0; targetProf < 3; ++targetProf) {
+    const uint32_t symUs = uint32_t(phy::symbolUs(simProfs[targetProf]) + 0.5);
+    const uint32_t preUs = uint32_t(phy::preambleUs(simProfs[targetProf]) + 0.5);
+    for (uint32_t phaseOffUs = 0; phaseOffUs < 200000; phaseOffUs += 500) {
+      EdfCadScheduler sim;
+      sim.addProfile(mt);
+      sim.addProfile(mc);
+      sim.addProfile(mt28);
+      sim.recordRetuneUs(1200);
+      uint32_t clockUs = 1000;
+      auto act = sim.start(clockUs);
+      const uint32_t pktStartUs = 100000 + phaseOffUs;
+      const uint32_t pktPreEndUs = pktStartUs + preUs;
+      bool caught = false;
+      while (clockUs < pktPreEndUs + 60000) {
+        clockUs += 1200; // SPI retune
+        uint32_t cadStart = clockUs;
+        uint32_t cadDur = phy::cadUs(simProfs[act.profile], act.cad);
+        clockUs += cadDur;
+        // CAD detects when the entire CAD window overlaps the on-air preamble (or active frame)
+        // and leaves >= 2.5 symbols before sync word for CAD_GOTO_RX demodulator lock
+        bool hit = (act.profile == targetProf) &&
+                   (cadStart >= pktStartUs) &&
+                   (clockUs + (symUs * 2) <= pktPreEndUs);
+        if (hit) {
+          caught = true;
+          break;
+        }
+        act = sim.onCadDone(false, clockUs);
+      }
+      assert(caught);
+    }
+  }
 
   // 32-bit microsecond wrap-around safety
   auto wrap = edf2.start(0xFFFFFF00u);

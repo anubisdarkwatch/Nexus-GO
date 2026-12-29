@@ -15,6 +15,9 @@ struct RegionDef {
   float freqEndMhz;       // Meshtastic sub-band end
   int8_t maxTxDbm;        // regulatory cap (clamped to SX1262/LR1110 22 dBm)
   uint8_t defaultMcPreset;
+  float spacingMhz;       // inter-channel guard gap (e.g. 0.4 MHz on EU_866)
+  float paddingMhz;       // per-edge channel padding (e.g. 0.0375 on EU_866, 0.0104 on EU_N_868)
+  uint8_t overrideSlot;   // >0 forces 1-based default slot (e.g. 1 on EU_N_868)
 };
 
 struct MtPresetDef {
@@ -37,17 +40,20 @@ struct McPresetDef {
 
 static constexpr uint8_t REGION_COUNT = 8;
 static constexpr RegionDef REGIONS[REGION_COUNT] = {
-  // code,       label,             start,   end,     maxDbm, defaultMc
-  {"US",       "US (902-928)",     902.0f,  928.0f,  22,     0},
-  {"EU_868",   "EU_868 (869.5)",   869.4f,  869.65f, 22,     1},
-  {"UK_868",   "UK_868 (869.5)",   869.4f,  869.65f, 22,     1},
-  {"ANZ",      "ANZ (915-928)",    915.0f,  928.0f,  22,     3},
-  {"NZ_865",   "NZ_865 (864-868)", 864.0f,  868.0f,  22,     4},
-  {"EU_433",   "EU_433 (433-434)", 433.0f,  434.0f,  10,     5},
+  // code,       label,             start,   end,     maxDbm, defaultMc, spacing, padding,  ovrSlot
+  {"US",       "US (902-928)",     902.0f,  928.0f,  22,     0,         0.0f,    0.0f,     0},
+  {"EU_868",   "EU_868 (869.5)",   869.4f,  869.65f, 22,     1,         0.0f,    0.0f,     0},
+  {"UK_868",   "UK_868 (869.5)",   869.4f,  869.65f, 22,     1,         0.0f,    0.0f,     0},
+  {"ANZ",      "ANZ (915-928)",    915.0f,  928.0f,  22,     3,         0.0f,    0.0f,     0},
+  {"NZ_865",   "NZ_865 (864-868)", 864.0f,  868.0f,  22,     4,         0.0f,    0.0f,     0},
+  {"EU_433",   "EU_433 (433-434)", 433.0f,  434.0f,  10,     5,         0.0f,    0.0f,     0},
   // Meshtastic 2.8+ European SRD / Narrow sub-bands (appended to preserve NVS indices 0..5)
-  {"EU_866",   "EU_866 (865-867)", 865.6f,  867.6f,  22,     1},
-  {"EU_N_868", "EU_N_868 (869.5)", 869.4f,  869.65f, 22,     1},
+  {"EU_866",   "EU_866 (865-867)", 865.6f,  867.6f,  22,     1,         0.4f,    0.0375f,  0},
+  {"EU_N_868", "EU_N_868 (869.5)", 869.4f,  869.65f, 22,     1,         0.0f,    0.0104f,  1},
 };
+
+static constexpr uint8_t MT_PRESET_LONG_FAST  = 0;
+static constexpr uint8_t MT_PRESET_LONG_TURBO = 8;
 
 static constexpr uint8_t MT_PRESET_COUNT = 14;
 static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
@@ -56,7 +62,7 @@ static constexpr MtPresetDef MT_PRESETS[MT_PRESET_COUNT] = {
   {"MediumSlow",   "MS",  250.0f, 10, 5},
   {"ShortFast",    "SF",  250.0f,  7, 5},
   {"ShortSlow",    "SS",  250.0f,  8, 5},
-  {"LongModerate", "LM",  125.0f, 11, 8},
+  {"LongMod",      "LM",  125.0f, 11, 8}, // Official Meshtastic DisplayFormatters wire/hash name ("LongMod")
   {"LongSlow",     "LS",  125.0f, 12, 8},
   {"ShortTurbo",   "ST",  500.0f,  7, 5},
   // Meshtastic 2.8+ presets (appended at 8..13 to preserve NVS indices 0..7; supported on SX1262 & LR1110)
@@ -131,23 +137,32 @@ inline uint16_t mtNumSlots(uint8_t regionIdx, uint8_t presetIdx) {
   const auto& r = REGIONS[regionIdx % REGION_COUNT];
   const auto& p = MT_PRESETS[presetIdx % MT_PRESET_COUNT];
   float bwMhz = p.bwKhz / 1000.0f;
-  int n = int((r.freqEndMhz - r.freqStartMhz) / bwMhz + 0.0001f);
+  float edges = r.spacingMhz + (r.paddingMhz * 2.0f);
+  float denom = edges + bwMhz;
+  if (denom <= 0.0001f) return 1;
+  int n = int(((r.freqEndMhz - r.freqStartMhz + r.spacingMhz) / denom) + 0.5f);
   return uint16_t(n < 1 ? 1 : n);
 }
 
-// Compute Meshtastic center frequency (MHz). customSlot == 0 means AUTO (djb2 preset hash).
+// Compute Meshtastic center frequency (MHz). customSlot == 0 means AUTO (overrideSlot or djb2 hash).
 inline float mtCalcFreqMhz(uint8_t regionIdx, uint8_t presetIdx, uint16_t customSlot,
-                           uint16_t& outSlot, uint16_t& outNumSlots) {
+                           uint16_t& outSlot, uint16_t& outNumSlots,
+                           const char* channelName = nullptr) {
   const auto& r = REGIONS[regionIdx % REGION_COUNT];
   const auto& p = MT_PRESETS[presetIdx % MT_PRESET_COUNT];
   float bwMhz = p.bwKhz / 1000.0f;
+  float edges = r.spacingMhz + (r.paddingMhz * 2.0f);
+  float slotWidth = bwMhz + edges;
   outNumSlots = mtNumSlots(regionIdx, presetIdx);
   if (customSlot >= 1 && customSlot <= outNumSlots) {
     outSlot = customSlot;
+  } else if (r.overrideSlot >= 1 && r.overrideSlot <= outNumSlots) {
+    outSlot = r.overrideSlot;
   } else {
-    outSlot = uint16_t((djb2(p.name) % outNumSlots) + 1u);
+    const char* hashKey = (channelName && *channelName) ? channelName : p.name;
+    outSlot = uint16_t((djb2(hashKey) % outNumSlots) + 1u);
   }
-  return r.freqStartMhz + (bwMhz * 0.5f) + float(outSlot - 1u) * bwMhz;
+  return r.freqStartMhz + (bwMhz * 0.5f) + r.paddingMhz + float(outSlot - 1u) * slotWidth;
 }
 
 inline int8_t findRegionByCode(const char* code) {
@@ -160,6 +175,7 @@ inline int8_t findRegionByCode(const char* code) {
 
 inline int8_t findMtPresetByName(const char* name) {
   if (!name || !*name) return -1;
+  if (strcmp(name, "LongModerate") == 0) return 5; // legacy display alias for "LongMod"
   for (uint8_t i = 0; i < MT_PRESET_COUNT; ++i) {
     if (strcmp(MT_PRESETS[i].name, name) == 0) return int8_t(i);
   }
@@ -170,6 +186,17 @@ inline int8_t findMtPresetByName(const char* name) {
 // (so switching between LongFast, LongTurbo, MediumFast, etc. auto-syncs CH0's channelHash).
 inline bool isMtPresetChannelName(const char* name) {
   return !name || !*name || findMtPresetByName(name) >= 0;
+}
+
+// Returns the companion Meshtastic 2.7/2.8 default preset (LongTurbo 8 <-> LongFast 0) when
+// the region band is wide enough for 500 kHz (>=1.0 MHz: US, ANZ, NZ_865, EU_433), else -1.
+inline int8_t mtCompanion28Preset(uint8_t regionIdx, uint8_t activePresetIdx) {
+  const auto& r = REGIONS[regionIdx % REGION_COUNT];
+  if ((r.freqEndMhz - r.freqStartMhz) < 1.0f) return -1;
+  uint8_t p = activePresetIdx % MT_PRESET_COUNT;
+  if (p == MT_PRESET_LONG_FAST)  return int8_t(MT_PRESET_LONG_TURBO);
+  if (p == MT_PRESET_LONG_TURBO) return int8_t(MT_PRESET_LONG_FAST);
+  return -1;
 }
 
 inline int8_t findMcPresetByName(const char* name) {

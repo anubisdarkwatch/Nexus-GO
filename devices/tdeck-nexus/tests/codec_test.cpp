@@ -134,8 +134,9 @@ int main() {
   assert(slot == 20 && nSlots == 104 && fUs > 906.87f && fUs < 906.88f);
   float fEu = nexus::regions::mtCalcFreqMhz(1, 0, 0, slot, nSlots);
   assert(slot == 1 && nSlots == 1 && fEu > 869.52f && fEu < 869.53f);
+  // Official Meshtastic LONG_MODERATE hashes "LongMod" (DisplayFormatters.cpp) -> EU_868 slot 2 = 869.5875 MHz
   float fEuLm = nexus::regions::mtCalcFreqMhz(1, 5, 0, slot, nSlots);
-  assert(slot == 1 && nSlots == 2 && fEuLm > 869.46f && fEuLm < 869.47f);
+  assert(slot == 2 && nSlots == 2 && fEuLm > 869.58f && fEuLm < 869.59f);
   float fAnz = nexus::regions::mtCalcFreqMhz(3, 0, 0, slot, nSlots);
   assert(slot == 20 && nSlots == 52 && fAnz > 919.87f && fAnz < 919.88f);
   float f433 = nexus::regions::mtCalcFreqMhz(5, 0, 0, slot, nSlots);
@@ -165,15 +166,23 @@ int main() {
   int8_t lifIdx = nexus::regions::findMtPresetByName("LiteFast");
   int8_t eu866Idx = nexus::regions::findRegionByCode("EU_866");
   assert(lifIdx == 10 && eu866Idx == 6);
-  float fEu866 = nexus::regions::mtCalcFreqMhz(uint8_t(eu866Idx), uint8_t(lifIdx), 0, slot, nSlots);
-  assert(nSlots == 16 && fEu866 >= 865.6f && fEu866 <= 867.6f);
+  float fEu866_s1 = nexus::regions::mtCalcFreqMhz(uint8_t(eu866Idx), uint8_t(lifIdx), 1, slot, nSlots);
+  float fEu866_s4 = nexus::regions::mtCalcFreqMhz(uint8_t(eu866Idx), uint8_t(lifIdx), 4, slot, nSlots);
+  assert(nSlots == 4 && fEu866_s1 > 865.699f && fEu866_s1 < 865.701f && fEu866_s4 > 867.499f && fEu866_s4 < 867.501f);
 
   int8_t nfIdx = nexus::regions::findMtPresetByName("NarrowFast");
   int8_t eunIdx = nexus::regions::findRegionByCode("EU_N_868");
   assert(nfIdx == 12 && eunIdx == 7 && nexus::regions::MT_PRESETS[nfIdx].bwKhz == 62.5f &&
          nexus::regions::MT_PRESETS[nfIdx].cr == 6);
   float fEuNarrow = nexus::regions::mtCalcFreqMhz(uint8_t(eunIdx), uint8_t(nfIdx), 0, slot, nSlots);
-  assert(nSlots == 4 && fEuNarrow >= 869.4f && fEuNarrow <= 869.65f);
+  assert(nSlots == 3 && slot == 1 && fEuNarrow > 869.441f && fEuNarrow < 869.443f);
+
+  // Official "LongMod" wire name + legacy "LongModerate" alias + Dual-MT 2.7/2.8 companion lookup
+  assert(nexus::regions::findMtPresetByName("LongMod") == 5);
+  assert(nexus::regions::findMtPresetByName("LongModerate") == 5);
+  assert(nexus::regions::mtCompanion28Preset(0, 0) == 8);  // US LongFast -> LongTurbo
+  assert(nexus::regions::mtCompanion28Preset(0, 8) == 0);  // US LongTurbo -> LongFast
+  assert(nexus::regions::mtCompanion28Preset(1, 0) == -1); // EU_868 (250 kHz span) -> no 500 kHz companion
 
   // Preset channel auto-sync predicate preserves custom names
   assert(nexus::regions::isMtPresetChannelName(""));
@@ -210,6 +219,57 @@ int main() {
   assert(mtDecodeFrame(sigFrame, 16 + sp, sigWrongCh, MT_DEFAULT_PSK, "LongFast") && !sigWrongCh.decrypted);
   assert(mtDecodeFrame(sigFrame, 16 + sp, sigOut, MT_DEFAULT_PSK, "LongTurbo") && sigOut.decrypted);
   assert(sigOut.portnum == 1 && sigOut.src == 0x2828BEEFu && std::string(sigOut.text) == msg28);
+
+  // 11b. Meshtastic 2.8 AES-CCM channel AEAD (use_aead: hash ^ 0xAE, 12B tag, 8B AAD) + 10-byte varint
+  {
+    uint8_t aeadPb[128];
+    size_t apb = 0;
+    const char* aeadTxt = "Meshtastic 2.8 AEAD LongTurbo!";
+    size_t aeadTxtLen = strlen(aeadTxt);
+    aeadPb[apb++] = (1 << 3) | 0; aeadPb[apb++] = 1; // portnum = TEXT_MESSAGE_APP
+    aeadPb[apb++] = (2 << 3) | 2; aeadPb[apb++] = uint8_t(aeadTxtLen);
+    memcpy(aeadPb + apb, aeadTxt, aeadTxtLen); apb += aeadTxtLen;
+    // Field 9 (Data.bitfield) encoded as a full 10-byte protobuf negative/64-bit varint (-1 -> low32 0xFFFFFFFF)
+    aeadPb[apb++] = (9 << 3) | 0;
+    for (int k = 0; k < 9; ++k) aeadPb[apb++] = 0xFF;
+    aeadPb[apb++] = 0x01;
+
+    uint8_t aeadFrame[160];
+    const uint32_t aeadFrom = 0x28AEAD01u;
+    const uint32_t aeadTo   = 0xFFFFFFFFu;
+    const uint32_t aeadId   = 0x0028AEADu;
+    detail::wr32(aeadFrame + 0, aeadTo);
+    detail::wr32(aeadFrame + 4, aeadFrom);
+    detail::wr32(aeadFrame + 8, aeadId);
+    aeadFrame[12] = (3 << 5) | 3;
+    aeadFrame[13] = mtAeadChannelHash("LongTurbo", MT_DEFAULT_PSK, 16);
+    aeadFrame[14] = 0; aeadFrame[15] = 0;
+    uint8_t ccmNonce[16], ccmAad[8];
+    mtNonce(aeadId, aeadFrom, ccmNonce);
+    detail::wr32(ccmAad + 0, aeadFrom);
+    detail::wr32(ccmAad + 4, aeadTo);
+    assert(detail::aesCcmEncrypt(MT_DEFAULT_PSK, 16, ccmNonce, ccmAad, sizeof(ccmAad),
+                                 aeadPb, apb, aeadFrame + 16, MT_AEAD_TAG_LEN));
+    const size_t aeadTotal = 16 + apb + MT_AEAD_TAG_LEN;
+
+    MtDecoded aeadDec;
+    assert(mtDecodeFrame(aeadFrame, aeadTotal, aeadDec, MT_DEFAULT_PSK, "LongTurbo", 16));
+    assert(aeadDec.decrypted && aeadDec.aead && aeadDec.portnum == 1);
+    assert(std::string(aeadDec.text) == aeadTxt);
+
+    // Tampered tag byte must reject AEAD decryption
+    aeadFrame[aeadTotal - 1] ^= 0x40;
+    MtDecoded aeadBadTag;
+    assert(mtDecodeFrame(aeadFrame, aeadTotal, aeadBadTag, MT_DEFAULT_PSK, "LongTurbo", 16));
+    assert(!aeadBadTag.decrypted && !aeadBadTag.aead);
+    aeadFrame[aeadTotal - 1] ^= 0x40;
+
+    // Tampered destination header (in AAD!) must also reject AEAD authentication
+    detail::wr32(aeadFrame + 0, 0x11223344u);
+    MtDecoded aeadBadAad;
+    assert(mtDecodeFrame(aeadFrame, aeadTotal, aeadBadAad, MT_DEFAULT_PSK, "LongTurbo", 16));
+    assert(!aeadBadAad.decrypted);
+  }
 
   // 12. RF Suite: SpectrumWaterfall + 256-pt Complex I/Q FFT (ESP-SDR IQ10) + Foxhunt 0-Hop Tracker
   nexus::rf::SpectrumWaterfall wf;
