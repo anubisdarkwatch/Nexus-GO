@@ -411,6 +411,34 @@ inline bool readVarint(const uint8_t* buf, size_t len, size_t& pos, uint32_t& ou
   return false;
 }
 
+inline int32_t zigzagDecode32(uint32_t v) {
+  return int32_t((v >> 1) ^ uint32_t(-int32_t(v & 1u)));
+}
+
+// 8-round AES-128 Feistel non-repeating Packet-ID permutation (adapted from jstockdale/meshy [SEC-03])
+inline uint32_t permutePacketId(const uint8_t key16[16], uint32_t counterVal) {
+  uint8_t rk[176];
+  aes128Expand(key16, rk);
+  uint32_t x = counterVal;
+  for (int attempt = 0; attempt < 2; ++attempt) {
+    uint16_t left  = uint16_t(x >> 16);
+    uint16_t right = uint16_t(x & 0xFFFFu);
+    for (uint8_t r = 0; r < 8; ++r) {
+      uint8_t blk[16] = {'i', 'd', r, uint8_t(right & 0xFFu), uint8_t(right >> 8), 0};
+      uint8_t enc[16];
+      aes128EncryptBlock(rk, blk, enc);
+      uint16_t f = uint16_t(enc[0] | (uint16_t(enc[1]) << 8));
+      uint16_t next = uint16_t(left ^ f);
+      left = right;
+      right = next;
+    }
+    uint32_t id = (uint32_t(left) << 16) | uint32_t(right);
+    if (id != 0) return id;
+    ++x;
+  }
+  return 1u;
+}
+
 } // namespace detail
 
 // ---------- Default Keys ----------
@@ -429,6 +457,8 @@ struct MtDecoded {
   uint8_t channelHash = 0;
   uint8_t hops = 0;
   bool wantAck = false;
+  bool viaMqtt = false;
+  bool wantResponse = false;
   bool isBroadcast = false;
   bool decrypted = false;
   bool aead = false;       // true when authenticated via Meshtastic 2.8+ AES-CCM (use_aead)
@@ -436,6 +466,17 @@ struct MtDecoded {
   uint32_t requestId = 0;  // Data.request_id (field 6) for ACKs/replies
   int32_t routingErr = -1; // Routing.error_reason (0=NONE/ACK, >0=NAK, -1=not routing)
   char text[160] = {0};
+  // NODEINFO_APP (portnum=4) decoded User fields
+  char userShort[6] = {0};
+  char userLong[36] = {0};
+  uint8_t userRole = 0;
+  bool hasPubKey = false;
+  uint8_t pubKey[32] = {0};
+  // POSITION_APP (portnum=3) decoded WGS84 fields (deg * 1e7, meters)
+  bool hasPos = false;
+  int32_t latE7 = 0;
+  int32_t lonE7 = 0;
+  int32_t altM  = 0;
 };
 
 inline uint8_t mtChannelHash(const char* name, const uint8_t* psk, size_t pskLen = 16) {
@@ -622,6 +663,137 @@ inline size_t mtEncodeText(
   return 16 + pbLen;
 }
 
+// Meshtastic Auto-ACK eligibility rules (adapted from jstockdale/meshy [SEC-08]/[SEC-15]/[AUD-05]):
+// Only ACK decrypted unicast packets addressed to us, never id==0, never from ourselves,
+// never via_mqtt, and never an ACK/NAK routing response (prevents infinite ACK ping-pong).
+inline bool mtShouldAutoAck(const MtDecoded& d, uint32_t myNodeId) {
+  if (!d.decrypted || myNodeId == 0 || myNodeId == 0xFFFFFFFFu) return false;
+  if (d.dest != myNodeId || d.src == myNodeId || d.pktId == 0) return false;
+  if (!d.wantAck || d.viaMqtt) return false;
+  if (d.portnum == 5 && d.requestId != 0) return false;
+  return true;
+}
+
+// Build a wire-compatible Meshtastic ROUTING_APP ACK (error_reason = NONE) for reqPktId.
+// Supports both standard AES-CTR and Meshtastic 2.8+ AES-CCM channel AEAD.
+inline size_t mtEncodeRoutingAck(
+    uint8_t* out,
+    size_t maxLen,
+    uint32_t myNodeId,
+    uint32_t toNodeId,
+    uint32_t ackPktId,
+    uint32_t reqPktId,
+    const uint8_t* psk = MT_DEFAULT_PSK,
+    const char* channelName = "LongFast",
+    uint8_t hopLimit = 3,
+    size_t pskLen = 16,
+    bool useAead = false) {
+  if (!out || myNodeId == 0 || toNodeId == 0 || toNodeId == 0xFFFFFFFFu || ackPktId == 0 || reqPktId == 0)
+    return 0;
+  // Data { portnum=5 (ROUTING_APP), payload={field 3 varint 0 => 0x18 0x00}, request_id=fixed32(reqPktId) }
+  uint8_t pb[20];
+  size_t pbLen = 0;
+  pb[pbLen++] = (1 << 3) | 0; pb[pbLen++] = 5;    // portnum = ROUTING_APP
+  pb[pbLen++] = (2 << 3) | 2; pb[pbLen++] = 2;    // payload length = 2
+  pb[pbLen++] = (3 << 3) | 0; pb[pbLen++] = 0;    // Routing.error_reason = NONE (0)
+  pb[pbLen++] = (6 << 3) | 5;                     // Data.request_id (fixed32)
+  detail::wr32(pb + pbLen, reqPktId); pbLen += 4;
+
+  size_t wireBodyLen = pbLen + (useAead ? MT_AEAD_TAG_LEN : 0);
+  if (16 + wireBodyLen > maxLen) return 0;
+
+  detail::wr32(out + 0, toNodeId);
+  detail::wr32(out + 4, myNodeId);
+  detail::wr32(out + 8, ackPktId);
+  uint8_t hl = hopLimit & 0x07;
+  out[12] = uint8_t((hl << 5) | hl); // want_ack = 0 on an ACK
+  out[13] = useAead ? mtAeadChannelHash(channelName, psk, pskLen)
+                    : mtChannelHash(channelName, psk, pskLen);
+  out[14] = 0;
+  out[15] = 0;
+
+  uint8_t nonce[16];
+  mtNonce(ackPktId, myNodeId, nonce);
+  if (useAead) {
+    uint8_t aad[8];
+    detail::wr32(aad + 0, myNodeId);
+    detail::wr32(aad + 4, toNodeId);
+    if (!detail::aesCcmEncrypt(psk, pskLen, nonce, aad, sizeof(aad), pb, pbLen, out + 16, MT_AEAD_TAG_LEN))
+      return 0;
+  } else {
+    detail::aesCtr(psk, pskLen, nonce, pb, out + 16, pbLen);
+  }
+  return 16 + wireBodyLen;
+}
+
+// Build a Meshtastic NODEINFO_APP (portnum=4) User broadcast/reply announcing our callsign.
+inline size_t mtEncodeNodeInfo(
+    uint8_t* out,
+    size_t maxLen,
+    uint32_t srcNodeId,
+    uint32_t pktId,
+    const char* longName,
+    const char* shortName = nullptr,
+    uint32_t destNodeId = 0xFFFFFFFFu,
+    const uint8_t* psk = MT_DEFAULT_PSK,
+    const char* channelName = "LongFast",
+    uint8_t hopLimit = 3,
+    size_t pskLen = 16) {
+  if (!out || srcNodeId == 0 || srcNodeId == 0xFFFFFFFFu || !longName || !*longName) return 0;
+  char idStr[16];
+  // "!%08x" lowercase hex user id
+  static constexpr const char* kHexDigits = "0123456789abcdef";
+  idStr[0] = '!';
+  for (int i = 0; i < 8; ++i) idStr[1 + i] = kHexDigits[(srcNodeId >> ((7 - i) * 4)) & 0x0Fu];
+  idStr[9] = '\0';
+
+  char sName[5] = {0};
+  if (shortName && *shortName) {
+    strncpy(sName, shortName, 4);
+  } else {
+    strncpy(sName, longName, 4);
+  }
+  sName[4] = '\0';
+
+  uint8_t userPb[96];
+  size_t up = 0;
+  auto putStr = [&](uint8_t fnum, const char* s) {
+    size_t sl = strlen(s);
+    userPb[up++] = uint8_t((fnum << 3) | 2);
+    up += detail::writeVarint(userPb + up, uint32_t(sl));
+    memcpy(userPb + up, s, sl);
+    up += sl;
+  };
+  putStr(1, idStr);
+  putStr(2, longName);
+  putStr(3, sName);
+  userPb[up++] = (5 << 3) | 0; // hw_model = 50 (T_DECK) / generic
+  up += detail::writeVarint(userPb + up, 50u);
+
+  uint8_t pb[128];
+  size_t pbLen = 0;
+  pb[pbLen++] = (1 << 3) | 0; pb[pbLen++] = 4; // portnum = NODEINFO_APP (4)
+  pb[pbLen++] = (2 << 3) | 2;
+  pbLen += detail::writeVarint(pb + pbLen, uint32_t(up));
+  memcpy(pb + pbLen, userPb, up);
+  pbLen += up;
+
+  if (16 + pbLen > maxLen) return 0;
+  detail::wr32(out + 0, destNodeId);
+  detail::wr32(out + 4, srcNodeId);
+  detail::wr32(out + 8, pktId);
+  uint8_t hl = hopLimit & 0x07;
+  out[12] = uint8_t((hl << 5) | hl);
+  out[13] = mtChannelHash(channelName, psk, pskLen);
+  out[14] = 0;
+  out[15] = 0;
+
+  uint8_t nonce[16];
+  mtNonce(pktId, srcNodeId, nonce);
+  detail::aesCtr(psk, pskLen, nonce, pb, out + 16, pbLen);
+  return 16 + pbLen;
+}
+
 inline bool mtDecodeFrame(
     const uint8_t* raw,
     size_t len,
@@ -639,6 +811,7 @@ inline bool mtDecodeFrame(
   uint8_t hopLimit = flags & 0x07;
   uint8_t hopStart = (flags >> 5) & 0x07;
   out.wantAck = (flags & 0x08) != 0;
+  out.viaMqtt = (flags & 0x10) != 0;
   out.hops = (hopStart >= hopLimit) ? uint8_t(hopStart - hopLimit) : 0;
   out.channelHash = raw[13];
   out.isBroadcast = (out.dest == 0xFFFFFFFFu);
@@ -687,6 +860,8 @@ inline bool mtDecodeFrame(
       uint32_t v = 0;
       if (!detail::readVarint(plain, ctLen, pos, v)) return true;
       if (fnum == 1) { out.portnum = v; gotPort = true; }
+      else if (fnum == 3) { out.wantResponse = (v != 0); }
+      else if (fnum == 9 && (v & 0x02u)) { out.wantResponse = true; }
     } else if (wire == 2) {
       uint32_t sz = 0;
       if (!detail::readVarint(plain, ctLen, pos, sz) || pos + sz > ctLen) return true;
@@ -709,6 +884,75 @@ inline bool mtDecodeFrame(
     size_t n = bodyLen < sizeof(out.text) - 1 ? bodyLen : sizeof(out.text) - 1;
     memcpy(out.text, body, n);
     out.text[n] = '\0';
+  } else if (out.portnum == 3 && body && bodyLen > 0) {
+    // POSITION_APP (portnum=3): field 1=latitude_i (sfixed32), 2=longitude_i (sfixed32),
+    // field 3=altitude (int32 varint), field 9=altitude_hae (sint32 zigzag)
+    bool gotAlt = false;
+    size_t pp = 0;
+    while (pp < bodyLen) {
+      uint32_t ptag = 0;
+      if (!detail::readVarint(body, bodyLen, pp, ptag)) break;
+      uint32_t pf = ptag >> 3, pw = ptag & 7;
+      if (pw == 5) {
+        if (pp + 4 > bodyLen) break;
+        int32_t sv = int32_t(detail::rd32(body + pp));
+        if (pf == 1) out.latE7 = sv;
+        else if (pf == 2) out.lonE7 = sv;
+        pp += 4;
+      } else if (pw == 0) {
+        uint32_t pv = 0;
+        if (!detail::readVarint(body, bodyLen, pp, pv)) break;
+        if (pf == 3) { out.altM = int32_t(pv); gotAlt = true; }
+        else if (pf == 9 && !gotAlt) { out.altM = detail::zigzagDecode32(pv); }
+      } else if (pw == 2) {
+        uint32_t psz = 0;
+        if (!detail::readVarint(body, bodyLen, pp, psz) || pp + psz > bodyLen) break;
+        pp += psz;
+      } else if (pw == 1) {
+        if (pp + 8 > bodyLen) break;
+        pp += 8;
+      } else {
+        break;
+      }
+    }
+    out.hasPos = (out.latE7 != 0 || out.lonE7 != 0);
+  } else if (out.portnum == 4 && body && bodyLen > 0) {
+    // NODEINFO_APP (portnum=4): User{2=long_name, 3=short_name, 7=role, 8=public_key(32)}
+    size_t up = 0;
+    while (up < bodyLen) {
+      uint32_t utag = 0;
+      if (!detail::readVarint(body, bodyLen, up, utag)) break;
+      uint32_t uf = utag >> 3, uw = utag & 7;
+      if (uw == 2) {
+        uint32_t usz = 0;
+        if (!detail::readVarint(body, bodyLen, up, usz) || up + usz > bodyLen) break;
+        if (uf == 2 && usz > 0) {
+          size_t n = usz < sizeof(out.userLong) - 1 ? usz : sizeof(out.userLong) - 1;
+          memcpy(out.userLong, body + up, n);
+          out.userLong[n] = '\0';
+        } else if (uf == 3 && usz > 0) {
+          size_t n = usz < sizeof(out.userShort) - 1 ? usz : sizeof(out.userShort) - 1;
+          memcpy(out.userShort, body + up, n);
+          out.userShort[n] = '\0';
+        } else if (uf == 8 && usz == 32) {
+          memcpy(out.pubKey, body + up, 32);
+          out.hasPubKey = true;
+        }
+        up += usz;
+      } else if (uw == 0) {
+        uint32_t uv = 0;
+        if (!detail::readVarint(body, bodyLen, up, uv)) break;
+        if (uf == 7) out.userRole = uint8_t(uv > 0xFFu ? 0xFFu : uv);
+      } else if (uw == 5) {
+        if (up + 4 > bodyLen) break;
+        up += 4;
+      } else if (uw == 1) {
+        if (up + 8 > bodyLen) break;
+        up += 8;
+      } else {
+        break;
+      }
+    }
   } else if (out.portnum == 5) {
     // ROUTING_APP: decode Routing.error_reason (field 3, varint; absent or 0 = NONE / ACK)
     out.routingErr = 0;
@@ -739,15 +983,20 @@ inline bool mtDecodeFrame(
   return true;
 }
 
-// ---------- MeshCore GRP_TXT Codec ----------
+// ---------- MeshCore GRP_TXT & ADVERT Codec ----------
 struct McDecoded {
   uint8_t routeType = 0;
   uint8_t payloadType = 0; // 2=TXT_MSG, 3=ACK, 4=ADVERT, 5=GRP_TXT
   uint8_t pathHashBytes = 1; // 1, 2, or 3 bytes per hop
   uint8_t hops = 0;
   uint8_t channelHash = 0;
+  uint8_t advertType = 0;  // §13: 1=Chat, 2=Repeater, 3=RoomServer, 4=Sensor
+  uint32_t pubkeyPrefix = 0;
   uint32_t timestamp = 0;
   bool decrypted = false;
+  bool hasPos = false;
+  int32_t latE7 = 0;
+  int32_t lonE7 = 0;
   char sender[36] = {0};
   char text[160] = {0};
 };
@@ -830,6 +1079,45 @@ inline bool mcDecodeFrame(
 
   const uint8_t* body = raw + off;
   size_t bodyLen = len - off;
+
+  // MeshCore §11.7 ADVERT (payloadType == 4): pubkey(32) || timestamp_le(4) || sig(64) || app_data(0..32)
+  if (out.payloadType == 4 && bodyLen >= 100 && bodyLen <= 132) {
+    out.pubkeyPrefix = detail::rd32(body + 0);
+    out.timestamp    = detail::rd32(body + 32);
+    out.decrypted    = true; // cleartext signed identity beacon
+    size_t adLen = bodyLen - 100;
+    if (adLen > 0) {
+      const uint8_t* ad = body + 100;
+      uint8_t flags = ad[0];
+      out.advertType = flags & 0x0Fu;
+      bool hasLatLon = (flags & 0x10u) != 0;
+      bool hasFeat1  = (flags & 0x20u) != 0;
+      bool hasFeat2  = (flags & 0x40u) != 0;
+      bool hasName   = (flags & 0x80u) != 0;
+      size_t ao = 1;
+      if (hasLatLon) {
+        if (adLen - ao < 8) return true;
+        int32_t latE6 = int32_t(detail::rd32(ad + ao));
+        int32_t lonE6 = int32_t(detail::rd32(ad + ao + 4));
+        ao += 8;
+        if (latE6 != 0 || lonE6 != 0) {
+          out.hasPos = true;
+          out.latE7  = latE6 * 10;
+          out.lonE7  = lonE6 * 10;
+        }
+      }
+      if (hasFeat1) { if (adLen - ao < 2) return true; ao += 2; }
+      if (hasFeat2) { if (adLen - ao < 2) return true; ao += 2; }
+      if (hasName && ao < adLen) {
+        size_t nl = adLen - ao;
+        if (nl >= sizeof(out.sender)) nl = sizeof(out.sender) - 1;
+        memcpy(out.sender, ad + ao, nl);
+        out.sender[nl] = '\0';
+      }
+    }
+    return true;
+  }
+
   if (out.payloadType != 5 || bodyLen < 3 + 16) return true;
 
   out.channelHash = body[0];

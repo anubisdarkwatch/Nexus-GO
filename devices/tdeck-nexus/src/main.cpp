@@ -1,7 +1,7 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.26
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.27
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
-// Anubis Darkwatch UI: Web-UI Intro Splash, Double-Buffered Smooth Fonts, Full-Color Jackal Emblem,
-// Meshtastic 2.8 LongTurbo + 2.7 LongFast Simultaneous Dual-MT + MeshCore EDF CAD, RF Suite, Cloud OTA
+// Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
+// NodeDB Callsigns + Auto-ACK + GPS Foxhunt (meshy), 1.83-2.80 GHz SDR + BLE/LTE Tagging (observatory), Cloud OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.26-aio";
+  static constexpr const char* FW_VER        = "0.8.27-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.26-aio";
+  static constexpr const char* FW_VER        = "0.8.27-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.26-aio";
+  static constexpr const char* FW_VER        = "0.8.27-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.26-comm";
+  static constexpr const char* FW_VER        = "0.8.27-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -51,6 +51,7 @@
 
 #include "nexus_logo.h"
 #include "mesh_codec.h"
+#include "node_db.h"
 #include "lora_phy.h"
 #include "rx_scheduler.h"
 #include "radio_regions.h"
@@ -60,6 +61,7 @@
 
 using namespace nexus;
 using namespace nexus::codec;
+using namespace nexus::nodedb;
 using namespace nexus::regions;
 using namespace nexus::ota;
 
@@ -176,13 +178,23 @@ enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 
 enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
-// ---------- RF Suite State (Sub-GHz Waterfall, LoRa Foxhunt, 2.4G ESP-SDR) ----------
+// ---------- RF Suite & Dual-Mesh NodeDB State ----------
+static NodeTable<64> g_nodeDb;
+static uint8_t g_pktPermKey[16] = {0};
+static uint32_t g_pktPermCtr = 0;
+static bool g_sentBootNodeInfo = false;
+static uint32_t g_autoAckSent = 0;
+static bool g_hasFoxRefPos = false;
+static int32_t g_foxRefLatE7 = 0;
+static int32_t g_foxRefLonE7 = 0;
+
 static rf::RfToolTab g_rfTab = rf::RF_TAB_SUBGHZ;
 static rf::SpectrumWaterfall g_rfWf;
 static rf::FoxhuntTracker g_foxhunt;
+static rf::SdrSignalStats g_sdrStats;
 static uint8_t g_subSpanIdx = 0;      // 0=Full Region, 1=Mesh Dual Zoom, 2=MT Narrow Zoom
-static uint8_t g_sdrPresetIdx = 1;    // 2437 MHz default
-static uint16_t g_sdrCenterMhz = 2437;
+static uint8_t g_sdrPresetIdx = 0;    // 2402 MHz BLE Ch37 default
+static uint16_t g_sdrCenterMhz = 2402;
 static bool g_rfPaused = false;
 static bool g_sdrUsedWifi = false;
 static uint8_t g_subSweepCursor = 0;
@@ -190,18 +202,21 @@ static int8_t g_subSweepBuf[rf::SPEC_BINS] = {0};
 static bool g_subRadioPrepped = false;
 static uint32_t g_lastSdrCaptureMs = 0;
 
-static constexpr uint8_t SDR24_PRESET_COUNT = 7;
+static constexpr uint8_t SDR24_PRESET_COUNT = 10;
 static constexpr uint16_t SDR24_PRESET_MHZ[SDR24_PRESET_COUNT] = {
+  2402, // BLE Adv Ch 37
   2412, // Wi-Fi Ch 1
+  2426, // BLE Adv Ch 38
   2437, // Wi-Fi Ch 6 / ISM Mid
   2462, // Wi-Fi Ch 11
-  2440, // BLE / ELRS 2.4G Mid
   2480, // BLE Adv Ch 39
-  2140, // 2.1 GHz AWS/LTE Downlink (6/5 LO divider)
-  1960, // 1.9 GHz PCS Downlink (6/5 LO divider)
+  1993, // 1.99 GHz PCS / Starlink D2C Downlink (6/5 LO)
+  2140, // 2.14 GHz AWS / Band 1 LTE/5G Downlink (6/5 LO)
+  2332, // 2.33 GHz SDARS Satellite / Band 40
+  2655, // 2.65 GHz 5G NR / LTE Band 41 & Band 7 BRS
 };
 static constexpr const char* SDR24_PRESET_LBL[SDR24_PRESET_COUNT] = {
-  "WiFi Ch1", "WiFi Ch6", "WiFi Ch11", "ELRS/BLE", "BLE Adv", "2.1G DL", "1.9G DL"
+  "BLE37", "WiFi1", "BLE38", "WiFi6", "WiFi11", "BLE39", "D2C/PCS", "AWS2.1", "SAT2.3", "5G 2.6"
 };
 
 // Region & Modem Preset State (persisted to NVS)
@@ -1119,9 +1134,70 @@ static void loadRegionFromPrefs() {
 // Forward declaration for TGT_BOTH short ACK wait pump
 static void serviceRadio();
 
+// ---------- Non-Repeating Feistel Packet ID + Auto-ACK + NodeInfo Announce ----------
+static uint32_t nextMtPacketId() {
+  return detail::permutePacketId(g_pktPermKey, ++g_pktPermCtr);
+}
+
+static bool transmitRawOnProfile(uint8_t prof, const uint8_t* frame, size_t len) {
+  if (!g_radioReady || !frame || len == 0 || prof >= 3) return false;
+  if (!tuneProfile(prof)) return false;
+  radio.setOutputPower(g_txPower);
+  g_dio1Irq = false;
+  int16_t st = radio.transmit(const_cast<uint8_t*>(frame), len);
+  if (st != RADIOLIB_ERR_NONE) {
+    g_radioErrors++;
+    enterListenMode();
+    return false;
+  }
+  return true;
+}
+
+static void sendMtAutoAck(uint8_t prof, const MtDecoded& req, const uint8_t* psk,
+                          size_t pskLen, const char* chName) {
+  uint8_t ackFrame[96];
+  uint32_t ackId = nextMtPacketId();
+  size_t n = mtEncodeRoutingAck(ackFrame, sizeof(ackFrame), g_nodeId, req.src, ackId, req.pktId,
+                                psk, chName, g_mtHopLimit, pskLen, req.aead);
+  if (n > 0 && transmitRawOnProfile(prof, ackFrame, n)) {
+    g_autoAckSent++;
+    g_txCount[0]++;
+    seenBefore(0, ackId, millis());
+    pushLog(0, true, false, "ACK", uint16_t(n), float(g_txPower), 0.0f);
+  }
+}
+
+static bool broadcastMtNodeInfo(uint8_t prof = 0, uint32_t destNode = 0xFFFFFFFFu, bool quiet = false) {
+  if (!g_radioReady) return false;
+  uint8_t psk[32];
+  uint8_t pskLen = mtSlotPsk(g_mtChIdx, psk);
+  const char* chName = (prof == 2) ? MT_PRESETS[g_mt2PresetIdx].name : g_mtCh[g_mtChIdx].name;
+  const uint8_t* effPsk = (prof == 2) ? MT_DEFAULT_PSK : psk;
+  const size_t effLen   = (prof == 2) ? 16 : pskLen;
+  uint8_t frame[160];
+  uint32_t pid = nextMtPacketId();
+  size_t n = mtEncodeNodeInfo(frame, sizeof(frame), g_nodeId, pid, g_callsign, nullptr,
+                              destNode, effPsk, chName, g_mtHopLimit, effLen);
+  if (n == 0 || !transmitRawOnProfile(prof, frame, n)) return false;
+  g_txCount[0]++;
+  seenBefore(0, pid, millis());
+  pushLog(0, true, false, "INFO", uint16_t(n), float(g_txPower), 0.0f);
+  enterListenMode();
+  if (!quiet) {
+    char msg[48];
+    snprintf(msg, sizeof(msg), "Broadcast NODEINFO: %s", g_callsign);
+    showToast(msg);
+  }
+  return true;
+}
+
 // ---------- Transmit Path ----------
 static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 2800) {
   if (!g_radioReady || !text || !*text) return false;
+  if (net == 0 && !g_sentBootNodeInfo) {
+    g_sentBootNodeInfo = true;
+    broadcastMtNodeInfo(0, 0xFFFFFFFFu, true);
+  }
   uint8_t frame[256];
   size_t len = 0;
   uint32_t pktId = 0;
@@ -1130,7 +1206,7 @@ static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 28
   uint8_t activeSlot = (net == 0) ? g_mtChIdx : g_mcChIdx;
   const char* activeCh = (net == 0) ? g_mtCh[g_mtChIdx].name : g_mcCh[g_mcChIdx].name;
   if (net == 0) {
-    pktId = (esp_random() & 0x7FFFFFFFu) | 1u;
+    pktId = nextMtPacketId();
     uint8_t psk[32];
     uint8_t pskLen = mtSlotPsk(g_mtChIdx, psk);
     len = mtEncodeText(frame, sizeof(frame), g_nodeId, pktId, text, psk, g_mtCh[g_mtChIdx].name, g_mtHopLimit, true, pskLen);
@@ -1286,8 +1362,10 @@ static void configureRfTab(rf::RfToolTab tab) {
     if (g_radioReady) radio.standby();
     g_sdrUsedWifi = true;
     if (espsdr::hasRawIqSdr()) {
+      g_sdrStats = rf::SdrSignalStats{};
       g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
     } else {
+      g_sdrStats = rf::SdrSignalStats{};
       g_rfWf.reset(2400.0f, 2485.0f, -114.0f, -28.0f);
     }
     espsdr::start();
@@ -1390,7 +1468,7 @@ static void serviceRfSuite() {
     if ((now - g_lastSdrCaptureMs) >= intervalMs) {
       g_lastSdrCaptureMs = now;
       int8_t bins[rf::SPEC_BINS];
-      if (espsdr::captureSpectrum16MHz(g_sdrCenterMhz, bins)) {
+      if (espsdr::captureSpectrum16MHz(g_sdrCenterMhz, bins, &g_sdrStats)) {
         g_rfWf.pushSweep(bins);
         g_dirty = true;
       }
@@ -1428,6 +1506,9 @@ static void handleReceivedPacket(uint8_t prof) {
     bool parsed = false;
     uint8_t matchedSlot = g_mtChIdx;
     const char* matchedCh = g_mtCh[g_mtChIdx].name;
+    uint8_t matchedPsk[32] = {0};
+    uint8_t matchedPskLen = 16;
+    memcpy(matchedPsk, MT_DEFAULT_PSK, 16);
     for (int step = 0; step < MAX_CH; ++step) {
       uint8_t slot = uint8_t((g_mtChIdx + step) % MAX_CH);
       uint8_t psk[32];
@@ -1435,7 +1516,14 @@ static void handleReceivedPacket(uint8_t prof) {
       MtDecoded cand;
       if (mtDecodeFrame(buf, len, cand, psk, g_mtCh[slot].name, pskLen)) {
         if (!parsed) { mt = cand; parsed = true; }
-        if (cand.decrypted) { mt = cand; matchedSlot = slot; matchedCh = g_mtCh[slot].name; break; }
+        if (cand.decrypted) {
+          mt = cand;
+          matchedSlot = slot;
+          matchedCh = g_mtCh[slot].name;
+          memcpy(matchedPsk, psk, pskLen);
+          matchedPskLen = pskLen;
+          break;
+        }
       }
     }
     if (!mt.decrypted) {
@@ -1452,12 +1540,31 @@ static void handleReceivedPacket(uint8_t prof) {
             mt = cand;
             matchedSlot = 0;
             matchedCh = presetFallback[k];
+            memcpy(matchedPsk, MT_DEFAULT_PSK, 16);
+            matchedPskLen = 16;
             break;
           }
         }
       }
     }
     if (parsed) {
+      const uint32_t nowSec = nowMs / 1000u;
+      // Learn NODEINFO_APP (portnum=4) callsigns/keys & POSITION_APP (portnum=3) GPS into NodeDB
+      if (mt.decrypted && mt.src != g_nodeId) {
+        if (mt.portnum == 4 && (mt.userLong[0] || mt.userShort[0] || mt.hasPubKey)) {
+          g_nodeDb.upsertMtUser(mt.src, mt.userShort, mt.userLong, mt.userRole,
+                                mt.hasPubKey, mt.pubKey, rssi, snr, mt.hops, nowSec);
+        } else if (mt.portnum == 3 && mt.hasPos) {
+          g_nodeDb.upsertMtPosition(mt.src, mt.latE7, mt.lonE7, mt.altM, rssi, snr, mt.hops, nowSec);
+        }
+      }
+
+      // Auto-ACK unicast frames addressed to our NodeId (meshy [AUD-05]/[SEC-08] rules)
+      // Note: duplicates ARE re-ACKed on purpose if sender missed our first ACK!
+      bool needAutoAck = mtShouldAutoAck(mt, g_nodeId);
+      bool needNodeInfoReply = (mt.decrypted && mt.portnum == 4 && mt.wantResponse &&
+                                mt.dest == g_nodeId && mt.src != g_nodeId);
+
       // Explicit Meshtastic ROUTING_APP ACK/NAK (portnum 5)
       if (mt.decrypted && mt.portnum == 5 && mt.requestId != 0) {
         uint8_t reps = 0;
@@ -1481,9 +1588,17 @@ static void handleReceivedPacket(uint8_t prof) {
       bool isEcho = (mt.src == g_nodeId) &&
                     recordTxDelivery(0, mt.pktId, 0, nullptr, DLV_ECHO, mt.hops, 0, rssi, snr, reps);
       if (!isEcho) {
-        char mtWho[20];
-        snprintf(mtWho, sizeof(mtWho), "!%08lx", (unsigned long)mt.src);
-        if (g_foxhunt.onPacket(0, mtWho, mt.hops, rssi, snr, nowMs)) {
+        char mtWho[28];
+        g_nodeDb.formatMtSender(mt.src, mtWho, sizeof(mtWho));
+        char rawHexId[16];
+        snprintf(rawHexId, sizeof(rawHexId), "!%08lx", (unsigned long)mt.src);
+        // Match Foxhunt whether locked to "Callsign (!d9f7)" or raw "!1d77d9f7"
+        bool hit = g_foxhunt.onPacket(0, mtWho, mt.hops, rssi, snr, nowMs);
+        if (!hit && strcmp(mtWho, rawHexId) != 0 && g_foxhunt.targetSender[0] != '\0' &&
+            strstr(g_foxhunt.targetSender, rawHexId + 5) != nullptr) {
+          hit = g_foxhunt.onPacket(0, g_foxhunt.targetSender, mt.hops, rssi, snr, nowMs);
+        }
+        if (hit) {
 #if defined(NEXUS_BOARD_M9)
           if (g_screen == SCR_RF && g_rfTab == rf::RF_TAB_FOXHUNT && g_foxhunt.soundClicks) {
             int pct = rf::loraRssiToPct(g_foxhunt.fastRssi);
@@ -1507,8 +1622,8 @@ static void handleReceivedPacket(uint8_t prof) {
         if (reps == 1) { m9Beep(1318, 30); delay(15); m9Beep(1760, 40); }
 #endif
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
-        char sender[20];
-        snprintf(sender, sizeof(sender), "!%08lx", (unsigned long)mt.src);
+        char sender[28];
+        g_nodeDb.formatMtSender(mt.src, sender, sizeof(sender));
         pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr, rxMtPreset);
         // Strict channel & DM isolation: ONLY relay broadcasts from the active MT channel
         if (g_relayEnabled && mt.isBroadcast && matchedSlot == g_mtChIdx &&
@@ -1518,6 +1633,12 @@ static void handleReceivedPacket(uint8_t prof) {
           g_lastRelayMs = nowMs;
           transmitOn(1, fwd, 1800);
         }
+      }
+      if (needAutoAck) {
+        sendMtAutoAck(prof, mt, matchedPsk, matchedPskLen, matchedCh);
+      }
+      if (needNodeInfoReply && !dup) {
+        broadcastMtNodeInfo(prof, mt.src, true);
       }
     } else {
       pushLog(0, false, false, "RAW", uint16_t(len), rssi, snr);
@@ -1537,6 +1658,10 @@ static void handleReceivedPacket(uint8_t prof) {
       }
     }
     if (parsed) {
+      if (mc.payloadType == 4 && mc.decrypted && (mc.sender[0] || mc.hasPos || mc.pubkeyPrefix != 0)) {
+        g_nodeDb.upsertMcAdvert(mc.sender[0] ? mc.sender : "MC-ADV", mc.advertType, mc.pubkeyPrefix,
+                                mc.hasPos, mc.latE7, mc.lonE7, rssi, snr, mc.hops, nowMs / 1000u);
+      }
       uint8_t reps = 0;
       bool isEcho = (mc.decrypted && mc.hops >= 1 && strcmp(mc.sender, g_callsign) == 0) &&
                     recordTxDelivery(1, 0, mc.timestamp, mc.text, DLV_ECHO, mc.hops, 0, rssi, snr, reps);
@@ -1760,7 +1885,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.26", 310, 8);
+  g.drawRightString("V0.8.27", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3033,13 +3158,21 @@ static void drawRfSuite(GFX& g) {
       snprintf(info, sizeof(info), "[Z] %s %.1f-%.1f | PK %.2f %ddB",
                spLbl, g_rfWf.startMhz, g_rfWf.endMhz, pkFreq, int(pkDbm));
     } else if (espsdr::hasRawIqSdr()) {
-      snprintf(info, sizeof(info), "I/Q %uMHz (+/-8M) [Z:%s] PK %ddB",
-               unsigned(g_sdrCenterMhz), SDR24_PRESET_LBL[g_sdrPresetIdx % SDR24_PRESET_COUNT], int(pkDbm));
+      if (g_sdrStats.bleTotal > 0 && g_sdrCenterMhz >= 2396 && g_sdrCenterMhz <= 2486) {
+        snprintf(info, sizeof(info), "%uM [%s] %s #%lu (%ddB)",
+                 unsigned(g_sdrCenterMhz), SDR24_PRESET_LBL[g_sdrPresetIdx % SDR24_PRESET_COUNT],
+                 g_sdrStats.tag, (unsigned long)g_sdrStats.bleTotal, int(pkDbm));
+      } else {
+        snprintf(info, sizeof(info), "%uM [%s] %s %ddB",
+                 unsigned(g_sdrCenterMhz), SDR24_PRESET_LBL[g_sdrPresetIdx % SDR24_PRESET_COUNT],
+                 g_sdrStats.tag, int(pkDbm));
+      }
     } else {
-      snprintf(info, sizeof(info), "2.4G CH1-14 (2400-2485) | PK %.0f %ddB", pkFreq, int(pkDbm));
+      snprintf(info, sizeof(info), "2.4G CH1-14 | %s | PK %.0f %ddB",
+               g_sdrStats.tag, pkFreq, int(pkDbm));
     }
     g.fillRoundRect(8, 181, 244, 18, 4, C_CARD2);
-    g.drawRoundRect(8, 181, 244, 18, 4, t0 ? C_MT : C_CYAN);
+    g.drawRoundRect(8, 181, 244, 18, 4, t0 ? C_MT : (g_sdrStats.bleDetected ? C_GOLD : C_CYAN));
     g.setTextColor(C_TEXT);
     g.drawString(info, 13, 186);
 
@@ -3050,7 +3183,7 @@ static void drawRfSuite(GFX& g) {
 
     g.setTextColor(C_MUTED);
     g.drawCenterString(t0 ? "Tap bar: Span · <-/->: Mode · Space: Pause"
-                          : (espsdr::hasRawIqSdr() ? "<-/-> or -/+: Tune 1850-2550 MHz · [Z]: Preset"
+                          : (espsdr::hasRawIqSdr() ? "RX-ONLY 1830-2799 MHz · -/+ Tune · [Z] Band"
                                                    : "Live 2.4 GHz Wi-Fi spectrum · [C]: Clear Peaks"),
                        160, 202);
   } else {
@@ -3118,12 +3251,28 @@ static void drawRfSuite(GFX& g) {
       g.setTextColor(C_GOLD);
       g.drawString("BEST", gx + gw - 36, constrain(bestY - 4, gy + 3, baseY - 10));
 
-      // Top-left live dBm + SNR LOS verdict inside arena
-      char rfStat[44];
+      // Top-left live dBm + SNR LOS verdict + optional NodeDB GPS distance/bearing inside arena
+      char rfStat[48];
       snprintf(rfStat, sizeof(rfStat), "%.0f dBm (%+.0fdB) · %s",
                g_foxhunt.fastRssi, g_foxhunt.diffDb(), rf::loraSnrVerdict(g_foxhunt.lastSnr));
       g.setTextColor(C_SOFT);
       g.drawString(rfStat, gx + 7, gy + 4);
+
+      const char* lookupWho = g_foxhunt.targetSender[0] ? g_foxhunt.targetSender : g_foxhunt.lastSender;
+      const NodeEntry* gpsNode = g_nodeDb.findBySenderLabel(g_foxhunt.targetNet, lookupWho);
+      if (gpsNode && gpsNode->hasPos) {
+        char gpsLine[48];
+        if (g_hasFoxRefPos) {
+          char rb[32];
+          formatRangeBearing(g_foxRefLatE7, g_foxRefLonE7, gpsNode->latE7, gpsNode->lonE7, rb, sizeof(rb));
+          snprintf(gpsLine, sizeof(gpsLine), "GPS: %s [G:ORIGIN]", rb);
+        } else {
+          snprintf(gpsLine, sizeof(gpsLine), "GPS %.4f,%.4f [G:REF]",
+                   double(gpsNode->latE7) * 1e-7, double(gpsNode->lonE7) * 1e-7);
+        }
+        g.setTextColor(C_CYAN);
+        g.drawString(gpsLine, gx + 7, gy + 15);
+      }
     } else {
       g.setTextColor(C_SOFT);
       g.drawCenterString("Waiting for 0-hop LoRa packet...", 160, gy + 24);
@@ -3164,8 +3313,9 @@ static void drawRfSuite(GFX& g) {
     g.drawCenterString("R RST", 287, 179);
 
     char sub[56];
-    snprintf(sub, sizeof(sub), "Direct 0-hop: %lu  |  Relays skipped: %lu  |  [N] Net",
-             (unsigned long)g_foxhunt.directHits, (unsigned long)g_foxhunt.relayIgnored);
+    snprintf(sub, sizeof(sub), "0-hop:%lu | Skip:%lu | Peers:%u | [A] ID",
+             (unsigned long)g_foxhunt.directHits, (unsigned long)g_foxhunt.relayIgnored,
+             unsigned(g_nodeDb.count()));
     g.setTextColor(C_MUTED);
     g.drawCenterString(sub, 160, 199);
   }
@@ -3791,6 +3941,23 @@ static void handleTouchAt(int x, int y) {
         else { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; }
         return;
       }
+      if (y >= 99 && y < 170) {
+        const char* who = g_foxhunt.targetSender[0] ? g_foxhunt.targetSender : g_foxhunt.lastSender;
+        const NodeEntry* gn = g_nodeDb.findBySenderLabel(g_foxhunt.targetNet, who);
+        if (gn && gn->hasPos) {
+          if (!g_hasFoxRefPos) {
+            g_hasFoxRefPos = true; g_foxRefLatE7 = gn->latE7; g_foxRefLonE7 = gn->lonE7;
+            showToast("GPS walk-origin pinned!");
+          } else {
+            g_hasFoxRefPos = false;
+            showToast("GPS origin cleared");
+          }
+        } else {
+          showToast("No target GPS beacon yet");
+        }
+        g_dirty = true;
+        return;
+      }
       if (y >= 170 && y < 210) {
         if (x >= 200 && x < 260) pingFoxhuntTarget();
         else if (x >= 260) { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; }
@@ -3816,7 +3983,7 @@ static void handleTouchAt(int x, int y) {
       }
       if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr() && y >= 81 && y < 178) {
         int step = (x < 160) ? -5 : 5;
-        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, int(rf::SDR_S3_MIN_MHZ), int(rf::SDR_S3_MAX_MHZ)));
         g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
         g_dirty = true;
         return;
@@ -4143,7 +4310,7 @@ static void handleKey(char c) {
       }
       if (c == '-' || c == '_' || c == '+' || c == '=') {
         int step = (c == '-' || c == '_') ? -5 : 5;
-        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, int(rf::SDR_S3_MIN_MHZ), int(rf::SDR_S3_MAX_MHZ)));
         g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
         g_dirty = true;
         return;
@@ -4151,6 +4318,24 @@ static void handleKey(char c) {
     }
     if (g_rfTab == rf::RF_TAB_FOXHUNT) {
       if (lc == 'p' || c == '\r' || c == '\n') { pingFoxhuntTarget(); return; }
+      if (lc == 'a') { broadcastMtNodeInfo(0, 0xFFFFFFFFu, false); return; }
+      if (lc == 'g') {
+        const char* who = g_foxhunt.targetSender[0] ? g_foxhunt.targetSender : g_foxhunt.lastSender;
+        const NodeEntry* gn = g_nodeDb.findBySenderLabel(g_foxhunt.targetNet, who);
+        if (gn && gn->hasPos) {
+          if (!g_hasFoxRefPos) {
+            g_hasFoxRefPos = true; g_foxRefLatE7 = gn->latE7; g_foxRefLonE7 = gn->lonE7;
+            showToast("GPS walk-origin pinned!");
+          } else {
+            g_hasFoxRefPos = false;
+            showToast("GPS origin cleared");
+          }
+        } else {
+          showToast("No target GPS beacon yet");
+        }
+        g_dirty = true;
+        return;
+      }
       if (lc == 'r') { g_foxhunt.resetMeasurements(); showToast("Foxhunt BEST reset"); g_dirty = true; return; }
       if (lc == 'n') { g_foxhunt.reset(uint8_t((g_foxhunt.targetNet + 1) % 3), nullptr); g_dirty = true; return; }
       if (c == '0')  { g_foxhunt.directOnly = !g_foxhunt.directOnly; g_dirty = true; return; }
@@ -4268,6 +4453,9 @@ static void handleKey(char c) {
       applyBrightness();
       g_dirty = true;
       break;
+    case 'a':
+      broadcastMtNodeInfo(0, 0xFFFFFFFFu, false);
+      break;
     case 'v':
       toggleMt28Preset();
       break;
@@ -4299,7 +4487,7 @@ static void handleNavEvent(uint8_t ev) {
         configureRfTab(rf::RF_TAB_SUBGHZ);
       } else if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr()) {
         int step = (ev == 1) ? 5 : -5;
-        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, 1850, 2550));
+        g_sdrCenterMhz = uint16_t(constrain(int(g_sdrCenterMhz) + step, int(rf::SDR_S3_MIN_MHZ), int(rf::SDR_S3_MAX_MHZ)));
         g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
         g_dirty = true;
       } else if (g_rfTab == rf::RF_TAB_FOXHUNT) {
@@ -4714,6 +4902,8 @@ void setup() {
   uint64_t mac = ESP.getEfuseMac();
   g_nodeId = uint32_t((mac >> 16) ^ (mac & 0xFFFFFFFFu));
   if (g_nodeId == 0 || g_nodeId == 0xFFFFFFFFu) g_nodeId = 0x54440001u;
+  for (int i = 0; i < 4; ++i) detail::wr32(g_pktPermKey + i * 4, esp_random());
+  g_pktPermCtr = esp_random();
   snprintf(g_callsign, sizeof(g_callsign), "%s-%04X", BOARD_PREFIX, unsigned(g_nodeId & 0xFFFFu));
 
   prefs.begin("nxdeck", false);

@@ -1,9 +1,11 @@
 #include <cassert>
 #include <cstdio>
 #include <cstring>
+#include <set>
 #include <string>
 
 #include "../include/mesh_codec.h"
+#include "../include/node_db.h"
 #include "../include/radio_regions.h"
 #include "../include/rf_tools.h"
 
@@ -285,18 +287,19 @@ int main() {
   assert(wf.sweeps == 1 && wf.peakBin == uint8_t(ltBin) && wf.peakDbm[ltBin] == -52);
   assert(wf.rowByAge(0)[ltBin] > 200 && wf.rowByAge(0)[0] < 40);
 
-  // Synthetic ESP-SDR 16 MS/s IQ10 capture with strong DC offset + complex tone at +4.0 MHz (+64/256 Fs)
+  // Synthetic ESP-SDR 16 MS/s IQ10 capture with strong DC offset + complex tone at +4.0 MHz (+64/256 Fs).
+  // Hardware ESP-SDR outputs (I, -Q) (iq_invert=1), so wire Q is negated sin(phase).
   uint32_t iqWords[nexus::rf::FFT_N];
   for (int n = 0; n < nexus::rf::FFT_N; ++n) {
     float phase = 2.0f * 3.1415926535f * 64.0f * float(n) / float(nexus::rf::FFT_N);
-    int iv = 120 + int(lroundf(280.0f * cosf(phase))); // +120 DC offset should be removed
-    int qv = -90 + int(lroundf(280.0f * sinf(phase)));
+    int iv = 120 + int(lroundf(280.0f * cosf(phase)));  // +120 DC offset should be removed
+    int qv = -90 - int(lroundf(280.0f * sinf(phase)));  // hardware -Q wire orientation
     uint32_t i10 = uint32_t(iv) & 0x3FFu;
     uint32_t q10 = uint32_t(qv) & 0x3FFu;
     iqWords[n] = i10 | (q10 << 10);
   }
   int8_t fftBins[nexus::rf::SPEC_BINS];
-  nexus::rf::iqWordsToSpectrum76(iqWords, fftBins);
+  nexus::rf::iqWordsToSpectrum76(iqWords, fftBins); // default invertQ = true
   int maxB = 0;
   for (int b = 1; b < nexus::rf::SPEC_BINS; ++b) {
     if (fftBins[b] > fftBins[maxB]) maxB = b;
@@ -304,6 +307,14 @@ int main() {
   // +Fs/4 lands at ~3/4 across FFT-shifted [-Fs/2..+Fs/2) -> bin ~57 (+/-1), and DC bin ~38 stays quiet
   assert(maxB >= 55 && maxB <= 59);
   assert(fftBins[maxB] - fftBins[nexus::rf::SPEC_BINS / 2] >= 25);
+  // Without Q negation (invertQ=false), the same hardware (I, -Q) word mirrors to -Fs/4 (~bin 19)
+  int8_t fftMirror[nexus::rf::SPEC_BINS];
+  nexus::rf::iqWordsToSpectrum76(iqWords, fftMirror, false);
+  int mirMax = 0;
+  for (int b = 1; b < nexus::rf::SPEC_BINS; ++b) {
+    if (fftMirror[b] > fftMirror[mirMax]) mirMax = b;
+  }
+  assert(mirMax >= 17 && mirMax <= 21);
 
   // LoRa Foxhunt tracker: 0-hop direct filter ignores repeater echoes, detects WARMER & COLDER
   nexus::rf::FoxhuntTracker fox;
@@ -326,6 +337,188 @@ int main() {
   assert(fox.trend == nexus::rf::FOX_COLDER && fox.bestRssi == savedBest);
   fox.tickTimeout(40000u);
   assert(fox.trend == nexus::rf::FOX_LOST);
+
+  // 13. v0.8.27: Dual-Mesh NodeTable<64>, NODEINFO/POSITION/ADVERT, Auto-ACK, Feistel IDs & BLE GFSK SDR
+  {
+    nexus::nodedb::NodeTable<64> db;
+    db.clear();
+
+    // 13a. Feistel non-repeating 32-bit packet ID permutation
+    std::set<uint32_t> seenIds;
+    for (uint32_t c = 0; c < 512; ++c) {
+      uint32_t pid = detail::permutePacketId(MT_DEFAULT_PSK, c);
+      assert(pid != 0);
+      assert(seenIds.insert(pid).second);
+    }
+
+    // 13b. Meshtastic NODEINFO_APP encode -> decode -> TOFU NodeTable + Inbox callsign formatting
+    uint8_t niFrame[160];
+    const uint32_t peerId = 0x1D77D9F7u;
+    size_t niLen = mtEncodeNodeInfo(niFrame, sizeof(niFrame), peerId, 0x00AA1122u, "LoneWolf", "WOLF");
+    assert(niLen > 24);
+    MtDecoded niDec;
+    assert(mtDecodeFrame(niFrame, niLen, niDec) && niDec.decrypted && niDec.portnum == 4);
+    assert(std::string(niDec.userLong) == "LoneWolf" && std::string(niDec.userShort) == "WOLF");
+
+    uint8_t kFirst[32], kSecond[32];
+    for (int i = 0; i < 32; ++i) { kFirst[i] = uint8_t(0x10 + i); kSecond[i] = uint8_t(0x90 + i); }
+    db.upsertMtUser(peerId, niDec.userShort, niDec.userLong, 1, true, kFirst, -71.0f, 8.5f, 0, 100u);
+    // Second advertisement with different key must NOT overwrite pinned TOFU key
+    db.upsertMtUser(peerId, "WOLF", "LoneWolf", 1, true, kSecond, -69.0f, 9.0f, 0, 105u);
+    const auto* mtNode = db.findMt(peerId);
+    assert(mtNode && mtNode->hasPubKey && memcmp(mtNode->pubKey, kFirst, 32) == 0);
+
+    char senderFmt[40];
+    db.formatMtSender(peerId, senderFmt, sizeof(senderFmt));
+    assert(std::string(senderFmt) == "LoneWolf (!d9f7)");
+    assert(db.findBySenderLabel(0, "!1d77d9f7") == mtNode);
+    assert(db.findBySenderLabel(0, senderFmt) == mtNode);
+
+    // 13c. Meshtastic POSITION_APP (sfixed32 lat_i/lon_i + sint32 zigzag altitude_hae) + Haversine bearing
+    uint8_t posBody[32];
+    size_t pp = 0;
+    const int32_t lat1 = 302672000;  // 30.2672000 N (Austin)
+    const int32_t lon1 = -977431000; // -97.7431000 W
+    const int32_t altHae = -42;      // negative HAE altitude tests zigzag decoding
+    uint32_t zzAlt = (uint32_t(altHae) << 1) ^ uint32_t(altHae >> 31);
+    posBody[pp++] = (1 << 3) | 5; detail::wr32(posBody + pp, uint32_t(lat1)); pp += 4;
+    posBody[pp++] = (2 << 3) | 5; detail::wr32(posBody + pp, uint32_t(lon1)); pp += 4;
+    posBody[pp++] = (9 << 3) | 0; pp += detail::writeVarint(posBody + pp, zzAlt);
+
+    uint8_t posPb[64];
+    size_t pbN = 0;
+    posPb[pbN++] = (1 << 3) | 0; posPb[pbN++] = 3; // POSITION_APP
+    posPb[pbN++] = (2 << 3) | 2; pbN += detail::writeVarint(posPb + pbN, uint32_t(pp));
+    memcpy(posPb + pbN, posBody, pp); pbN += pp;
+
+    uint8_t posFrame[96];
+    detail::wr32(posFrame + 0, 0xFFFFFFFFu);
+    detail::wr32(posFrame + 4, peerId);
+    detail::wr32(posFrame + 8, 0x00BB3344u);
+    posFrame[12] = (3 << 5) | 3;
+    posFrame[13] = mtChannelHash("LongFast", MT_DEFAULT_PSK);
+    posFrame[14] = 0; posFrame[15] = 0;
+    uint8_t posNonce[16];
+    mtNonce(0x00BB3344u, peerId, posNonce);
+    detail::aesCtr(MT_DEFAULT_PSK, 16, posNonce, posPb, posFrame + 16, pbN);
+
+    MtDecoded posDec;
+    assert(mtDecodeFrame(posFrame, 16 + pbN, posDec) && posDec.decrypted && posDec.portnum == 3 && posDec.hasPos);
+    assert(posDec.latE7 == lat1 && posDec.lonE7 == lon1 && posDec.altM == -42);
+    db.upsertMtPosition(peerId, posDec.latE7, posDec.lonE7, posDec.altM, -68.0f, 9.5f, 0, 110u);
+    assert(db.findMt(peerId)->hasPos);
+
+    // Move ~500m due North (+0.0045 deg lat) -> ~500m N (0 deg)
+    char rb[40];
+    nexus::nodedb::formatRangeBearing(lat1, lon1, lat1 + 45000, lon1, rb, sizeof(rb));
+    assert(std::string(rb).find("500m N") != std::string::npos);
+
+    // 13d. MeshCore §11.7 / §13 ADVERT frame (payloadType=4, 100B header + flags/lat/lon/name)
+    uint8_t mcAdv[160] = {0};
+    mcAdv[0] = uint8_t((4u << 2) | 1u); // payloadType=4 (ADVERT), routeType=1 (FLOOD)
+    mcAdv[1] = 0x00;                    // 1-byte path hash, 0 hops
+    for (int i = 0; i < 32; ++i) mcAdv[2 + i] = uint8_t(0xC0 + i); // 32B Ed25519 pubkey
+    detail::wr32(mcAdv + 34, 1735400000u);                         // timestamp LE32
+    for (int i = 0; i < 64; ++i) mcAdv[38 + i] = uint8_t(0x55 ^ i); // 64B signature
+    size_t ap2 = 102;
+    mcAdv[ap2++] = uint8_t(2u | 0x10u | 0x80u); // Repeater (2) | has_lat_lon | has_name
+    detail::wr32(mcAdv + ap2, uint32_t(30270000));  ap2 += 4; // lat_e6
+    detail::wr32(mcAdv + ap2, uint32_t(-97740000)); ap2 += 4; // lon_e6
+    const char* mcName = "GulfTower";
+    memcpy(mcAdv + ap2, mcName, strlen(mcName)); ap2 += strlen(mcName);
+
+    McDecoded advDec;
+    assert(mcDecodeFrame(mcAdv, ap2, advDec) && advDec.decrypted && advDec.payloadType == 4);
+    assert(advDec.advertType == 2 && advDec.hasPos && std::string(advDec.sender) == "GulfTower");
+    assert(advDec.latE7 == 302700000 && advDec.lonE7 == -977400000);
+    db.upsertMcAdvert(advDec.sender, advDec.advertType, advDec.pubkeyPrefix,
+                      advDec.hasPos, advDec.latE7, advDec.lonE7, -61.0f, 10.0f, 0, 120u);
+    assert(db.findBySenderLabel(1, "GulfTower") != nullptr);
+
+    // 13e. Meshtastic Unicast Auto-ACK guards + AES-CTR & 2.8 AES-CCM ROUTING_APP ACK roundtrip
+    const uint32_t myId = 0x44556677u;
+    assert(!mtShouldAutoAck(mtOut, myId)); // broadcast must NOT auto-ack
+    uint8_t dmFrame[128];
+    size_t dmLen = mtEncodeText(dmFrame, sizeof(dmFrame), peerId, 0x00CC5566u, "Direct ping!",
+                                MT_DEFAULT_PSK, "LongFast", 3, true, 16);
+    detail::wr32(dmFrame + 0, myId); // unicast to myId
+    MtDecoded dmDec;
+    assert(mtDecodeFrame(dmFrame, dmLen, dmDec) && dmDec.decrypted);
+    assert(mtShouldAutoAck(dmDec, myId));
+    // Reject viaMqtt, self-originated, and ROUTING_APP responses (prevents ACK loops)
+    MtDecoded mqttCopy = dmDec; mqttCopy.viaMqtt = true;
+    assert(!mtShouldAutoAck(mqttCopy, myId));
+    assert(!mtShouldAutoAck(dmDec, peerId));
+
+    uint8_t ackWire[96];
+    size_t ackWLen = mtEncodeRoutingAck(ackWire, sizeof(ackWire), myId, peerId, 0x00DD7788u,
+                                        dmDec.pktId, MT_DEFAULT_PSK, "LongTurbo", 3, 16, true);
+    assert(ackWLen > 28);
+    MtDecoded ackAeadDec;
+    assert(mtDecodeFrame(ackWire, ackWLen, ackAeadDec, MT_DEFAULT_PSK, "LongTurbo", 16));
+    assert(ackAeadDec.decrypted && ackAeadDec.aead && ackAeadDec.portnum == 5);
+    assert(ackAeadDec.dest == peerId && ackAeadDec.requestId == dmDec.pktId && ackAeadDec.routingErr == 0);
+    // An ACK frame itself must never trigger another Auto-ACK even if wantAck were forced
+    ackAeadDec.wantAck = true;
+    assert(!mtShouldAutoAck(ackAeadDec, peerId));
+
+    // 13f. 16 MS/s 1024-sample BLE GFSK Advertising Packet Detector (Ch 37 = 2402 MHz, LO = 2400 MHz)
+    uint8_t bleBits[60] = {0};
+    for (int i = 0; i < 8; ++i) bleBits[i] = uint8_t(i & 1); // preamble 0xAA LSB-first
+    for (int i = 0; i < 32; ++i) bleBits[8 + i] = uint8_t((0x8E89BED6u >> i) & 1u);
+    // PDU header: pduType = 0 (ADV_IND), pduLen = 18 (0x12), whitened for BLE channel 37
+    uint8_t hdr16[16] = {0};
+    const uint8_t pduLenByte = 18;
+    for (int j = 0; j < 8; ++j) hdr16[8 + j] = uint8_t((pduLenByte >> j) & 1u);
+    uint8_t lfsr[7] = {1, uint8_t((37 >> 5) & 1), uint8_t((37 >> 4) & 1), uint8_t((37 >> 3) & 1),
+                       uint8_t((37 >> 2) & 1), uint8_t((37 >> 1) & 1), uint8_t(37 & 1)};
+    for (int n = 0; n < 16; ++n) {
+      uint8_t x = lfsr[6];
+      bleBits[40 + n] = uint8_t(hdr16[n] ^ x);
+      for (int i = 6; i > 0; --i) lfsr[i] = lfsr[i - 1];
+      lfsr[0] = x;
+      lfsr[4] ^= x;
+    }
+
+    uint32_t bleIq[nexus::rf::IQ_BURST_N];
+    double phi = 0.25;
+    static constexpr double kTwoPiD = 6.28318530717958647692;
+    const int startSample = 48; // 3 bits lead-in inside 1024-sample window
+    for (int k = 0; k < nexus::rf::IQ_BURST_N; ++k) {
+      int bitIdx = (k - startSample) / 16;
+      double fskMhz = 0.0;
+      if (k >= startSample && bitIdx >= 0 && bitIdx < 58) {
+        fskMhz = bleBits[bitIdx] ? +0.25 : -0.25; // +/-250 kHz BLE GFSK deviation
+      }
+      // Carrier at 2402 MHz with LO = 2400 MHz -> +2.0 MHz IF offset
+      phi += kTwoPiD * (2.0 + fskMhz) / 16.0;
+      int iv = 35 + int(lround(300.0 * cos(phi)));
+      int qv = -20 - int(lround(300.0 * sin(phi))); // ESP-SDR hardware (I, -Q)
+      bleIq[k] = (uint32_t(iv) & 0x3FFu) | ((uint32_t(qv) & 0x3FFu) << 10);
+    }
+
+    int8_t sdrBins[nexus::rf::SPEC_BINS];
+    nexus::rf::SdrSignalStats sdrSt{};
+    nexus::rf::iq1024ToSpectrum76AndClassify(bleIq, 2400, sdrBins, sdrSt, true);
+    assert(sdrSt.bleDetected && sdrSt.bleChannel == 37 && sdrSt.blePduType == 0 && sdrSt.bleTotal == 1);
+    assert(std::string(sdrSt.tag) == "BLE37 ADV_IND");
+
+    // Un-negated Q (invertQ=false) must NOT false-trigger on inverted GFSK deviation
+    uint8_t dummyCh = 0, dummyPdu = 0;
+    assert(!nexus::rf::detectBleAdvInIq1024(bleIq, 2400, dummyCh, dummyPdu, false));
+
+    // Classifier check: flat floor -> QUIET FLOOR, narrow 2448.0 MHz multiple of 8 MHz -> 8M CLK SPUR
+    int8_t flatBins[nexus::rf::SPEC_BINS];
+    for (int i = 0; i < nexus::rf::SPEC_BINS; ++i) flatBins[i] = -108;
+    nexus::rf::SdrSignalStats floorSt{};
+    nexus::rf::classifySdrSpectrum(2437, flatBins, floorSt);
+    assert(std::string(floorSt.tag) == "QUIET FLOOR");
+
+    flatBins[nexus::rf::SPEC_BINS / 2] = -64; // narrow spike right at center 2448.0 MHz (306 * 8 MHz)
+    nexus::rf::SdrSignalStats spurSt{};
+    nexus::rf::classifySdrSpectrum(2448, flatBins, spurSt);
+    assert(spurSt.isClockSpur && std::string(spurSt.tag) == "8M CLK SPUR");
+  }
 
   // Print hex vectors for cross-verification against Python Bridge/lora_wire.py + Bridge/delivery.py
   mcBuf[mcLen - 1] ^= 0x01; // restore

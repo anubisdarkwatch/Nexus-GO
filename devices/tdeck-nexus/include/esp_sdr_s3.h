@@ -1,9 +1,11 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Handheld 1.85-2.55 GHz SDR Snapshot Receiver for Nexus GO (ESP32-S3)
-// Adapted from ESPARGOS/esp-sdr (GPL-3.0-or-later, https://github.com/ESPARGOS/esp-sdr)
-// with boot-time physical 0x3fcd0000 SRAM aperture pinning for Arduino-ESP32 heap safety,
-// plus an automatic 2.4 GHz Wi-Fi Ch 1-14 RSSI spectrum fallback on ESP32-P4 (via C6 Wi-Fi 6).
+// Handheld 1.83-2.80 GHz Receive-Only SDR Snapshot Engine for Nexus GO (ESP32-S3)
+// Adapted from ESPARGOS/esp-sdr & Keven-Crick/jstockdale esp32-space-observatory (GPL-3.0):
+//  - Widened ESP32-S3 synthesizer range: 1830..2799 MHz (6/5 LO divider 1830..2209 MHz + 1:1 up to 2799 MHz)
+//  - Boot-time physical 0x3fcd0000 SRAM aperture pinning (1024 words = 4 KB Welch/BLE burst, 256-word fallback)
+//  - Strict receive-only interlock (stop_tx_tone + rom_pbus_xpd_tx_off on every retune)
+//  - Automatic 2.4 GHz Wi-Fi Ch 1-14 RSSI spectrum fallback on ESP32-P4 (via C6 Wi-Fi 6)
 
 #include <Arduino.h>
 #include <WiFi.h>
@@ -19,7 +21,8 @@ namespace nexus::espsdr {
   #include "esp_rom_sys.h"
 
   static constexpr uintptr_t S3_IQ_APERTURE_ADDR = 0x3fcd0000u;
-  static constexpr size_t    S3_IQ_APERTURE_LEN  = 2048u; // 256 words = 1024B (+1024B guard)
+  static constexpr size_t    S3_IQ_APERTURE_MAX  = 4096u; // 1024 words = 4 KB (64 us @ 16 MS/s)
+  static constexpr size_t    S3_IQ_APERTURE_MIN  = 1024u; // 256 words  = 1 KB fallback
   static constexpr uint32_t  S3_SRAM_OWNER_REG   = 0x600c101cu;
 
   extern "C" {
@@ -35,24 +38,26 @@ namespace nexus::espsdr {
   }
 
   static bool g_s3ApertureOwned = false;
+  static uint16_t g_s3ApertureWords = 0; // 1024 or 256
   static bool g_sdrActive = false;
   static bool g_s3FallbackScan = false;
   static uint16_t g_lastTunedMhz = 0;
+  static uint32_t g_rxOnlyTuneAudits = 0;
   static int8_t g_s3WifiBins[rf::SPEC_BINS] = {0};
 
   // Call once at the very start of setup() before heap fragments:
-  // Claims and permanently pins ONLY the ~2-4 KB internal DRAM block(s) overlapping
-  // [0x3fcd0000, 0x3fcd0800), immediately freeing all other temporary probe blocks.
+  // Claims and permanently pins ONLY the ~4-6 KB internal DRAM block(s) overlapping
+  // [0x3fcd0000, 0x3fcd1000), immediately freeing all other temporary probe blocks.
   static inline bool claimBootAperture() {
     if (g_s3ApertureOwned) return true;
-    static constexpr int MAX_PROBES = 112;
+    static constexpr int MAX_PROBES = 116;
     static constexpr size_t CHUNK = 2048;
     void* held[MAX_PROBES] = {nullptr};
     bool keep[MAX_PROBES] = {false};
     int count = 0;
 
     const uintptr_t needStart = S3_IQ_APERTURE_ADDR;
-    const uintptr_t needEnd   = S3_IQ_APERTURE_ADDR + S3_IQ_APERTURE_LEN;
+    const uintptr_t needEnd   = S3_IQ_APERTURE_ADDR + S3_IQ_APERTURE_MAX + 1024u;
 
     for (int i = 0; i < MAX_PROBES; ++i) {
       void* p = heap_caps_malloc(CHUNK, MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT);
@@ -67,31 +72,42 @@ namespace nexus::espsdr {
       if (a > needEnd + 8192u) break;
     }
 
-    // Verify every 4-byte word in [needStart, needStart + 1024) is covered by kept blocks
-    bool allCovered = true;
-    for (uintptr_t addr = needStart; addr < needStart + 1024u; addr += 4u) {
-      bool hit = false;
-      for (int i = 0; i < count; ++i) {
-        if (!keep[i]) continue;
-        uintptr_t a = reinterpret_cast<uintptr_t>(held[i]);
-        if (addr >= a && (addr + 4u) <= (a + CHUNK)) { hit = true; break; }
+    auto coveredBytes = [&](size_t reqBytes) -> bool {
+      for (uintptr_t addr = needStart; addr < needStart + reqBytes; addr += 4u) {
+        bool hit = false;
+        for (int i = 0; i < count; ++i) {
+          if (!keep[i]) continue;
+          uintptr_t a = reinterpret_cast<uintptr_t>(held[i]);
+          if (addr >= a && (addr + 4u) <= (a + CHUNK)) { hit = true; break; }
+        }
+        if (!hit) return false;
       }
-      if (!hit) { allCovered = false; break; }
-    }
+      return true;
+    };
+
+    bool ok1024 = coveredBytes(S3_IQ_APERTURE_MAX);
+    bool ok256  = ok1024 || coveredBytes(S3_IQ_APERTURE_MIN);
+    g_s3ApertureWords = ok1024 ? uint16_t(rf::IQ_BURST_N) : (ok256 ? uint16_t(rf::FFT_N) : 0u);
+    g_s3ApertureOwned = (g_s3ApertureWords > 0);
+    const uintptr_t activeEnd = needStart + size_t(g_s3ApertureWords) * 4u + 512u;
 
     for (int i = 0; i < count; ++i) {
-      if (!allCovered || !keep[i]) {
+      uintptr_t a = reinterpret_cast<uintptr_t>(held[i]);
+      bool needed = g_s3ApertureOwned && keep[i] && (a < activeEnd);
+      if (!needed) {
         heap_caps_free(held[i]);
         held[i] = nullptr;
       }
     }
-    g_s3ApertureOwned = allCovered;
     return g_s3ApertureOwned;
   }
 
   static inline bool hasRawIqSdr() { return g_s3ApertureOwned; }
+  static inline uint16_t minTuneMhz() { return rf::SDR_S3_MIN_MHZ; }
+  static inline uint16_t maxTuneMhz() { return rf::SDR_S3_MAX_MHZ; }
+  static inline uint32_t rxOnlyAudits() { return g_rxOnlyTuneAudits; }
 
-  // ESP-SDR 6/5 LO divider selector for 1842..2209 MHz tuning on ESP32-S3
+  // ESP-SDR 6/5 LO divider selector for 1830..2209 MHz tuning on ESP32-S3
   static inline void s3SelectAltLo(bool alternate) {
     unsigned old = rom_chip_i2c_readReg(0x65u, 1u, 0u);
     unsigned val = (old & ~0x10u) | (alternate ? 0x10u : 0u);
@@ -99,9 +115,9 @@ namespace nexus::espsdr {
   }
 
   static inline void s3TuneMhz(uint16_t mhz) {
-    if (mhz < 1850u) mhz = 1850u;
-    if (mhz > 2550u) mhz = 2550u;
-    bool alt = (mhz >= 1842u && mhz < 2210u);
+    if (mhz < rf::SDR_S3_MIN_MHZ) mhz = rf::SDR_S3_MIN_MHZ;
+    if (mhz > rf::SDR_S3_MAX_MHZ) mhz = rf::SDR_S3_MAX_MHZ;
+    bool alt = (mhz >= rf::SDR_S3_MIN_MHZ && mhz < 2210u);
     uint32_t khz = uint32_t(mhz) * (alt ? 1200u : 1000u);
     unsigned planMhz = unsigned(khz / 1000u);
     int offsetKhz = int(khz % 1000u);
@@ -117,6 +133,7 @@ namespace nexus::espsdr {
       set_chanfreq(2412u, 0);
       set_rf_freq_offset(0, planMhz, offsetKhz);
     }
+    // Receive-only TXAUDIT hardware interlock: immediately kill test tone & power down TX PA
     stop_tx_tone(1);
     rom_pbus_workmode();
     rom_pbus_xpd_tx_off();
@@ -125,6 +142,7 @@ namespace nexus::espsdr {
     s3SelectAltLo(alt);
     esp_rom_delay_us(1500);
     g_lastTunedMhz = mhz;
+    g_rxOnlyTuneAudits++;
   }
 
   static int64_t IRAM_ATTR __attribute__((noinline)) s3DumpTrigger(uint32_t lanes, uint32_t owner, uint32_t ctrl) {
@@ -171,9 +189,10 @@ namespace nexus::espsdr {
     g_lastTunedMhz = 0;
   }
 
-  // Captures 256 complex I/Q samples @ 16 MS/s (16 MHz instantaneous span centered on centerMhz)
-  // and computes 76 FFT-shifted spectrum bins (with automatic async Wi-Fi scan fallback).
-  static inline bool captureSpectrum16MHz(uint16_t centerMhz, int8_t outBins[rf::SPEC_BINS]) {
+  // Captures 1024 (or 256) complex I/Q samples @ 16 MS/s (16 MHz span centered on centerMhz),
+  // computes 76 Welch-averaged spectrum bins, and runs on-chip BLE GFSK & LTE/5G classification.
+  static inline bool captureSpectrum16MHz(uint16_t centerMhz, int8_t outBins[rf::SPEC_BINS],
+                                          rf::SdrSignalStats* outStats = nullptr) {
     if (!g_sdrActive && !start()) return false;
     if (!g_s3ApertureOwned) {
       int16_t st = WiFi.scanComplete();
@@ -198,6 +217,10 @@ namespace nexus::espsdr {
         WiFi.scanDelete();
         WiFi.scanNetworks(true, true, true, 90);
         memcpy(outBins, g_s3WifiBins, rf::SPEC_BINS);
+        if (outStats) {
+          outStats->bleDetected = false;
+          rf::classifySdrSpectrum(2442, outBins, *outStats);
+        }
         return true;
       } else if (st == WIFI_SCAN_FAILED) {
         WiFi.scanNetworks(true, true, true, 90);
@@ -209,29 +232,40 @@ namespace nexus::espsdr {
       s3TuneMhz(centerMhz);
     }
 
+    const uint16_t nWords = (g_s3ApertureWords >= rf::IQ_BURST_N) ? uint16_t(rf::IQ_BURST_N) : uint16_t(rf::FFT_N);
     volatile uint32_t* iqBuf = reinterpret_cast<volatile uint32_t*>(S3_IQ_APERTURE_ADDR);
     static constexpr uint32_t SENTINEL = 0xa5a0055au;
-    for (unsigned j = 0; j < rf::FFT_N; ++j) iqBuf[j] = SENTINEL;
+    for (unsigned j = 0; j < nWords; ++j) iqBuf[j] = SENTINEL;
 
     uint32_t owner = REG_READ(S3_SRAM_OWNER_REG);
     uint32_t rate16Msps = (1u << 16); // divider=6 -> 16 MS/s native hardware path
-    uint32_t ctrl = 0x80000000u | rate16Msps | uint32_t(rf::FFT_N);
+    uint32_t ctrl = 0x80000000u | rate16Msps | uint32_t(nWords);
     uint32_t lanes = 0u | (1u << 6) | (2u << 12) | (3u << 18);
 
     int64_t t0 = s3DumpTrigger(lanes, (owner & ~15u) | 4u, ctrl);
-    while (!(REG_READ(0x60033d5c) & (1u << 18)) && (esp_timer_get_time() - t0) < 4000) {}
+    while (!(REG_READ(0x60033d5c) & (1u << 18)) && (esp_timer_get_time() - t0) < 5000) {}
     bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
     REG_WRITE(0x60033d5c, 0);
     REG_WRITE(S3_SRAM_OWNER_REG, owner);
 
     if (!done) return false;
-    uint32_t localWords[rf::FFT_N];
-    for (unsigned j = 0; j < rf::FFT_N; ++j) {
+    static uint32_t s_localWords[rf::IQ_BURST_N];
+    for (unsigned j = 0; j < nWords; ++j) {
       uint32_t w = iqBuf[j];
       if (w == SENTINEL) return false;
-      localWords[j] = w;
+      s_localWords[j] = w;
     }
-    rf::iqWordsToSpectrum76(localWords, outBins);
+    if (nWords == rf::IQ_BURST_N) {
+      rf::SdrSignalStats tmpStats{};
+      rf::SdrSignalStats& dst = outStats ? *outStats : tmpStats;
+      rf::iq1024ToSpectrum76AndClassify(s_localWords, centerMhz, outBins, dst, true);
+    } else {
+      rf::iqWordsToSpectrum76(s_localWords, outBins, true);
+      if (outStats) {
+        outStats->bleDetected = false;
+        rf::classifySdrSpectrum(centerMhz, outBins, *outStats);
+      }
+    }
     return true;
   }
 
@@ -244,6 +278,9 @@ namespace nexus::espsdr {
 
   static inline bool claimBootAperture() { return false; }
   static inline bool hasRawIqSdr() { return false; }
+  static inline uint16_t minTuneMhz() { return 2400; }
+  static inline uint16_t maxTuneMhz() { return 2485; }
+  static inline uint32_t rxOnlyAudits() { return 0; }
 
   static inline bool start() {
     if (g_sdrActive) return true;
@@ -264,7 +301,8 @@ namespace nexus::espsdr {
     g_sdrActive = false;
   }
 
-  static inline bool captureSpectrum16MHz(uint16_t /*centerMhz*/, int8_t outBins[rf::SPEC_BINS]) {
+  static inline bool captureSpectrum16MHz(uint16_t /*centerMhz*/, int8_t outBins[rf::SPEC_BINS],
+                                          rf::SdrSignalStats* outStats = nullptr) {
     if (!g_sdrActive && !start()) return false;
     int16_t st = WiFi.scanComplete();
     if (st >= 0) {
@@ -294,6 +332,10 @@ namespace nexus::espsdr {
       WiFi.scanNetworks(true, true, true, 90);
       g_scanRunning = true;
       memcpy(outBins, g_lastWifiBins, rf::SPEC_BINS);
+      if (outStats) {
+        outStats->bleDetected = false;
+        rf::classifySdrSpectrum(2442, outBins, *outStats);
+      }
       return true;
     } else if (st == WIFI_SCAN_FAILED) {
       WiFi.scanNetworks(true, true, true, 90);

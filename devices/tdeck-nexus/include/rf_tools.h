@@ -14,9 +14,12 @@
 
 namespace nexus::rf {
 
-static constexpr int SPEC_BINS = 76; // 76 * 4 px = 304 px exact Nexus GO card width
-static constexpr int WF_ROWS   = 40; // 40 waterfall scanlines
-static constexpr int FFT_N     = 256;
+static constexpr int SPEC_BINS   = 76;   // 76 * 4 px = 304 px exact Nexus GO card width
+static constexpr int WF_ROWS     = 40;   // 40 waterfall scanlines
+static constexpr int FFT_N       = 256;
+static constexpr int IQ_BURST_N  = 1024; // 4 x 256 Welch blocks = 64 us @ 16 MS/s (+6 dB SNR & BLE sync)
+static constexpr uint16_t SDR_S3_MIN_MHZ = 1830; // Measured ESP32-S3 synthesizer lock floor
+static constexpr uint16_t SDR_S3_MAX_MHZ = 2799; // Measured ESP32-S3 synthesizer lock ceiling
 
 enum RfToolTab : uint8_t {
   RF_TAB_SUBGHZ  = 0, // 410-930 MHz SX1262/LR1110 ISM band waterfall
@@ -184,16 +187,19 @@ inline int16_t signExtend10(uint32_t v10) {
   return int16_t((s & 0x200) ? (s - 1024) : s);
 }
 
-// Convert 256 ESP-SDR 32-bit IQ10 dump words (bits 0..9 = I, bits 10..19 = Q)
+// Convert 256 ESP-SDR 32-bit IQ10 dump words (bits 0..9 = I, bits 10..19 = -Q on wire!)
 // into 76 FFT-shifted relative dBm spectrum bins (-115 .. -25 pseudo-dBm).
-inline void iqWordsToSpectrum76(const uint32_t iqWords[FFT_N], int8_t outBins[SPEC_BINS]) {
+// Per esp32-space-observatory (firmware/README.md): ESP-SDR hardware outputs (I, -Q)
+// (iq_invert=1), so negating Q restores true RF frequency order [LO - 8 MHz .. LO + 8 MHz].
+inline void iqWordsToSpectrum76(const uint32_t iqWords[FFT_N], int8_t outBins[SPEC_BINS], bool invertQ = true) {
   float re[FFT_N];
   float im[FFT_N];
   float meanI = 0.0f, meanQ = 0.0f;
+  const float qSign = invertQ ? -1.0f : 1.0f;
   for (int i = 0; i < FFT_N; ++i) {
     uint32_t w = iqWords[i];
     float iv = float(signExtend10(w));
-    float qv = float(signExtend10(w >> 10));
+    float qv = qSign * float(signExtend10(w >> 10));
     re[i] = iv;
     im[i] = qv;
     meanI += iv;
@@ -239,6 +245,263 @@ inline void iqWordsToSpectrum76(const uint32_t iqWords[FFT_N], int8_t outBins[SP
     if (pseudoDbm > -25.0f) pseudoDbm = -25.0f;
     outBins[b] = int8_t(lroundf(pseudoDbm));
   }
+}
+
+// ---------- Observatory-Grade 1024-Sample Welch Spectrum + BLE GFSK & Band Classifier ----------
+struct SdrSignalStats {
+  bool     bleDetected = false;
+  uint8_t  bleChannel  = 0;     // 37 (2402), 38 (2426), or 39 (2480)
+  uint8_t  blePduType  = 0xFF;  // 0=ADV_IND, 2=NONCONN, 4=SCAN_RSP, 6=SCAN_IND, 7=ADV_EXT
+  uint32_t bleTotal    = 0;     // cumulative BLE advertising bursts matched in session
+  bool     isClockSpur = false; // narrowband multiple of 8 MHz internal board clock
+  float    occBwMhz    = 0.0f;  // -6 dB occupied bandwidth around peak
+  char     tag[16]     = "FLOOR";
+};
+
+inline const char* blePduShortName(uint8_t pduType) {
+  switch (pduType & 0x0Fu) {
+    case 0: return "ADV_IND";
+    case 1: return "DIRECT";
+    case 2: return "NONCONN";
+    case 3: return "SCAN_REQ";
+    case 4: return "SCAN_RSP";
+    case 6: return "SCAN_IND";
+    case 7: return "ADV_EXT";
+    default: return "BLE_ADV";
+  }
+}
+
+// Correlate 1024 complex 16 MS/s IQ10 samples (64 us = 64 BLE bits) for a 1 Mbit/s Bluetooth LE
+// advertising packet (8-bit preamble 0xAA + 32-bit Access Address 0x8E89BED6 + 16-bit whitened header).
+// Adapted from Keven-Crick / jstockdale esp32-space-observatory decoders/c6_band_det.c (GPL-3.0).
+inline bool detectBleAdvInIq1024(const uint32_t iqWords[IQ_BURST_N], uint16_t loMhz,
+                                 uint8_t& outCh, uint8_t& outPduType, bool invertQ = true) {
+  static constexpr uint16_t BLE_CH_MHZ[3] = {2402, 2426, 2480};
+  static constexpr uint8_t  BLE_CH_NUM[3] = {37, 38, 39};
+  int targetIdx = -1;
+  int bestDist = 999;
+  for (int i = 0; i < 3; ++i) {
+    int d = int(BLE_CH_MHZ[i]) - int(loMhz);
+    int ad = d < 0 ? -d : d;
+    if (ad <= 6 && ad < bestDist) { bestDist = ad; targetIdx = i; }
+  }
+  if (targetIdx < 0) return false;
+
+  const uint8_t ch = BLE_CH_NUM[targetIdx];
+  const float freqOffMhz = float(int(BLE_CH_MHZ[targetIdx]) - int(loMhz));
+  const float qSign = invertQ ? -1.0f : 1.0f;
+
+  float meanI = 0.0f, meanQ = 0.0f;
+  for (int k = 0; k < IQ_BURST_N; ++k) {
+    meanI += float(signExtend10(iqWords[k]));
+    meanQ += qSign * float(signExtend10(iqWords[k] >> 10));
+  }
+  meanI /= float(IQ_BURST_N);
+  meanQ /= float(IQ_BURST_N);
+
+  // Mix target BLE channel to baseband & apply 16-tap (~1 MHz) boxcar LPF
+  float lpRe[IQ_BURST_N];
+  float lpIm[IQ_BURST_N];
+  static constexpr float kTwoPiF = 6.28318530717958647692f;
+  const float wStep = -kTwoPiF * freqOffMhz / 16.0f;
+  const float cStep = cosf(wStep), sStep = sinf(wStep);
+  float rotRe = 1.0f, rotIm = 0.0f;
+
+  float winRe[16] = {0}, winIm[16] = {0};
+  float sumRe = 0.0f, sumIm = 0.0f;
+  for (int k = 0; k < IQ_BURST_N; ++k) {
+    float iv = float(signExtend10(iqWords[k])) - meanI;
+    float qv = qSign * float(signExtend10(iqWords[k] >> 10)) - meanQ;
+    float mRe = iv * rotRe - qv * rotIm;
+    float mIm = iv * rotIm + qv * rotRe;
+    float nr = rotRe * cStep - rotIm * sStep;
+    rotIm = rotRe * sStep + rotIm * cStep;
+    rotRe = nr;
+    if ((k & 255) == 255) {
+      float mag = sqrtf(rotRe * rotRe + rotIm * rotIm);
+      if (mag > 0.001f) { rotRe /= mag; rotIm /= mag; }
+    }
+    int slot = k & 15;
+    sumRe += mRe - winRe[slot];
+    sumIm += mIm - winIm[slot];
+    winRe[slot] = mRe;
+    winIm[slot] = mIm;
+    lpRe[k] = sumRe;
+    lpIm[k] = sumIm;
+  }
+
+  // Half-bit (8-sample = 0.5 us) differential phase discriminator, smoothed over 8 samples
+  static constexpr int DISC_LEN = IQ_BURST_N - 8;
+  float disc[IQ_BURST_N] = {0};
+  float sm[IQ_BURST_N] = {0};
+  for (int k = 15; k < DISC_LEN; ++k) {
+    // Im(y[k+8] * conj(y[k])) normalized by instantaneous envelope power
+    float cross = lpIm[k + 8] * lpRe[k] - lpRe[k + 8] * lpIm[k];
+    float env = sqrtf((lpRe[k + 8] * lpRe[k + 8] + lpIm[k + 8] * lpIm[k + 8]) *
+                      (lpRe[k] * lpRe[k] + lpIm[k] * lpIm[k])) + 1.0f;
+    disc[k] = cross / env;
+  }
+  float dSum = 0.0f;
+  for (int k = 16; k < DISC_LEN; ++k) {
+    dSum += disc[k] - ((k >= 24) ? disc[k - 8] : 0.0f);
+    sm[k] = dSum * 0.125f;
+  }
+
+  // 40-bit BLE preamble (0,1,0,1,0,1,0,1) + Access Address 0x8E89BED6 template in {-1, +1}
+  int8_t tmpl[40];
+  int tmplSum = 0;
+  for (int i = 0; i < 40; ++i) {
+    int bit = (i < 8) ? (i & 1) : int((0x8E89BED6u >> (i - 8)) & 1u);
+    tmpl[i] = bit ? 1 : -1;
+    tmplSum += tmpl[i];
+  }
+
+  // First 16 BLE whitening bits for PDU header (7-bit LFSR x^7 + x^4 + 1)
+  uint8_t wh[16];
+  {
+    uint8_t r[7] = {1,
+                    uint8_t((ch >> 5) & 1u), uint8_t((ch >> 4) & 1u), uint8_t((ch >> 3) & 1u),
+                    uint8_t((ch >> 2) & 1u), uint8_t((ch >> 1) & 1u), uint8_t(ch & 1u)};
+    for (int n = 0; n < 16; ++n) {
+      uint8_t x = r[6];
+      wh[n] = x;
+      for (int i = 6; i > 0; --i) r[i] = r[i - 1];
+      r[0] = x;
+      r[4] ^= x;
+    }
+  }
+
+  // Search available bit-start offsets (need 40 sync bits + 16 header bits = 56 * 16 = 896 samples)
+  int bestK = -1;
+  float bestScore = 0.74f;
+  float bestMean = 0.0f;
+  for (int k = 20; k + 56 * 16 < DISC_LEN; ++k) {
+    float c = 0.0f, m = 0.0f, q = 0.0f;
+    for (int j = 0; j < 40; ++j) {
+      float v = sm[k + 16 * j];
+      c += v * float(tmpl[j]);
+      m += v;
+      q += v * v;
+    }
+    m *= 0.025f;
+    float var = q * 0.025f - m * m;
+    if (var < 1e-4f) continue; // reject dead zero-signal noise
+    float score = (c - m * float(tmplSum)) / (40.0f * sqrtf(var));
+    if (score > bestScore) {
+      bestScore = score;
+      bestK = k;
+      bestMean = m;
+    }
+  }
+  if (bestK < 0) return false;
+
+  // Decode & de-whiten 16-bit BLE advertising PDU header (4-bit pduType, 8-bit payload length 6..37)
+  const int b0 = bestK + 40 * 16;
+  uint8_t pduType = 0;
+  uint8_t pduLen  = 0;
+  for (int j = 0; j < 4; ++j) {
+    uint8_t bit = uint8_t((sm[b0 + 16 * j] > bestMean ? 1u : 0u) ^ wh[j]);
+    pduType |= uint8_t(bit << j);
+  }
+  for (int j = 0; j < 8; ++j) {
+    uint8_t bit = uint8_t((sm[b0 + 16 * (8 + j)] > bestMean ? 1u : 0u) ^ wh[8 + j]);
+    pduLen |= uint8_t(bit << j);
+  }
+  if (pduLen < 6 || pduLen > 37 || pduType > 7) return false;
+
+  outCh = ch;
+  outPduType = pduType;
+  return true;
+}
+
+inline void classifySdrSpectrum(uint16_t centerMhz, const int8_t bins[SPEC_BINS], SdrSignalStats& st) {
+  // Compute median-like floor (average of lower half) + peak + -6 dB occupied width
+  int8_t sorted[SPEC_BINS];
+  memcpy(sorted, bins, SPEC_BINS);
+  for (int i = 1; i < SPEC_BINS; ++i) {
+    int8_t key = sorted[i];
+    int j = i - 1;
+    while (j >= 0 && sorted[j] > key) { sorted[j + 1] = sorted[j]; --j; }
+    sorted[j + 1] = key;
+  }
+  int8_t medDbm = sorted[SPEC_BINS / 3];
+  int pkIdx = 0;
+  for (int i = 1; i < SPEC_BINS; ++i) {
+    if (bins[i] > bins[pkIdx]) pkIdx = i;
+  }
+  int promDb = int(bins[pkIdx]) - int(medDbm);
+  int occBins = 0;
+  int thresh = int(bins[pkIdx]) - 6;
+  for (int i = 0; i < SPEC_BINS; ++i) {
+    if (int(bins[i]) >= thresh && int(bins[i]) >= int(medDbm) + 5) occBins++;
+  }
+  st.occBwMhz = float(occBins) * (16.0f / float(SPEC_BINS));
+
+  float pkMhz = (float(centerMhz) - 8.0f) + 16.0f * (float(pkIdx) + 0.5f) / float(SPEC_BINS);
+  float rem8 = fabsf(pkMhz - roundf(pkMhz / 8.0f) * 8.0f);
+  st.isClockSpur = (promDb >= 6 && occBins <= 3 && rem8 <= 0.22f);
+
+  if (st.bleDetected) {
+    snprintf(st.tag, sizeof(st.tag), "BLE%u %s", unsigned(st.bleChannel), blePduShortName(st.blePduType));
+    return;
+  }
+  if (promDb < 6) {
+    strcpy(st.tag, "QUIET FLOOR");
+    return;
+  }
+  if (st.isClockSpur) {
+    strcpy(st.tag, "8M CLK SPUR");
+    return;
+  }
+  if (centerMhz >= 2400 && centerMhz <= 2485 && occBins >= 16) {
+    strcpy(st.tag, "WIFI 20M");
+    return;
+  }
+  bool cellBand = (centerMhz >= 1830 && centerMhz <= 1998) ||
+                  (centerMhz >= 2110 && centerMhz <= 2185) ||
+                  (centerMhz >= 2300 && centerMhz <= 2400) ||
+                  (centerMhz >= 2496 && centerMhz <= 2695);
+  if (cellBand && occBins >= 10) {
+    if (centerMhz >= 1990 && centerMhz <= 1996) strcpy(st.tag, "PCS/D2C DL");
+    else if (centerMhz >= 2496)                 strcpy(st.tag, "5G/B41/B7 DL");
+    else                                        strcpy(st.tag, "LTE/5G DL");
+    return;
+  }
+  if (centerMhz >= 2320 && centerMhz <= 2346 && occBins >= 4) {
+    strcpy(st.tag, "2.33G SDARS");
+    return;
+  }
+  strcpy(st.tag, occBins <= 4 ? "NARROW CW" : "WIDEBAND RF");
+}
+
+// Welch 4x256-sample spectrum reducer + BLE GFSK packet detector + carrier classifier
+inline void iq1024ToSpectrum76AndClassify(const uint32_t iqWords[IQ_BURST_N],
+                                          uint16_t centerMhz,
+                                          int8_t outBins[SPEC_BINS],
+                                          SdrSignalStats& stats,
+                                          bool invertQ = true) {
+  int16_t accum[SPEC_BINS] = {0};
+  int8_t blkBins[SPEC_BINS];
+  for (int blk = 0; blk < 4; ++blk) {
+    iqWordsToSpectrum76(iqWords + blk * FFT_N, blkBins, invertQ);
+    for (int b = 0; b < SPEC_BINS; ++b) {
+      // Average 3/4 mean + 1/4 peak hold across the 64 us burst so both steady LTE OFDM
+      // and brief BLE/Wi-Fi packets render crisply with 6 dB lower noise floor variance
+      accum[b] = int16_t(accum[b] + blkBins[b]);
+    }
+  }
+  for (int b = 0; b < SPEC_BINS; ++b) {
+    outBins[b] = int8_t(accum[b] / 4);
+  }
+  stats.bleDetected = false;
+  uint8_t ch = 0, pdu = 0xFF;
+  if (detectBleAdvInIq1024(iqWords, centerMhz, ch, pdu, invertQ)) {
+    stats.bleDetected = true;
+    stats.bleChannel  = ch;
+    stats.blePduType  = pdu;
+    stats.bleTotal++;
+  }
+  classifySdrSpectrum(centerMhz, outBins, stats);
 }
 
 // ---------- LoRa Foxhunt Signal Tracker (WhereFiCYD-2 style Bell Curve + 0-Hop Guard) ----------
