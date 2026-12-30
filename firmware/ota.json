@@ -1,27 +1,27 @@
 {
-  "latest": "0.8.34",
+  "latest": "0.8.35",
   "M9aio": {
-    "version": "0.8.34-aio",
+    "version": "0.8.35-aio",
     "url": "https://anubisdarkwatch.github.io/Nexus-GO/firmware/M9aio.bin",
-    "sha256": "9b14b6f015f41afcfedcc1df7b9578906fc28bc099c8a030b4f6df471f1dcdd7",
-    "size": 1244928
+    "sha256": "cfe9e6fb0a0c03b6110c122bd34fbac5b5129b98cc93225ba97bb2381509dbdf",
+    "size": 1245248
   },
   "L2aio": {
-    "version": "0.8.34-aio",
+    "version": "0.8.35-aio",
     "url": "https://anubisdarkwatch.github.io/Nexus-GO/firmware/L2aio.bin",
-    "sha256": "e3382cc80922246b18bc7d8c090f027b68687c9179d1e86464bff52f8f1f0f32",
-    "size": 1237872
+    "sha256": "72f06ff97d9404c691ffa4c4af850c20cae29f0361bdffe1435f9cca7e4e5aae",
+    "size": 1238192
   },
   "DeckAio": {
-    "version": "0.8.34-comm",
+    "version": "0.8.35-comm",
     "url": "https://anubisdarkwatch.github.io/Nexus-GO/firmware/DeckAio.bin",
-    "sha256": "c3a9d08aa0156786230ea839eda03f942ab64ec0f7ff7d003e01daba5330af4b",
-    "size": 1236176
+    "sha256": "2213a0a4d2f03217c90dd91877d8cee338ce7166f20dc867ffd86c84fbfa4e3d",
+    "size": 1236560
   },
   "P45aio": {
-    "version": "0.8.34-aio",
+    "version": "0.8.35-aio",
     "url": "https://anubisdarkwatch.github.io/Nexus-GO/firmware/P45aio.bin",
-    "sha256": "57f9b1aac8e711ee04b329c301db26f31368500e871390d45116f0a9f4d9a577",
-    "size": 1327200
+    "sha256": "97ba57bf45e89b00c10d32ad84ae30314730d0bcca388507d26a63f0a8747c90",
+    "size": 1327936
   }
 }
