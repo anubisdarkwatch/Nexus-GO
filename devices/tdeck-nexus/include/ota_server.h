@@ -8,6 +8,9 @@
 #include <Update.h>
 #include <time.h>
 #include <mbedtls/sha256.h>
+#if !defined(NEXUS_BOARD_P45)
+  #include <esp_wifi.h>
+#endif
 #include "ota_certs.h"
 
 namespace nexus::ota {
@@ -623,6 +626,10 @@ static bool otaCheckQuiet(const char* boardKey, const char* savedSsid, const cha
   if (WiFi.status() != WL_CONNECTED) {
     WiFi.disconnect(true);
     WiFi.mode(WIFI_OFF);
+#if !defined(NEXUS_BOARD_P45)
+    esp_wifi_stop();
+    esp_wifi_deinit();
+#endif
     return false;
   }
 
@@ -662,6 +669,10 @@ static bool otaCheckQuiet(const char* boardKey, const char* savedSsid, const cha
 
   WiFi.disconnect(true);
   WiFi.mode(WIFI_OFF);
+#if !defined(NEXUS_BOARD_P45)
+  esp_wifi_stop();
+  esp_wifi_deinit();
+#endif
   return ok;
 }
 

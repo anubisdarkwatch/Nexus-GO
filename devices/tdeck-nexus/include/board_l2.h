@@ -63,6 +63,15 @@ static void l2PcaWrite(uint8_t bit, bool high) {
   l2PcaWriteReg16(0x02, g_l2PcaOut);
 }
 
+static bool l2ReadWakeBtnPressed() {
+  Wire.beginTransmission(L2_PCA9555_ADDR);
+  Wire.write(uint8_t(0x00)); // Input Port 0
+  if (Wire.endTransmission(false) != 0) return false;
+  if (Wire.requestFrom(uint8_t(L2_PCA9555_ADDR), uint8_t(1)) != 1) return false;
+  uint8_t p0 = Wire.read();
+  return (p0 & (1u << L2_EXP_BTN_WAKE)) == 0; // active-low
+}
+
 static void l2BoardEarlyInit() {
   Wire.begin(L2_I2C_SDA, L2_I2C_SCL, 100000);
   delay(20);

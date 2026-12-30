@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.33
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.34
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.33-aio";
+  static constexpr const char* FW_VER        = "0.8.34-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.33-aio";
+  static constexpr const char* FW_VER        = "0.8.34-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.33-aio";
+  static constexpr const char* FW_VER        = "0.8.34-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.33-comm";
+  static constexpr const char* FW_VER        = "0.8.34-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -493,6 +493,8 @@ static constexpr const char* UPD_CHK_LBL[4] = {"OFF", "BOOT", "6H", "24H"};
 static constexpr uint32_t UPD_CHK_MS[4] = {0, 0, 6u * 3600000u, 24u * 3600000u};
 static char g_availVer[24] = {0};     // latest available GitHub version if newer than FW_VER
 static uint32_t g_lastUpdCheckMs = 0;
+RTC_NOINIT_ATTR static uint32_t g_skipBootUpdMagic;
+static constexpr uint32_t SKIP_BOOT_UPD_MAGIC = 0x55AA8341u;
 static uint32_t g_lastActivityMs = 0;
 static bool g_screenOff = false;
 static bool g_relayEnabled = false;
@@ -2161,7 +2163,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.33", 310, 8);
+  g.drawRightString("V0.8.34", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2282,6 +2284,16 @@ static void showSplash(float t, const char* statusText) {
 }
 
 static void runSplashPhase(uint32_t startMs, uint32_t targetElapsedMs, const char* statusText) {
+  if (!g_hasSprite) {
+    // Never run a 30-FPS direct-TFT fillScreen loop without a sprite buffer (prevents flashing/tearing)
+    float t = float(targetElapsedMs) / 1000.0f;
+    showSplash(t, statusText);
+    while (millis() - startMs < targetElapsedMs) {
+      if (pollKeyboard()) break;
+      delay(28);
+    }
+    return;
+  }
   while (millis() - startMs < targetElapsedMs) {
     float t = float(millis() - startMs) / 1000.0f;
     showSplash(t, statusText);
@@ -5694,18 +5706,35 @@ void setup() {
 
   // Optional quiet GitHub update check BEFORE allocating the 150 KB sprite on ESP32-S3
   // so Wi-Fi + TLS always runs with >250 KB contiguous DRAM and zero heap fragmentation.
-  if (g_wifiSsid[0] && (updDueAtBoot || g_updCheckIdx >= 1)) {
+  bool skipBootUpd = (g_skipBootUpdMagic == SKIP_BOOT_UPD_MAGIC);
+  g_skipBootUpdMagic = 0;
+  bool ranBootUpdCheck = false;
+  if (!skipBootUpd && g_wifiSsid[0] && (updDueAtBoot || g_updCheckIdx >= 1)) {
+    ranBootUpdCheck = true;
+    tft.fillRoundRect(36, 92, 248, 56, 8, C_CARD);
+    tft.drawRoundRect(36, 92, 248, 56, 8, C_CYAN);
+    tft.setFont(&fonts::DejaVu9);
+    tft.setTextColor(C_GOLD);
+    tft.drawCenterString("NEXUS GO  OTA CHECK", 160, 102);
     tft.setFont(&fonts::DejaVu12);
     tft.setTextColor(C_CYAN);
-    tft.drawCenterString("Checking GitHub for updates...", 160, 112);
+    tft.drawCenterString("Checking GitHub for updates...", 160, 120);
     runQuietUpdateCheck();
-    tft.fillScreen(C_BG);
   }
   g_lastUpdCheckMs = millis();
 
   // Full-screen 320x240 zero-flicker sprite buffer
   spr.setColorDepth(16);
   g_hasSprite = (spr.createSprite(320, 240) != nullptr);
+#if !defined(NEXUS_BOARD_P45)
+  if (ranBootUpdCheck && !g_hasSprite) {
+    // If ESP32-S3 lwIP fragmented internal DRAM below 153 KB, do a 1-shot clean warm restart
+    // (preserves .noinit Inbox and skips the update check so the double-buffer sprite succeeds).
+    g_skipBootUpdMagic = SKIP_BOOT_UPD_MAGIC;
+    delay(30);
+    ESP.restart();
+  }
+#endif
 #if defined(NEXUS_BOARD_P45)
   g_p45SideSpr.setColorDepth(16);
   g_hasSideSprite = (g_p45SideSpr.createSprite(P45_SIDE_W, P45_LCD_H) != nullptr);
@@ -5875,6 +5904,23 @@ void loop() {
 
   uint8_t rawKey = pollKeyboardRaw();
   if (rawKey) handleRawKey(rawKey);
+
+#if defined(NEXUS_BOARD_L2)
+  {
+    static bool prevWake = false;
+    static uint32_t lastWakePollMs = 0;
+    uint32_t wnow = millis();
+    if ((wnow - lastWakePollMs) >= 60u) {
+      lastWakePollMs = wnow;
+      bool pressed = l2ReadWakeBtnPressed();
+      if (pressed && !prevWake) {
+        if (g_screenOff) screenWake();
+        else if (g_screen != SCR_OTA && g_screen != SCR_RF) screenSleep();
+      }
+      prevWake = pressed;
+    }
+  }
+#endif
 
   uint32_t now = millis();
   // Expire pending TX delivery confirmations after 6.0s -> NO ECHO (enables [R] RETRY)
