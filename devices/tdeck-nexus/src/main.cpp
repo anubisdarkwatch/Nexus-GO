@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.32
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.33
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.32-aio";
+  static constexpr const char* FW_VER        = "0.8.33-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.32-aio";
+  static constexpr const char* FW_VER        = "0.8.33-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.32-aio";
+  static constexpr const char* FW_VER        = "0.8.33-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.32-comm";
+  static constexpr const char* FW_VER        = "0.8.33-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -517,6 +517,7 @@ static int g_msgLines = 0;     // total wrapped lines (computed while drawing)
 static constexpr int MSG_VIS_LINES = 5;
 static int g_logScroll = 0;
 static int g_setRow = 0;
+static uint8_t g_setPage = 0;  // 0 = Mesh & Radio, 1 = Device & Display
 static bool g_dirty = true;
 static uint32_t g_lastUiMs = 0;
 static uint8_t g_pulseStep = 0;
@@ -2160,7 +2161,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.32", 310, 8);
+  g.drawRightString("V0.8.33", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3034,7 +3035,7 @@ static void drawSettings(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  g.drawString("SETTINGS", 8, 65);
+  g.drawString(g_setPage == 0 ? "SET 1/2" : "SET 2/2", 8, 65);
 
   // Tappable [F] RF SUITE pill in header
   g.fillRoundRect(68, 63, 60, 12, 3, C_MC_DK);
@@ -3065,29 +3066,68 @@ static void drawSettings(GFX& g) {
     g.drawCenterString("[O] WI-FI OTA", 266, 65);
   }
 
-  char v0[32], v1[32], v2[36], v3[24], v4[24], v5[40];
-  snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
-  if (g_mtCh[g_mtChIdx].pskId == 0)
-    snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
-  else
-    snprintf(v1, sizeof(v1), "CH%u %s (K%u) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name, unsigned(g_mtCh[g_mtChIdx].pskId));
-  snprintf(v2, sizeof(v2), "CH%u %s (%uB) >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
-  snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
-  snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
-  snprintf(v5, sizeof(v5), "%ddB B%u Scr:%s Upd:%s",
-           int(g_txPower), unsigned(g_brightIdx + 1),
-           SCR_TIMEOUT_LBL[g_scrTimeoutIdx & 3], UPD_CHK_LBL[g_updCheckIdx & 3]);
+  char v0[32], v1[32], v2[36], v3[28], v4[28], v5[36];
+  const char* labels[6];
+  uint16_t vCols[6];
 
-  const char* labels[6] = {
-    "[N] Device Name",
-    "[K] MT Channel",
-    "[J] MC Channel",
-    "[D] Radio Mode",
-    "[B] Auto-Relay",
-    "[P/T/U] Pwr/Brt/Scr/Upd"
-  };
+  if (g_setPage == 0) {
+    snprintf(v0, sizeof(v0), "%s  EDIT >", g_callsign);
+    if (g_mtCh[g_mtChIdx].pskId == 0)
+      snprintf(v1, sizeof(v1), "CH%u %s (HEX) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name);
+    else
+      snprintf(v1, sizeof(v1), "CH%u %s (K%u) >", unsigned(g_mtChIdx), g_mtCh[g_mtChIdx].name, unsigned(g_mtCh[g_mtChIdx].pskId));
+    snprintf(v2, sizeof(v2), "CH%u %s (%uB) >", unsigned(g_mcChIdx), g_mcCh[g_mcChIdx].name, unsigned(g_mcPathBytes));
+    snprintf(v3, sizeof(v3), "%s >", g_mode == MODE_EDF_CAD ? "EDF CAD" : (g_mode == MODE_MT_FIXED ? "MT Fixed" : "MC Fixed"));
+    snprintf(v4, sizeof(v4), "%s >", g_relayEnabled ? "LIVE (MT<->MC)" : "PAUSED");
+    snprintf(v5, sizeof(v5), "%ddB | %s | %s >",
+             int(g_txPower), SCR_TIMEOUT_LBL[g_scrTimeoutIdx & 3], UPD_CHK_LBL[g_updCheckIdx & 3]);
+
+    labels[0] = "[N] Device Name";
+    labels[1] = "[K] MT Channel";
+    labels[2] = "[J] MC Channel";
+    labels[3] = "[D] Radio Mode";
+    labels[4] = "[B] Auto-Relay";
+    labels[5] = "Device & Display";
+
+    vCols[0] = C_GOLD;
+    vCols[1] = C_MT;
+    vCols[2] = C_CYAN;
+    vCols[3] = C_TEXT;
+    vCols[4] = g_relayEnabled ? C_MT : C_RED_HI;
+    vCols[5] = C_CYAN;
+  } else {
+    static constexpr uint8_t BRT_PCT[4] = {25, 50, 75, 100};
+    static constexpr const char* SCR_LONG[4] = {"Always On", "30 sec", "60 sec", "90 sec"};
+    static constexpr const char* UPD_LONG[4] = {"Off", "On Boot", "Every 6h", "Every 24h"};
+    snprintf(v0, sizeof(v0), "%d dBm >", int(g_txPower));
+    snprintf(v1, sizeof(v1), "%u%% (Level %u) >", unsigned(BRT_PCT[g_brightIdx & 3]), unsigned((g_brightIdx & 3) + 1));
+    snprintf(v2, sizeof(v2), "%s >", SCR_LONG[g_scrTimeoutIdx & 3]);
+    snprintf(v3, sizeof(v3), "%s >", UPD_LONG[g_updCheckIdx & 3]);
+    if (updReady) {
+      char shortV[12];
+      shortVersionDigits(g_availVer, shortV, sizeof(shortV));
+      snprintf(v4, sizeof(v4), "UPD v%.6s >", shortV);
+    } else {
+      snprintf(v4, sizeof(v4), "OPEN >");
+    }
+    snprintf(v5, sizeof(v5), "PAGE 2/2");
+
+    labels[0] = "[P] TX Power";
+    labels[1] = "[1-4] Brightness";
+    labels[2] = "[T] Screen Timeout";
+    labels[3] = "[U] Auto-Update";
+    labels[4] = "[O] Wi-Fi / Cloud OTA";
+    labels[5] = "< Back to Mesh Settings";
+
+    vCols[0] = C_GOLD;
+    vCols[1] = C_CYAN;
+    vCols[2] = (g_scrTimeoutIdx == 0) ? C_SOFT : C_MT;
+    vCols[3] = (g_updCheckIdx == 0) ? C_SOFT : C_MT;
+    vCols[4] = updReady ? C_GOLD : C_TEXT;
+    vCols[5] = C_GOLD;
+  }
+
   const char* vals[6] = { v0, v1, v2, v3, v4, v5 };
-  uint16_t vCols[6] = { C_GOLD, C_MT, C_CYAN, C_TEXT, g_relayEnabled ? C_MT : C_RED_HI, C_SOFT };
 
   for (int i = 0; i < 6; ++i) {
     int y = 76 + i * 22;
@@ -4319,47 +4359,73 @@ static void activateRegionRow(int row, int dir = 1) {
 }
 
 static void activateSettingRow(int row, int touchX = -1) {
+  (void)touchX;
   g_setRow = constrain(row, 0, 5);
-  switch (g_setRow) {
-    case 0:
-      openEditor(EDIT_CALLSIGN);
-      break;
-    case 1:
-      openChannels(0);
-      break;
-    case 2:
-      openChannels(1);
-      break;
-    case 3:
-      g_mode = RxMode((int(g_mode) + 1) % 3);
-      prefs.putUChar("mode", uint8_t(g_mode));
-      enterListenMode();
-      showToast(g_mode == MODE_EDF_CAD ? "Mode: EDF CAD (MT + MC)"
-              : (g_mode == MODE_MT_FIXED ? "Mode: MT LongFast Fixed" : "Mode: MC US Fixed"));
-      break;
-    case 4:
-      g_relayEnabled = !g_relayEnabled;
-      showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
-      break;
-    case 5:
-      if (touchX >= 258) {
-        cycleUpdCheck();
-      } else if (touchX >= 208) {
-        cycleScreenTimeout();
-      } else if (touchX >= 170) {
-        g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
-        prefs.putUChar("bright", g_brightIdx);
-        applyBrightness();
+  if (g_setPage == 0) {
+    switch (g_setRow) {
+      case 0:
+        openEditor(EDIT_CALLSIGN);
+        break;
+      case 1:
+        openChannels(0);
+        break;
+      case 2:
+        openChannels(1);
+        break;
+      case 3:
+        g_mode = RxMode((int(g_mode) + 1) % 3);
+        prefs.putUChar("mode", uint8_t(g_mode));
+        enterListenMode();
+        showToast(g_mode == MODE_EDF_CAD ? "Mode: EDF CAD (MT + MC)"
+                : (g_mode == MODE_MT_FIXED ? "Mode: MT LongFast Fixed" : "Mode: MC US Fixed"));
+        break;
+      case 4:
+        g_relayEnabled = !g_relayEnabled;
+        showToast(g_relayEnabled ? "Auto-Relay LIVE (MT <-> MC)" : "Auto-Relay PAUSED");
+        break;
+      case 5:
+        g_setPage = 1;
+        g_setRow = 0;
         g_dirty = true;
-      } else {
+        break;
+    }
+  } else {
+    switch (g_setRow) {
+      case 0: {
         g_txPower = (g_txPower == 10) ? 17 : ((g_txPower == 17) ? 22 : 10);
         if (g_txPower > REGIONS[g_regionIdx].maxTxDbm) g_txPower = REGIONS[g_regionIdx].maxTxDbm;
         prefs.putChar("txpwr", g_txPower);
         g_tunedProfile = -1;
         enterListenMode();
         showToast(g_txPower == 22 ? "TX Power: 22 dBm" : (g_txPower == 17 ? "TX Power: 17 dBm" : "TX Power: 10 dBm"));
+        break;
       }
-      break;
+      case 1: {
+        static constexpr uint8_t BRT_PCT[4] = {25, 50, 75, 100};
+        g_brightIdx = uint8_t((g_brightIdx + 1) & 3);
+        prefs.putUChar("bright", g_brightIdx);
+        applyBrightness();
+        char bmsg[28];
+        snprintf(bmsg, sizeof(bmsg), "Brightness: %u%% (Level %u)",
+                 unsigned(BRT_PCT[g_brightIdx & 3]), unsigned((g_brightIdx & 3) + 1));
+        showToast(bmsg);
+        break;
+      }
+      case 2:
+        cycleScreenTimeout();
+        break;
+      case 3:
+        cycleUpdCheck();
+        break;
+      case 4:
+        enterOtaMode();
+        break;
+      case 5:
+        g_setPage = 0;
+        g_setRow = 5;
+        g_dirty = true;
+        break;
+    }
   }
 }
 
@@ -4465,6 +4531,10 @@ static void handleTouchAt(int x, int y) {
       if (g_screen == SCR_INBOX) setInboxFilter(InboxFilter((int(g_inboxFilter) + 1) % 3), true);
       else if (g_screen == SCR_MSG) { g_screen = SCR_INBOX; g_dirty = true; }
       else openInbox(INBOX_ALL, false);
+    } else if (tab == 4) {
+      if (g_screen == SCR_SETTINGS) { g_setPage ^= 1u; g_setRow = 0; }
+      else { g_screen = SCR_SETTINGS; g_setPage = 0; g_setRow = 0; }
+      g_dirty = true;
     } else {
       g_screen = Screen(tab);
       g_dirty = true;
@@ -4586,6 +4656,12 @@ static void handleTouchAt(int x, int y) {
     return;
   }
   if (g_screen == SCR_SETTINGS) {
+    if (y >= 60 && y <= 76 && x < 66) {
+      g_setPage ^= 1u;
+      g_setRow = 0;
+      g_dirty = true;
+      return;
+    }
     if (y >= 60 && y <= 76 && x >= 66 && x < 130) {
       openRfSuite(rf::RF_TAB_SUBGHZ);
       return;
@@ -5026,6 +5102,9 @@ static void handleKey(char c) {
     if (c == '\r' || c == '\n') { selectChannelSlot(g_chEditNet, g_chEditSlot); return; }
   }
 
+  if (g_screen == SCR_SETTINGS && g_setPage == 1 && (c == 0x1B || c == '\b')) {
+    g_setPage = 0; g_setRow = 5; g_dirty = true; return;
+  }
   switch (lc) {
     case 'h': g_screen = SCR_HOME; g_dirty = true; break;
     case 'w': openCompose(false); break;
@@ -5040,7 +5119,11 @@ static void handleKey(char c) {
       else openInbox(INBOX_ALL, false);
       break;
     case 'l': g_screen = SCR_LOG;   g_logScroll = 0;   g_dirty = true; break;
-    case 's': g_screen = SCR_SETTINGS; g_dirty = true; break;
+    case 's':
+      if (g_screen == SCR_SETTINGS) { g_setPage ^= 1u; g_setRow = 0; }
+      else { g_screen = SCR_SETTINGS; g_setPage = 0; g_setRow = 0; }
+      g_dirty = true;
+      break;
     case 'n': openEditor(EDIT_CALLSIGN); break;
     case 'k': openChannels(0); break;
     case 'j': openChannels(1); break;
@@ -5242,11 +5325,15 @@ static void handleNavEvent(uint8_t ev) {
   } else if (ev == 6) {
     g_screen = SCR_HOME; g_dirty = true;
   } else if (ev == 7) {
-    g_screen = (g_screen == SCR_CUSTOM_RF) ? SCR_REGION
-             : (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
-             : (g_screen == SCR_COMPOSE) ? cancelEditorScreen()
-             : SCR_HOME;
-    g_dirty = true;
+    if (g_screen == SCR_SETTINGS && g_setPage == 1) {
+      g_setPage = 0; g_setRow = 5; g_dirty = true;
+    } else {
+      g_screen = (g_screen == SCR_CUSTOM_RF) ? SCR_REGION
+               : (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
+               : (g_screen == SCR_COMPOSE) ? cancelEditorScreen()
+               : SCR_HOME;
+      g_dirty = true;
+    }
   }
 }
 
