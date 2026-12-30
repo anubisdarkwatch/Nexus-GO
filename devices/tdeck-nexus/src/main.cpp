@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.34
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.35
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.34-aio";
+  static constexpr const char* FW_VER        = "0.8.35-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.34-aio";
+  static constexpr const char* FW_VER        = "0.8.35-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.34-aio";
+  static constexpr const char* FW_VER        = "0.8.35-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.34-comm";
+  static constexpr const char* FW_VER        = "0.8.35-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -2163,7 +2163,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.34", 310, 8);
+  g.drawRightString("V0.8.35", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2736,6 +2736,27 @@ static void drawCompose(GFX& g) {
 }
 
 template <typename GFX>
+static void drawTruncatedText(GFX& g, const char* text, int x, int y, int maxPx) {
+  if (!text || !*text || maxPx <= 0) return;
+  if (g.textWidth(text) <= maxPx) {
+    g.drawString(text, x, y);
+    return;
+  }
+  char buf[72];
+  size_t n = strlen(text);
+  if (n >= sizeof(buf) - 4) n = sizeof(buf) - 4;
+  memcpy(buf, text, n);
+  buf[n] = '\0';
+  while (n > 0) {
+    buf[n] = '.'; buf[n + 1] = '.'; buf[n + 2] = '.'; buf[n + 3] = '\0';
+    if (g.textWidth(buf) <= maxPx) break;
+    --n;
+  }
+  if (n == 0) { buf[0] = '.'; buf[1] = '.'; buf[2] = '.'; buf[3] = '\0'; }
+  g.drawString(buf, x, y);
+}
+
+template <typename GFX>
 static void drawInbox(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
@@ -2834,26 +2855,26 @@ static void drawInbox(GFX& g) {
     bool canRetry = e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK);
     if (e.isTx) {
       if (e.status == DLV_WAIT) {
-        snprintf(meta, sizeof(meta), "%s:%s TX · WAIT...", PROFILES[e.net].shortLabel, ch);
+        snprintf(meta, sizeof(meta), "%s:%s TX | WAIT...", PROFILES[e.net].shortLabel, ch);
       } else if (e.status == DLV_ACKED) {
-        snprintf(meta, sizeof(meta), "%s:%s TX · ACKED (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.rssi);
+        snprintf(meta, sizeof(meta), "%s:%s TX | ACKED (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.rssi);
       } else if (e.status == DLV_ECHO) {
         if (e.net == 1) {
-          snprintf(meta, sizeof(meta), "%s:%s TX · HEARD x%u (%uh %.0fdBm)",
+          snprintf(meta, sizeof(meta), "%s:%s TX | HEARD x%u (%uh %.0fdBm)",
                    PROFILES[e.net].shortLabel, ch, unsigned(e.repeats), unsigned(e.lastHops), e.rssi);
         } else {
-          snprintf(meta, sizeof(meta), "%s:%s TX · ECHO x%u (%.0fdBm)",
+          snprintf(meta, sizeof(meta), "%s:%s TX | ECHO x%u (%.0fdBm)",
                    PROFILES[e.net].shortLabel, ch, unsigned(e.repeats), e.rssi);
         }
       } else if (e.status == DLV_NAK) {
-        snprintf(meta, sizeof(meta), "%s:%s TX · NAK ERR %ld", PROFILES[e.net].shortLabel, ch, (long)e.nakErr);
+        snprintf(meta, sizeof(meta), "%s:%s TX | NAK ERR %ld", PROFILES[e.net].shortLabel, ch, (long)e.nakErr);
       } else {
-        snprintf(meta, sizeof(meta), "%s:%s TX · NO ECHO", PROFILES[e.net].shortLabel, ch);
+        snprintf(meta, sizeof(meta), "%s:%s TX | NO ECHO", PROFILES[e.net].shortLabel, ch);
       }
     } else {
-      snprintf(meta, sizeof(meta), "%s:%s · %s (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
+      snprintf(meta, sizeof(meta), "%s:%s | %s (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
     }
-    g.drawString(meta, 12, y + 3);
+    drawTruncatedText(g, meta, 12, y + 3, canRetry ? 240 : 296);
 
     if (canRetry) {
       g.fillRoundRect(256, y + 3, 52, 13, 3, C_RED_DK);
@@ -2862,12 +2883,9 @@ static void drawInbox(GFX& g) {
       g.drawCenterString("RETRY", 282, y + 5);
     }
 
-    char snippet[44];
-    strncpy(snippet, e.text, 42);
-    snippet[42] = '\0';
     g.setFont(&fonts::DejaVu12);
     g.setTextColor(C_TEXT);
-    g.drawString(snippet, 12, y + 15);
+    drawTruncatedText(g, e.text, 12, y + 15, 296);
   }
   drawToast(g);
 }
