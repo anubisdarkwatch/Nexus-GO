@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.36
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.37
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.36-aio";
+  static constexpr const char* FW_VER        = "0.8.37-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.36-aio";
+  static constexpr const char* FW_VER        = "0.8.37-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.36-aio";
+  static constexpr const char* FW_VER        = "0.8.37-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.36-comm";
+  static constexpr const char* FW_VER        = "0.8.37-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -390,6 +390,8 @@ struct InboxEntry {
   uint8_t lastHops;
   uint8_t chSlot;
   uint8_t rxPreset; // MT preset index message arrived on (e.g. LongTurbo 8 vs LongFast 0)
+  uint8_t rxHops;   // hops taken by received packet (0 = Direct)
+  uint32_t senderNodeId; // Meshtastic 32-bit node ID of sender (for 1-tap Traceroute)
   uint32_t pktId;
   uint32_t txTs;
   uint32_t txMs;
@@ -399,6 +401,7 @@ struct InboxEntry {
   float snr;
   char chName[16];
   char sender[28];
+  char routeInfo[24]; // e.g. "Direct" or "via 0x7E" or "EE->4A"
   char text[164];
   bool prior; // restored from before a reboot
 };
@@ -499,6 +502,9 @@ static uint32_t g_lastActivityMs = 0;
 static bool g_screenOff = false;
 static bool g_relayEnabled = false;
 static uint32_t g_lastRelayMs = 0;
+static uint32_t g_lastTraceId = 0;
+static uint32_t g_lastTraceMs = 0;
+static uint32_t g_lastRxActivityMs = 0;
 static bool g_jsonSerial = true;
 
 // Compose & Editor State
@@ -794,7 +800,8 @@ static void pushLog(uint8_t net, bool isTx, bool isDup, const char* type, uint16
 
 static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint8_t chSlot,
                      const char* chName, const char* sender, const char* text, float rssi, float snr,
-                     uint8_t rxPreset = 0xFF) {
+                     uint8_t rxPreset = 0xFF, uint8_t rxHops = 0, uint32_t senderNodeId = 0,
+                     const char* routeInfo = nullptr) {
   int idx = g_inboxHead;
   InboxEntry& e = g_inbox[idx];
   e.net = net;
@@ -804,6 +811,8 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.lastHops = 0;
   e.chSlot = chSlot;
   e.rxPreset = (rxPreset == 0xFF) ? g_mtPresetIdx : rxPreset;
+  e.rxHops = rxHops;
+  e.senderNodeId = senderNodeId;
   e.pktId = pktId;
   e.txTs = txTs;
   e.txMs = millis();
@@ -815,6 +824,8 @@ static int pushInbox(uint8_t net, bool isTx, uint32_t pktId, uint32_t txTs, uint
   e.chName[sizeof(e.chName) - 1] = '\0';
   strncpy(e.sender, sender ? sender : "", sizeof(e.sender) - 1);
   e.sender[sizeof(e.sender) - 1] = '\0';
+  strncpy(e.routeInfo, routeInfo ? routeInfo : "", sizeof(e.routeInfo) - 1);
+  e.routeInfo[sizeof(e.routeInfo) - 1] = '\0';
   strncpy(e.text, text ? text : "", sizeof(e.text) - 1);
   e.text[sizeof(e.text) - 1] = '\0';
   e.prior = false;
@@ -1790,6 +1801,7 @@ static void handleReceivedPacket(uint8_t prof) {
   float rssi = radio.getRSSI();
   float snr  = radio.getSNR();
   uint32_t nowMs = millis();
+  g_lastRxActivityMs = nowMs;
 
   const uint8_t net = (prof == 1) ? 1 : 0;
   const uint8_t rxMtPreset = (prof == 2) ? g_mt2PresetIdx : g_mtPresetIdx;
@@ -1906,7 +1918,7 @@ static void handleReceivedPacket(uint8_t prof) {
       bool dup = isEcho || seenBefore(0, mt.pktId, nowMs);
       const char* kind = mt.decrypted
         ? (mt.portnum == 1 ? (prof == 2 ? "TXT28" : "TEXT")
-                           : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : "DATA"))))
+                           : (mt.portnum == 3 ? "POS" : (mt.portnum == 4 ? "NODE" : (mt.portnum == 5 ? "ACK" : (mt.portnum == 70 ? "TRACE" : "DATA")))))
         : "ENC";
       pushLog(0, false, dup, isEcho ? "ECHO" : kind, uint16_t(len), rssi, snr);
 
@@ -1917,16 +1929,64 @@ static void handleReceivedPacket(uint8_t prof) {
 #if defined(NEXUS_BOARD_M9)
         if (reps == 1) { m9Beep(1318, 30); delay(15); m9Beep(1760, 40); }
 #endif
+      } else if (mt.decrypted && mt.portnum == 70 && !dup &&
+                 (mt.dest == g_nodeId || (g_lastTraceId && mt.requestId == g_lastTraceId))) {
+        char sender[28];
+        g_nodeDb.formatMtSender(mt.src, sender, sizeof(sender));
+        char traceTxt[160];
+        size_t pos = 0;
+        pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, "[TRACE] %s: ", sender);
+        if (mt.traceFwdCount == 0 && mt.hops == 0) {
+          pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, "Direct (0h) SNR %+.1fdB", snr);
+        } else {
+          pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, "%uh ", unsigned(mt.hops));
+          for (uint8_t i = 0; i < mt.traceFwdCount && pos + 14 < sizeof(traceTxt); ++i) {
+            pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, "%s!%04lx",
+                            i ? "->" : "via ", (unsigned long)(mt.traceFwd[i] & 0xFFFFu));
+          }
+          if (mt.traceBackCount > 0 && pos + 16 < sizeof(traceTxt)) {
+            pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, " | ret:");
+            for (uint8_t i = 0; i < mt.traceBackCount && pos + 10 < sizeof(traceTxt); ++i) {
+              pos += snprintf(traceTxt + pos, sizeof(traceTxt) - pos, "%s!%04lx",
+                              i ? "->" : " ", (unsigned long)(mt.traceBack[i] & 0xFFFFu));
+            }
+          }
+        }
+        if (g_lastTraceId && mt.requestId == g_lastTraceId) {
+          uint32_t rtt = nowMs - g_lastTraceMs;
+          if (pos + 16 < sizeof(traceTxt)) snprintf(traceTxt + pos, sizeof(traceTxt) - pos, " (RTT %lums)", (unsigned long)rtt);
+          g_lastTraceId = 0;
+          if (g_ackWaitNet == 0) { g_ackWaitNet = -1; enterListenMode(); }
+        }
+        char rInfo[24];
+        if (mt.hops == 0) snprintf(rInfo, sizeof(rInfo), "Direct");
+        else if (mt.relayNode) snprintf(rInfo, sizeof(rInfo), "via 0x%02X", unsigned(mt.relayNode));
+        else snprintf(rInfo, sizeof(rInfo), "%u hops", unsigned(mt.hops));
+        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, traceTxt, rssi, snr, rxMtPreset, mt.hops, mt.src, rInfo);
+        showToast("Traceroute reply received!");
+#if defined(NEXUS_BOARD_M9)
+        m9Beep(1568, 35); delay(15); m9Beep(2093, 45);
+#endif
       } else if (mt.decrypted && mt.portnum == 1 && mt.text[0] && !dup) {
         char sender[28];
         g_nodeDb.formatMtSender(mt.src, sender, sizeof(sender));
-        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr, rxMtPreset);
-        // Strict channel & DM isolation: ONLY relay broadcasts from the active MT channel
+        char rInfo[24];
+        if (mt.hops == 0) snprintf(rInfo, sizeof(rInfo), "Direct");
+        else if (mt.relayNode) snprintf(rInfo, sizeof(rInfo), "via 0x%02X", unsigned(mt.relayNode));
+        else snprintf(rInfo, sizeof(rInfo), "%u hops", unsigned(mt.hops));
+        pushInbox(0, false, mt.pktId, 0, matchedSlot, matchedCh, sender, mt.text, rssi, snr, rxMtPreset, mt.hops, mt.src, rInfo);
+        // Strict channel & DM isolation + loop-prefix guard + SNR-weighted backoff
+        bool isLoopSafe = (strstr(mt.text, "[NEXUS ") == nullptr &&
+                           strstr(mt.text, "[SKY]") == nullptr &&
+                           strstr(mt.text, "[CAM-") == nullptr &&
+                           strstr(mt.text, "[TRACE]") == nullptr);
         if (g_relayEnabled && mt.isBroadcast && matchedSlot == g_mtChIdx &&
-            strstr(mt.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
+            isLoopSafe && (nowMs - g_lastRelayMs) >= 5000u) {
+          uint32_t snrJitter = uint32_t(constrain(int(180 + int(snr * 12.0f)), 100, 360));
+          delay(snrJitter);
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MT] %s: %s", sender, mt.text);
-          g_lastRelayMs = nowMs;
+          g_lastRelayMs = millis();
           transmitOn(1, fwd, 1800);
         }
       }
@@ -1989,13 +2049,30 @@ static void handleReceivedPacket(uint8_t prof) {
 #endif
       } else if (mc.decrypted && mc.text[0] && !dup && strcmp(mc.sender, g_callsign) != 0) {
         const char* who = mc.sender[0] ? mc.sender : "MeshCore";
-        pushInbox(1, false, 0, mc.timestamp, matchedSlot, matchedCh, who, mc.text, rssi, snr);
-        // Strict channel isolation: ONLY relay GRP_TXT from the active MC channel
+        char rInfo[24];
+        if (mc.hops == 0) {
+          snprintf(rInfo, sizeof(rInfo), "Direct");
+        } else if (mc.hopPathCount > 0) {
+          size_t rp = 0;
+          for (uint8_t h = 0; h < mc.hopPathCount && rp + 5 < sizeof(rInfo); ++h) {
+            rp += snprintf(rInfo + rp, sizeof(rInfo) - rp, "%s%02X", h ? "->" : "", unsigned(mc.hopPath[h]));
+          }
+        } else {
+          snprintf(rInfo, sizeof(rInfo), "%u hops", unsigned(mc.hops));
+        }
+        pushInbox(1, false, 0, mc.timestamp, matchedSlot, matchedCh, who, mc.text, rssi, snr, 0xFF, mc.hops, 0, rInfo);
+        // Strict channel isolation + loop-prefix guard + SNR-weighted backoff
+        bool isLoopSafe = (strstr(mc.text, "[NEXUS ") == nullptr &&
+                           strstr(mc.text, "[SKY]") == nullptr &&
+                           strstr(mc.text, "[CAM-") == nullptr &&
+                           strstr(mc.text, "[TRACE]") == nullptr);
         if (g_relayEnabled && mc.payloadType == 5 && matchedSlot == g_mcChIdx &&
-            strstr(mc.text, "[NEXUS ") == nullptr && (nowMs - g_lastRelayMs) >= 5000u) {
+            isLoopSafe && (nowMs - g_lastRelayMs) >= 5000u) {
+          uint32_t snrJitter = uint32_t(constrain(int(180 + int(snr * 12.0f)), 100, 360));
+          delay(snrJitter);
           char fwd[124];
           snprintf(fwd, sizeof(fwd), "[NEXUS MC] %s: %s", who, mc.text);
-          g_lastRelayMs = nowMs;
+          g_lastRelayMs = millis();
           transmitOn(0, fwd, 1800);
         }
       }
@@ -2010,6 +2087,21 @@ static void handleReceivedPacket(uint8_t prof) {
 static void serviceRadio() {
   if (!g_radioReady) return;
   uint32_t nowUs = micros();
+
+#if !defined(NEXUS_BOARD_M9)
+  // SX1262 Periodic AGC / RX Watchdog (adapted from marcho78/offgrid-os):
+  // If idle in listen mode with zero RX activity for 90s, refresh standby + RX patches to prevent AGC wedge.
+  uint32_t nowMs = millis();
+  if (g_lastRxActivityMs == 0) g_lastRxActivityMs = nowMs;
+  if (g_ackWaitNet < 0 && !g_dio1Irq && g_edf.state() != EdfState::Lock &&
+      (nowMs - g_lastRxActivityMs) >= 90000u) {
+    g_lastRxActivityMs = nowMs;
+    radio.standby();
+    applyRadioRxPatches();
+    g_tunedProfile = -1;
+    enterListenMode();
+  }
+#endif
 
   // Post-TX confirmation listen window: hold single radio on TX net to catch immediate ACKs/echoes
   if (g_ackWaitNet >= 0) {
@@ -2181,7 +2273,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.36", 310, 8);
+  g.drawRightString("V0.8.37", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2890,7 +2982,8 @@ static void drawInbox(GFX& g) {
         snprintf(meta, sizeof(meta), "%s:%s TX | NO ECHO", PROFILES[e.net].shortLabel, ch);
       }
     } else {
-      snprintf(meta, sizeof(meta), "%s:%s | %s (%.0fdBm)", PROFILES[e.net].shortLabel, ch, e.sender, e.rssi);
+      snprintf(meta, sizeof(meta), "%s:%s | %s (%.0fdBm %uh)",
+               PROFILES[e.net].shortLabel, ch, e.sender, e.rssi, unsigned(e.rxHops));
     }
     drawTruncatedText(g, meta, 12, y + 3, canRetry ? 240 : 296);
 
@@ -2954,12 +3047,18 @@ static void drawMessage(GFX& g) {
   uint16_t netCol = e.net == 0 ? C_MT : C_MC;
   const char* ch = e.chName[0] ? e.chName : (e.net == 0 ? "LongFast" : "Public");
 
-  // Line 1: network : channel · direction           age
+  // Line 1: network : channel | hop/route           age
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(netCol);
-  char hdr[64];
-  snprintf(hdr, sizeof(hdr), "%s : %.16s  ·  %s", e.net == 0 ? "MESHTASTIC" : "MESHCORE", ch, e.isTx ? "SENT" : "RECEIVED");
-  g.drawString(hdr, 8, 66);
+  char hdr[72];
+  if (e.isTx) {
+    snprintf(hdr, sizeof(hdr), "%s : %.14s | SENT", e.net == 0 ? "MT" : "MC", ch);
+  } else if (e.routeInfo[0] && e.rxHops > 0) {
+    snprintf(hdr, sizeof(hdr), "%s:%.12s | %uh %s", e.net == 0 ? "MT" : "MC", ch, unsigned(e.rxHops), e.routeInfo);
+  } else {
+    snprintf(hdr, sizeof(hdr), "%s:%.12s | Direct (0h)", e.net == 0 ? "MT" : "MC", ch);
+  }
+  drawTruncatedText(g, hdr, 8, 66, 240);
   uint32_t age = millis() / 1000u - e.upSec;
   char ageS[16];
   if (e.prior) snprintf(ageS, sizeof(ageS), "before reboot");
@@ -3007,27 +3106,47 @@ static void drawMessage(GFX& g) {
     g.fillRect(313, barY, 3, barH, C_RED_HI);
   }
 
-  // Buttons: [< BACK] [W REPLY] [R RETRY]
+  // Buttons: [< BACK] [W REPLY] ([T TRACE] for MT RX) [F TRACK / R RETRY]
   bool canRetry = e.isTx && (e.status == DLV_TIMEOUT || e.status == DLV_NAK);
+  bool canTrace = (!e.isTx && e.net == 0 && e.senderNodeId != 0 && e.senderNodeId != g_nodeId);
   g.setFont(&fonts::DejaVu9);
-  g.fillRoundRect(8, 189, 96, 22, 4, C_CARD2);
-  g.drawRoundRect(8, 189, 96, 22, 4, C_LINE);
-  g.setTextColor(C_SOFT);
-  g.drawCenterString("< BACK", 56, 196);
-  g.fillRoundRect(112, 189, 96, 22, 4, C_CARD2);
-  g.drawRoundRect(112, 189, 96, 22, 4, netCol);
-  g.setTextColor(netCol);
-  g.drawCenterString("W REPLY", 160, 196);
-  if (canRetry) {
-    g.fillRoundRect(216, 189, 96, 22, 4, C_RED_DK);
-    g.drawRoundRect(216, 189, 96, 22, 4, C_RED);
-    g.setTextColor(C_TEXT);
-    g.drawCenterString("R RETRY", 264, 196);
-  } else if (!e.isTx) {
-    g.fillRoundRect(216, 189, 96, 22, 4, C_MC_DK);
-    g.drawRoundRect(216, 189, 96, 22, 4, C_GOLD);
-    g.setTextColor(C_GOLD);
-    g.drawCenterString("F TRACK", 264, 196);
+  if (canTrace) {
+    // 4 compact buttons: [< BACK] [W REPLY] [T TRACE] [F TRACK]
+    g.fillRoundRect(8,   189, 72, 22, 4, C_CARD2);
+    g.drawRoundRect(8,   189, 72, 22, 4, C_LINE);
+    g.setTextColor(C_SOFT);  g.drawCenterString("< BACK",  44, 196);
+
+    g.fillRoundRect(85,  189, 72, 22, 4, C_CARD2);
+    g.drawRoundRect(85,  189, 72, 22, 4, netCol);
+    g.setTextColor(netCol);  g.drawCenterString("W REPLY", 121, 196);
+
+    g.fillRoundRect(162, 189, 72, 22, 4, C_MC_DK);
+    g.drawRoundRect(162, 189, 72, 22, 4, C_CYAN);
+    g.setTextColor(C_CYAN);  g.drawCenterString("T TRACE", 198, 196);
+
+    g.fillRoundRect(239, 189, 73, 22, 4, C_MC_DK);
+    g.drawRoundRect(239, 189, 73, 22, 4, C_GOLD);
+    g.setTextColor(C_GOLD);  g.drawCenterString("F TRACK", 275, 196);
+  } else {
+    g.fillRoundRect(8, 189, 96, 22, 4, C_CARD2);
+    g.drawRoundRect(8, 189, 96, 22, 4, C_LINE);
+    g.setTextColor(C_SOFT);
+    g.drawCenterString("< BACK", 56, 196);
+    g.fillRoundRect(112, 189, 96, 22, 4, C_CARD2);
+    g.drawRoundRect(112, 189, 96, 22, 4, netCol);
+    g.setTextColor(netCol);
+    g.drawCenterString("W REPLY", 160, 196);
+    if (canRetry) {
+      g.fillRoundRect(216, 189, 96, 22, 4, C_RED_DK);
+      g.drawRoundRect(216, 189, 96, 22, 4, C_RED);
+      g.setTextColor(C_TEXT);
+      g.drawCenterString("R RETRY", 264, 196);
+    } else if (!e.isTx) {
+      g.fillRoundRect(216, 189, 96, 22, 4, C_MC_DK);
+      g.drawRoundRect(216, 189, 96, 22, 4, C_GOLD);
+      g.setTextColor(C_GOLD);
+      g.drawCenterString("F TRACK", 264, 196);
+    }
   }
   drawToast(g);
 }
@@ -4562,6 +4681,49 @@ static void retryOpenMessage() {
   }
 }
 
+static void sendMtTracerouteFromMsg() {
+  if (!g_radioReady || g_msgIdx < 0 || g_msgIdx >= MAX_INBOX) return;
+  const InboxEntry& e = g_inbox[g_msgIdx];
+  if (e.isTx || e.net != 0 || e.senderNodeId == 0 || e.senderNodeId == g_nodeId) {
+    showToast("Traceroute requires a Meshtastic sender");
+    return;
+  }
+  uint8_t slot = e.chSlot % MAX_CH;
+  uint8_t psk[32];
+  uint8_t pskLen = mtSlotPsk(slot, psk);
+  uint32_t pid = nextMtPacketId();
+  uint8_t frame[96];
+  size_t flen = mtEncodeTraceroute(frame, sizeof(frame), g_nodeId, e.senderNodeId, pid,
+                                   psk, g_mtCh[slot].name, 5, pskLen, false);
+  if (!flen) return;
+  uint8_t txProf = 0;
+  if (!g_customRf[0].enabled && e.rxPreset < MT_PRESET_COUNT && e.rxPreset != g_mtPresetIdx) {
+    g_mtPresetIdx = e.rxPreset;
+    g_mtCustomSlot = 0;
+    rebuildRadioProfiles(true);
+  }
+  if (!tuneProfile(txProf)) {
+    showToast("Radio busy - try again");
+    return;
+  }
+  radio.setOutputPower(g_txPower);
+  int16_t st = radio.transmit(frame, flen);
+  if (st == RADIOLIB_ERR_NONE) {
+    g_lastTraceId = pid;
+    g_lastTraceMs = millis();
+    g_ackWaitNet = 0;
+    g_ackWaitUntilMs = millis() + 4500u;
+    startFixedRx(txProf);
+    pushLog(0, true, false, "TRACE", uint16_t(flen), 0, 0);
+    char tmsg[48];
+    snprintf(tmsg, sizeof(tmsg), "Traceroute sent -> %.16s", e.sender);
+    showToast(tmsg, 3500);
+  } else {
+    showToast("Traceroute TX failed");
+    enterListenMode();
+  }
+}
+
 static void handleTouchAt(int x, int y) {
   if (wakeGate()) return;
   if (g_screen == SCR_OTA) {
@@ -4924,10 +5086,20 @@ static void handleTouchAt(int x, int y) {
   // Full message view: buttons + tap-to-scroll
   if (g_screen == SCR_MSG) {
     if (y >= 186 && y <= 212) {
-      if (x < 108) { g_screen = SCR_INBOX; g_dirty = true; }
-      else if (x < 212) replyToMessage();
-      else if (g_msgIdx >= 0 && g_msgIdx < MAX_INBOX && !g_inbox[g_msgIdx].isTx) startFoxhuntFromInbox(g_msgIdx);
-      else retryOpenMessage();
+      bool canTrace = (g_msgIdx >= 0 && g_msgIdx < MAX_INBOX &&
+                       !g_inbox[g_msgIdx].isTx && g_inbox[g_msgIdx].net == 0 &&
+                       g_inbox[g_msgIdx].senderNodeId != 0 && g_inbox[g_msgIdx].senderNodeId != g_nodeId);
+      if (canTrace) {
+        if (x < 82)       { g_screen = SCR_INBOX; g_dirty = true; }
+        else if (x < 160) replyToMessage();
+        else if (x < 236) sendMtTracerouteFromMsg();
+        else              startFoxhuntFromInbox(g_msgIdx);
+      } else {
+        if (x < 108) { g_screen = SCR_INBOX; g_dirty = true; }
+        else if (x < 212) replyToMessage();
+        else if (g_msgIdx >= 0 && g_msgIdx < MAX_INBOX && !g_inbox[g_msgIdx].isTx) startFoxhuntFromInbox(g_msgIdx);
+        else retryOpenMessage();
+      }
     } else if (y >= 100 && y < 186) {
       if (y < 143) { if (g_msgScroll > 0) { g_msgScroll--; g_dirty = true; } }
       else if (g_msgScroll + MSG_VIS_LINES < g_msgLines) { g_msgScroll++; g_dirty = true; }
@@ -5109,6 +5281,7 @@ static void handleKey(char c) {
     }
     if (lc == 'w') { replyToMessage(); return; }
     if (lc == 'r') { retryOpenMessage(); return; }
+    if (lc == 't') { sendMtTracerouteFromMsg(); return; }
     if (lc == 'f' && g_msgIdx >= 0 && g_msgIdx < MAX_INBOX && !g_inbox[g_msgIdx].isTx) {
       startFoxhuntFromInbox(g_msgIdx);
       return;

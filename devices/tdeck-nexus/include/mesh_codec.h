@@ -456,13 +456,14 @@ struct MtDecoded {
   uint32_t pktId = 0;
   uint8_t channelHash = 0;
   uint8_t hops = 0;
+  uint8_t relayNode = 0;   // Meshtastic 2.6+/2.8 header byte 15 (last relay low byte)
   bool wantAck = false;
   bool viaMqtt = false;
   bool wantResponse = false;
   bool isBroadcast = false;
   bool decrypted = false;
   bool aead = false;       // true when authenticated via Meshtastic 2.8+ AES-CCM (use_aead)
-  uint32_t portnum = 0;    // 1=TEXT, 3=POS, 4=NODEINFO, 5=ROUTING_APP
+  uint32_t portnum = 0;    // 1=TEXT, 3=POS, 4=NODEINFO, 5=ROUTING_APP, 70=TRACEROUTE_APP
   uint32_t requestId = 0;  // Data.request_id (field 6) for ACKs/replies
   int32_t routingErr = -1; // Routing.error_reason (0=NONE/ACK, >0=NAK, -1=not routing)
   char text[160] = {0};
@@ -477,6 +478,13 @@ struct MtDecoded {
   int32_t latE7 = 0;
   int32_t lonE7 = 0;
   int32_t altM  = 0;
+  // TRACEROUTE_APP (portnum=70) RouteDiscovery fields (SNR scaled x4)
+  uint8_t traceFwdCount  = 0;
+  uint32_t traceFwd[6]   = {0};
+  int8_t traceSnrFwd[6]  = {0};
+  uint8_t traceBackCount = 0;
+  uint32_t traceBack[6]  = {0};
+  int8_t traceSnrBack[6] = {0};
 };
 
 inline uint8_t mtChannelHash(const char* name, const uint8_t* psk, size_t pskLen = 16) {
@@ -726,6 +734,55 @@ inline size_t mtEncodeRoutingAck(
   return 16 + wireBodyLen;
 }
 
+// Build a wire-compatible Meshtastic TRACEROUTE_APP (portnum=70) RouteDiscovery request.
+// Supports both standard AES-CTR and Meshtastic 2.8+ AES-CCM channel AEAD.
+inline size_t mtEncodeTraceroute(
+    uint8_t* out,
+    size_t maxLen,
+    uint32_t myNodeId,
+    uint32_t toNodeId,
+    uint32_t pktId,
+    const uint8_t* psk = MT_DEFAULT_PSK,
+    const char* channelName = "LongFast",
+    uint8_t hopLimit = 5,
+    size_t pskLen = 16,
+    bool useAead = false) {
+  if (!out || myNodeId == 0 || toNodeId == 0 || toNodeId == 0xFFFFFFFFu || pktId == 0)
+    return 0;
+  // Data { portnum=70 (TRACEROUTE_APP), payload="" (empty RouteDiscovery), want_response=true }
+  uint8_t pb[12];
+  size_t pbLen = 0;
+  pb[pbLen++] = (1 << 3) | 0; pb[pbLen++] = 70; // portnum = TRACEROUTE_APP
+  pb[pbLen++] = (2 << 3) | 2; pb[pbLen++] = 0;  // payload length = 0
+  pb[pbLen++] = (3 << 3) | 0; pb[pbLen++] = 1;  // want_response = true
+
+  size_t wireBodyLen = pbLen + (useAead ? MT_AEAD_TAG_LEN : 0);
+  if (16 + wireBodyLen > maxLen) return 0;
+
+  detail::wr32(out + 0, toNodeId);
+  detail::wr32(out + 4, myNodeId);
+  detail::wr32(out + 8, pktId);
+  uint8_t hl = hopLimit & 0x07;
+  out[12] = uint8_t((hl << 5) | 0x08 | hl); // want_ack = 1
+  out[13] = useAead ? mtAeadChannelHash(channelName, psk, pskLen)
+                    : mtChannelHash(channelName, psk, pskLen);
+  out[14] = 0;
+  out[15] = 0;
+
+  uint8_t nonce[16];
+  mtNonce(pktId, myNodeId, nonce);
+  if (useAead) {
+    uint8_t aad[8];
+    detail::wr32(aad + 0, myNodeId);
+    detail::wr32(aad + 4, toNodeId);
+    if (!detail::aesCcmEncrypt(psk, pskLen, nonce, aad, sizeof(aad), pb, pbLen, out + 16, MT_AEAD_TAG_LEN))
+      return 0;
+  } else {
+    detail::aesCtr(psk, pskLen, nonce, pb, out + 16, pbLen);
+  }
+  return 16 + wireBodyLen;
+}
+
 // Build a Meshtastic NODEINFO_APP (portnum=4) User broadcast/reply announcing our callsign.
 inline size_t mtEncodeNodeInfo(
     uint8_t* out,
@@ -814,6 +871,7 @@ inline bool mtDecodeFrame(
   out.viaMqtt = (flags & 0x10) != 0;
   out.hops = (hopStart >= hopLimit) ? uint8_t(hopStart - hopLimit) : 0;
   out.channelHash = raw[13];
+  out.relayNode = raw[15];
   out.isBroadcast = (out.dest == 0xFFFFFFFFu);
 
   const uint8_t ctrHash  = mtChannelHash(channelName, psk, pskLen);
@@ -953,6 +1011,55 @@ inline bool mtDecodeFrame(
         break;
       }
     }
+  } else if (out.portnum == 70 && body) {
+    // TRACEROUTE_APP (portnum=70): RouteDiscovery {
+    //   1: repeated fixed32 route, 2: repeated int32 snr_towards,
+    //   3: repeated fixed32 route_back, 4: repeated int32 snr_back }
+    size_t tp = 0;
+    while (tp < bodyLen) {
+      uint32_t ttag = 0;
+      if (!detail::readVarint(body, bodyLen, tp, ttag)) break;
+      uint32_t tf = ttag >> 3, tw = ttag & 7;
+      if (tw == 5) {
+        if (tp + 4 > bodyLen) break;
+        uint32_t id = detail::rd32(body + tp);
+        if (tf == 1 && out.traceFwdCount < 6)  out.traceFwd[out.traceFwdCount++] = id;
+        if (tf == 3 && out.traceBackCount < 6) out.traceBack[out.traceBackCount++] = id;
+        tp += 4;
+      } else if (tw == 0) {
+        uint32_t sv = 0;
+        if (!detail::readVarint(body, bodyLen, tp, sv)) break;
+        int8_t s8 = int8_t(int32_t(sv));
+        if (tf == 2 && out.traceFwdCount > 0 && out.traceFwdCount <= 6)  out.traceSnrFwd[out.traceFwdCount - 1] = s8;
+        if (tf == 4 && out.traceBackCount > 0 && out.traceBackCount <= 6) out.traceSnrBack[out.traceBackCount - 1] = s8;
+      } else if (tw == 2) {
+        uint32_t tsz = 0;
+        if (!detail::readVarint(body, bodyLen, tp, tsz) || tp + tsz > bodyLen) break;
+        size_t end = tp + tsz;
+        if (tf == 1 || tf == 3) {
+          while (tp + 4 <= end) {
+            uint32_t id = detail::rd32(body + tp);
+            if (tf == 1 && out.traceFwdCount < 6)  out.traceFwd[out.traceFwdCount++] = id;
+            if (tf == 3 && out.traceBackCount < 6) out.traceBack[out.traceBackCount++] = id;
+            tp += 4;
+          }
+        } else if (tf == 2 || tf == 4) {
+          uint8_t si = 0;
+          while (tp < end && si < 6) {
+            uint32_t sv = 0;
+            if (!detail::readVarint(body, end, tp, sv)) break;
+            if (tf == 2) out.traceSnrFwd[si++] = int8_t(int32_t(sv));
+            else         out.traceSnrBack[si++] = int8_t(int32_t(sv));
+          }
+        }
+        tp = end;
+      } else if (tw == 1) {
+        if (tp + 8 > bodyLen) break;
+        tp += 8;
+      } else {
+        break;
+      }
+    }
   } else if (out.portnum == 5) {
     // ROUTING_APP: decode Routing.error_reason (field 3, varint; absent or 0 = NONE / ACK)
     out.routingErr = 0;
@@ -989,6 +1096,8 @@ struct McDecoded {
   uint8_t payloadType = 0; // 2=TXT_MSG, 3=ACK, 4=ADVERT, 5=GRP_TXT
   uint8_t pathHashBytes = 1; // 1, 2, or 3 bytes per hop
   uint8_t hops = 0;
+  uint8_t hopPathCount = 0;
+  uint8_t hopPath[4] = {0};  // first byte of up to 4 relay hashes in path
   uint8_t channelHash = 0;
   uint8_t advertType = 0;  // §13: 1=Chat, 2=Repeater, 3=RoomServer, 4=Sensor
   uint32_t pubkeyPrefix = 0;
@@ -1076,6 +1185,10 @@ inline bool mcDecodeFrame(
   out.hops = pathField & 0x3F;
   size_t off = pathPos + 1 + size_t(out.hops) * size_t(hashSize);
   if (off >= len) return false;
+  out.hopPathCount = (out.hops > 4) ? 4 : out.hops;
+  for (uint8_t h = 0; h < out.hopPathCount; ++h) {
+    out.hopPath[h] = raw[pathPos + 1 + size_t(h) * size_t(hashSize)];
+  }
 
   const uint8_t* body = raw + off;
   size_t bodyLen = len - off;
