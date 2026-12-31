@@ -1,13 +1,14 @@
 #pragma once
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Nexus GO Sky-Spy: Passive ASTM F3411 / ASD-STAN OpenDroneID + UAV Wi-Fi OUI Recon Engine
-// Inspired by colonelpanichacks/Sky-Spy (MIT), opendroneid-core-c (Apache-2.0), and
-// colonelpanichacks/ouispy-detector (MIT).
+// Nexus GO Sky-Spy: Passive ASTM F3411 / ASD-STAN OpenDroneID + UAV OUI + Camera Signature Recon
+// Inspired by colonelpanichacks/Sky-Spy (MIT), opendroneid-core-c (Apache-2.0),
+// colonelpanichacks/ouispy-detector (MIT), and kernelpanic0x11/Scout (MIT).
 //  - Decodes ASTM F3411 OpenDroneID over 802.11 Beacon Vendor IE (FA:0B:BC / 0x0D),
 //    802.11 Wi-Fi NAN Public Action frames (51:6F:9A:01:00:00, svc 88:69:19:9D:92:09),
 //    and Bluetooth LE Service Data (UUID 0xFFFA, App 0x0D).
 //  - Passively detects UAV / Drone manufacturer 802.11 OUIs & SSIDs (DJI, Autel, Parrot,
-//    Skydio, Yuneec, Tello) without requiring extra hardware.
+//    Skydio, Yuneec, Tello) AND wireless surveillance/LPR/body camera signatures (Flock Safety,
+//    Axon, WatchGuard, Genetec, Utility) with High/Medium confidence tiers.
 // Header-only & host-testable in C++17/C++20 with zero Arduino dependencies.
 
 #include <stdint.h>
@@ -85,6 +86,161 @@ inline bool startsWithIgnoreCase(const char* s, const char* prefix) {
   return true;
 }
 
+inline bool containsIgnoreCase(const char* haystack, const char* needle) {
+  if (!haystack || !needle || !*needle) return false;
+  for (const char* p = haystack; *p; ++p) {
+    if (startsWithIgnoreCase(p, needle)) return true;
+  }
+  return false;
+}
+
+inline bool isHexRun(const char* s, size_t minLen, bool exactLen = false) {
+  if (!s) return false;
+  size_t n = 0;
+  while (s[n]) {
+    char c = s[n];
+    bool hx = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+    if (!hx) return false;
+    ++n;
+  }
+  return exactLen ? (n == minLen) : (n >= minLen);
+}
+
+enum CamConfidence : uint8_t {
+  CAM_NONE = 0,
+  CAM_MED  = 1,
+  CAM_HIGH = 2,
+};
+
+struct CamMatch {
+  CamConfidence conf;
+  const char*   vendor;
+  const char*   reason;
+  constexpr CamMatch(CamConfidence c = CAM_NONE, const char* v = nullptr, const char* r = nullptr)
+      : conf(c), vendor(v), reason(r) {}
+};
+
+struct CamOuiEntry {
+  uint8_t       oui[3];
+  CamConfidence conf;
+  const char*   vendor;
+  const char*   reason;
+};
+
+// Curated surveillance / LPR / body camera OUI signatures (kernelpanic0x11/Scout, MIT)
+static constexpr CamOuiEntry CAM_OUI_TABLE[] = {
+  // Flock Safety's own IEEE registration (high confidence)
+  {{0xB4, 0x1E, 0x52}, CAM_HIGH, "Flock", "flock oui"},
+  // Field-observed camera radio & battery OUIs (medium confidence)
+  {{0x24, 0xB2, 0xB9}, CAM_MED, "Flock", "radio oui"},
+  {{0xF4, 0x6A, 0xDD}, CAM_MED, "Flock", "radio oui"},
+  {{0xD8, 0xF3, 0xBC}, CAM_MED, "Flock", "radio oui"},
+  {{0xC0, 0x35, 0x32}, CAM_MED, "Flock", "radio oui"},
+  {{0x70, 0xC9, 0x4E}, CAM_MED, "Flock", "radio oui"},
+  {{0x3C, 0x91, 0x80}, CAM_MED, "Flock", "radio oui"},
+  {{0x08, 0x3A, 0x88}, CAM_MED, "Flock", "radio oui"},
+  {{0x14, 0x5A, 0xFC}, CAM_MED, "Flock", "radio oui"},
+  {{0x80, 0x30, 0x49}, CAM_MED, "Flock", "radio oui"},
+  {{0x9C, 0x2F, 0x9D}, CAM_MED, "Flock", "radio oui"},
+  {{0xE0, 0x0A, 0xF6}, CAM_MED, "Flock", "radio oui"},
+  {{0xE4, 0xAA, 0xEA}, CAM_MED, "Flock", "radio oui"},
+  {{0x00, 0xF4, 0x8D}, CAM_MED, "Flock", "radio oui"},
+  {{0xB8, 0x35, 0x32}, CAM_MED, "Flock", "radio oui"},
+  {{0x94, 0x08, 0x53}, CAM_MED, "Flock", "radio oui"},
+  {{0x74, 0x4C, 0xA1}, CAM_MED, "Flock", "radio oui"},
+  {{0xF8, 0xA2, 0xD6}, CAM_MED, "Flock", "radio oui"},
+  {{0xE8, 0xD0, 0xFC}, CAM_MED, "Flock", "radio oui"},
+  {{0xE0, 0x4F, 0x43}, CAM_MED, "Flock", "radio oui"},
+  {{0xB8, 0x1E, 0xA4}, CAM_MED, "Flock", "radio oui"},
+  {{0x70, 0x08, 0x94}, CAM_MED, "Flock", "radio oui"},
+  {{0x3C, 0x71, 0xBF}, CAM_MED, "Flock", "radio oui"},
+  {{0x64, 0x6E, 0x69}, CAM_MED, "Flock", "radio oui"},
+  {{0x48, 0x27, 0xEA}, CAM_MED, "Flock", "radio oui"},
+  {{0xA4, 0xCF, 0x12}, CAM_MED, "Flock", "radio oui"},
+  {{0x58, 0x8E, 0x81}, CAM_MED, "Flock", "battery oui"},
+  {{0xEC, 0x1B, 0xBD}, CAM_MED, "Flock", "battery oui"},
+  {{0x90, 0x35, 0xEA}, CAM_MED, "Flock", "battery oui"},
+  {{0x94, 0x34, 0x69}, CAM_MED, "Flock", "battery oui"},
+  {{0xF0, 0x82, 0xC0}, CAM_MED, "Flock", "battery oui"},
+  {{0xD0, 0x39, 0x57}, CAM_MED, "Flock", "radio oui"},
+  {{0x58, 0x00, 0xE3}, CAM_MED, "Flock", "radio oui"},
+  {{0x5C, 0x93, 0xA2}, CAM_MED, "Flock", "radio oui"},
+  {{0x38, 0x5B, 0x44}, CAM_MED, "Flock", "radio oui"},
+  {{0x14, 0xB5, 0xCD}, CAM_MED, "Flock", "radio oui"},
+};
+
+inline CamMatch lookupCameraSsid(const char* ssid) {
+  if (!ssid || !*ssid) return {};
+  // Downgrade benign "flock guest" / "flock freight" mentions before general "flock"
+  if (startsWithIgnoreCase(ssid, "flock-") || startsWithIgnoreCase(ssid, "flock ")) {
+    const char* rest = ssid + 6;
+    while (*rest == '-' || *rest == ' ') ++rest;
+    if (startsWithIgnoreCase(rest, "guest") || startsWithIgnoreCase(rest, "freight")) {
+      return {CAM_MED, "Flock", "flock mention"};
+    }
+  }
+  if (startsWithIgnoreCase(ssid, "flockcam"))   return {CAM_HIGH, "Flock", "flockcam ssid"};
+  if (startsWithIgnoreCase(ssid, "pigvision"))  return {CAM_HIGH, "Flock", "pigvision ssid"};
+  if (startsWithIgnoreCase(ssid, "flock-") && isHexRun(ssid + 6, 6, true))
+    return {CAM_HIGH, "Flock", "flock ssid"};
+  if (startsWithIgnoreCase(ssid, "flock"))      return {CAM_HIGH, "Flock", "flock ssid"};
+  if (containsIgnoreCase(ssid, "flck"))         return {CAM_HIGH, "Flock", "flck ssid"};
+  if (containsIgnoreCase(ssid, "fs ext battery")) return {CAM_HIGH, "Flock", "battery ssid"};
+  if (startsWithIgnoreCase(ssid, "fs-") && isHexRun(ssid + 3, 4, false))
+    return {CAM_HIGH, "Flock", "flock ssid"};
+  if (containsIgnoreCase(ssid, "watchguard"))   return {CAM_MED, "WatchGuard", "watchguard"};
+  if (containsIgnoreCase(ssid, "autovu"))       return {CAM_MED, "Genetec", "autovu ssid"};
+  if (containsIgnoreCase(ssid, "genetec"))      return {CAM_MED, "Genetec", "genetec ssid"};
+  if (containsIgnoreCase(ssid, "utility"))      return {CAM_MED, "Utility", "utility ssid"};
+  if (containsIgnoreCase(ssid, "axon"))         return {CAM_MED, "Axon", "axon ssid"};
+  return {};
+}
+
+inline CamMatch lookupCameraBleName(const char* name) {
+  if (!name || !*name) return {};
+  if (startsWithIgnoreCase(name, "penguin"))        return {CAM_HIGH, "Flock", "penguin ble"};
+  if (startsWithIgnoreCase(name, "fs ext battery")) return {CAM_HIGH, "Flock", "battery ble"};
+  if (startsWithIgnoreCase(name, "fs-") && isHexRun(name + 3, 4, false))
+    return {CAM_HIGH, "Flock", "flock ble"};
+  if (startsWithIgnoreCase(name, "flockcam"))       return {CAM_HIGH, "Flock", "flockcam ble"};
+  if (startsWithIgnoreCase(name, "pigvision"))      return {CAM_HIGH, "Flock", "pigvision ble"};
+  if (startsWithIgnoreCase(name, "flock"))          return {CAM_HIGH, "Flock", "flock ble"};
+  if (startsWithIgnoreCase(name, "rwls-"))          return {CAM_HIGH, "Flock", "rwls ble"};
+  if (startsWithIgnoreCase(name, "axon"))           return {CAM_MED,  "Axon",  "axon ble"};
+  return {};
+}
+
+inline CamMatch lookupCameraBleCompany(uint16_t companyId) {
+  if (companyId == 0x09C8u) return {CAM_HIGH, "Flock", "battery ble"};
+  return {};
+}
+
+inline CamMatch lookupCameraOui(const uint8_t mac[6]) {
+  if (!mac) return {};
+  for (size_t i = 0; i < sizeof(CAM_OUI_TABLE) / sizeof(CAM_OUI_TABLE[0]); ++i) {
+    if (mac[0] == CAM_OUI_TABLE[i].oui[0] &&
+        mac[1] == CAM_OUI_TABLE[i].oui[1] &&
+        mac[2] == CAM_OUI_TABLE[i].oui[2]) {
+      return {CAM_OUI_TABLE[i].conf, CAM_OUI_TABLE[i].vendor, CAM_OUI_TABLE[i].reason};
+    }
+  }
+  return {};
+}
+
+// High evidence always wins over medium evidence across SSID, BLE name, BLE company ID, and OUI.
+inline CamMatch classifyCamera(const char* ssid, const char* bleName,
+                               const uint8_t mac[6], uint16_t bleCompanyId = 0xFFFFu) {
+  CamMatch c[4] = {
+    lookupCameraSsid(ssid),
+    lookupCameraBleName(bleName),
+    lookupCameraBleCompany(bleCompanyId),
+    lookupCameraOui(mac),
+  };
+  for (int i = 0; i < 4; ++i) if (c[i].conf == CAM_HIGH) return c[i];
+  for (int i = 0; i < 4; ++i) if (c[i].conf == CAM_MED)  return c[i];
+  return {};
+}
+
 inline const char* lookupUavOui(const uint8_t mac[6]) {
   if (!mac) return nullptr;
   for (size_t i = 0; i < sizeof(UAV_OUI_TABLE) / sizeof(UAV_OUI_TABLE[0]); ++i) {
@@ -125,6 +281,8 @@ inline const char* uaTypeShort(uint8_t uaType) {
 struct SkyParsedFrame {
   bool     isRemoteId  = false;
   bool     isOuiMatch  = false;
+  bool     isCamera    = false;
+  uint8_t  camConf     = CAM_NONE;
   uint8_t  mac[6]      = {0};
   int8_t   rssi        = -127;
   uint8_t  channel     = 0;
@@ -132,6 +290,7 @@ struct SkyParsedFrame {
   uint8_t  idType      = 0;
   uint8_t  status      = 0; // 1=Ground, 2=Airborne, 3=Emergency
   char     vendor[12]  = {0};
+  char     camReason[16] = {0};
   char     ssid[25]    = {0};
   char     uasId[21]   = {0};
   char     opId[21]    = {0};
@@ -253,12 +412,15 @@ inline bool decodeOdidPayload(const uint8_t* odid, size_t len, SkyParsedFrame& o
 }
 
 // Parse Bluetooth LE Advertising Data (AD structures) for ASTM F3411 Service Data (UUID 0xFFFA, App 0x0D)
+// AND passive camera BLE signatures (local name + manufacturer company ID 0x09C8).
 inline bool parseBleAdvForOdid(const uint8_t* adv, size_t len, const uint8_t mac[6],
                                int8_t rssi, SkyParsedFrame& out) {
   out = SkyParsedFrame{};
-  if (!adv || len < 6 + ODID_MSG_LEN) return false;
+  if (!adv || len < 3) return false;
   size_t pos = 0;
-  bool hit = false;
+  bool hitOdid = false;
+  char bleName[25] = {0};
+  uint16_t bleCompany = 0xFFFFu;
   while (pos + 1 < len) {
     uint8_t adLen = adv[pos];
     if (adLen == 0 || pos + 1u + adLen > len) break;
@@ -266,19 +428,34 @@ inline bool parseBleAdvForOdid(const uint8_t* adv, size_t len, const uint8_t mac
     // 0x16 = Service Data - 16-bit UUID: [0xFA, 0xFF, 0x0D (App Code), msgCounter, 25B+ ODID]
     if (adType == 0x16 && adLen >= 5 + ODID_MSG_LEN &&
         adv[pos + 2] == 0xFA && adv[pos + 3] == 0xFF && adv[pos + 4] == 0x0D) {
-      if (decodeOdidPayload(adv + pos + 6, size_t(adLen) - 5u, out)) hit = true;
+      if (decodeOdidPayload(adv + pos + 6, size_t(adLen) - 5u, out)) hitOdid = true;
+    } else if ((adType == 0x08 || adType == 0x09) && adLen > 1) {
+      copyCleanAscii(bleName, sizeof(bleName), adv + pos + 2, size_t(adLen) - 1u);
+    } else if (adType == 0xFF && adLen >= 3) {
+      bleCompany = rd16le(adv + pos + 2);
     }
     pos += 1u + adLen;
   }
-  if (!hit) return false;
   if (mac) memcpy(out.mac, mac, 6);
   out.rssi = rssi;
-  if (const char* v = lookupUavOui(out.mac)) {
-    strncpy(out.vendor, v, sizeof(out.vendor) - 1);
-  } else {
-    strcpy(out.vendor, "BLE-RID");
+  if (hitOdid) {
+    if (const char* v = lookupUavOui(out.mac)) {
+      strncpy(out.vendor, v, sizeof(out.vendor) - 1);
+    } else {
+      strcpy(out.vendor, "BLE-RID");
+    }
+    return true;
   }
-  return true;
+  CamMatch cm = classifyCamera(nullptr, bleName, out.mac, bleCompany);
+  if (cm.conf != CAM_NONE) {
+    out.isCamera = true;
+    out.camConf  = uint8_t(cm.conf);
+    if (cm.vendor) strncpy(out.vendor, cm.vendor, sizeof(out.vendor) - 1);
+    if (cm.reason) strncpy(out.camReason, cm.reason, sizeof(out.camReason) - 1);
+    if (bleName[0]) strncpy(out.ssid, bleName, sizeof(out.ssid) - 1);
+    return true;
+  }
+  return false;
 }
 
 // Parse an IEEE 802.11 Management Frame (Beacon 0x80, ProbeResp 0x50, ProbeReq 0x40, NAN Action 0xD0)
@@ -365,13 +542,35 @@ inline bool parse80211MgmtFrame(const uint8_t* frame, size_t len, int8_t rssi,
     strcpy(out.vendor, "RID-UAV");
   }
 
-  return out.isRemoteId || out.isOuiMatch;
+  // 4. Passive Wireless Camera Signatures (Scout: Flock Safety, Axon, WatchGuard, Genetec, Utility)
+  if (!out.isRemoteId && !out.isOuiMatch) {
+    CamMatch cm = classifyCamera(out.ssid, nullptr, sa);
+    if (cm.conf == CAM_NONE && (subtype == 0x80u || subtype == 0x50u)) {
+      cm = classifyCamera(nullptr, nullptr, bssid);
+    }
+    if (cm.conf != CAM_NONE) {
+      out.isCamera = true;
+      out.camConf  = uint8_t(cm.conf);
+      if (cm.vendor) {
+        strncpy(out.vendor, cm.vendor, sizeof(out.vendor) - 1);
+        out.vendor[sizeof(out.vendor) - 1] = '\0';
+      }
+      if (cm.reason) {
+        strncpy(out.camReason, cm.reason, sizeof(out.camReason) - 1);
+        out.camReason[sizeof(out.camReason) - 1] = '\0';
+      }
+    }
+  }
+
+  return out.isRemoteId || out.isOuiMatch || out.isCamera;
 }
 
 struct SkyTrack {
   bool     used        = false;
   bool     isRemoteId  = false;
   bool     isOuiMatch  = false;
+  bool     isCamera    = false;
+  uint8_t  camConf     = CAM_NONE;
   uint8_t  mac[6]      = {0};
   int8_t   rssi        = -127;
   int8_t   peakRssi    = -127;
@@ -379,6 +578,7 @@ struct SkyTrack {
   uint8_t  uaType      = 0;
   uint8_t  status      = 0;
   char     vendor[12]  = {0};
+  char     camReason[16] = {0};
   char     ssid[25]    = {0};
   char     uasId[21]   = {0};
   char     opId[21]    = {0};
@@ -414,6 +614,18 @@ public:
   size_t remoteIdCount() const {
     size_t n = 0;
     for (size_t i = 0; i < Cap; ++i) if (tracks_[i].used && tracks_[i].isRemoteId) ++n;
+    return n;
+  }
+
+  size_t cameraCount() const {
+    size_t n = 0;
+    for (size_t i = 0; i < Cap; ++i) if (tracks_[i].used && tracks_[i].isCamera) ++n;
+    return n;
+  }
+
+  size_t uavCount() const {
+    size_t n = 0;
+    for (size_t i = 0; i < Cap; ++i) if (tracks_[i].used && !tracks_[i].isCamera) ++n;
     return n;
   }
 
@@ -465,6 +677,16 @@ public:
     SkyTrack& t = tracks_[slot];
     t.isRemoteId = t.isRemoteId || f.isRemoteId;
     t.isOuiMatch = t.isOuiMatch || f.isOuiMatch;
+    if (f.isCamera && !t.isRemoteId && !t.isOuiMatch) {
+      t.isCamera = true;
+      if (f.camConf >= t.camConf) {
+        t.camConf = f.camConf;
+        if (f.camReason[0]) {
+          strncpy(t.camReason, f.camReason, sizeof(t.camReason) - 1);
+          t.camReason[sizeof(t.camReason) - 1] = '\0';
+        }
+      }
+    }
     t.rssi = f.rssi;
     if (f.rssi > t.peakRssi) t.peakRssi = f.rssi;
     if (f.channel) t.channel = f.channel;
@@ -524,6 +746,13 @@ inline void formatSkyMeshAlert(const SkyTrack& t, char* out, size_t cap) {
   } else if (t.isRemoteId) {
     snprintf(out, cap, "[SKY] RID %.18s (%s) CH%u %ddBm MAC ..:%s",
              id, uaTypeShort(t.uaType), unsigned(t.channel), int(t.rssi), macTail);
+  } else if (t.isCamera) {
+    snprintf(out, cap, "[CAM-%s] %s (%s) CH%u %ddBm MAC %02X:%02X:%02X:%s",
+             t.camConf >= CAM_HIGH ? "HI" : "MED",
+             t.vendor[0] ? t.vendor : "Camera",
+             t.ssid[0] ? t.ssid : (t.camReason[0] ? t.camReason : "sig"),
+             unsigned(t.channel), int(t.rssi),
+             unsigned(t.mac[0]), unsigned(t.mac[1]), unsigned(t.mac[2]), macTail);
   } else {
     snprintf(out, cap, "[SKY] UAV-OUI %s (%.16s) CH%u %ddBm MAC %02X:%02X:%02X:%s",
              t.vendor[0] ? t.vendor : "UAV",

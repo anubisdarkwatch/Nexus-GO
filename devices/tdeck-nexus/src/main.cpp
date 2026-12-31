@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.35
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.36
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.35-aio";
+  static constexpr const char* FW_VER        = "0.8.36-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.35-aio";
+  static constexpr const char* FW_VER        = "0.8.36-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.35-aio";
+  static constexpr const char* FW_VER        = "0.8.36-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.35-comm";
+  static constexpr const char* FW_VER        = "0.8.36-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -1484,7 +1484,14 @@ static void emitSkySpyJson(const skyspy::SkyTrack& t) {
            unsigned(t.mac[0]), unsigned(t.mac[1]), unsigned(t.mac[2]),
            unsigned(t.mac[3]), unsigned(t.mac[4]), unsigned(t.mac[5]));
   int alt = (t.heightAglM > -900) ? int(t.heightAglM) : (t.altGeoM > -900 ? int(t.altGeoM) : 0);
-  // Includes exact colonelpanichacks/Sky-Spy + drone-mesh-mapper JSON keys for USB map compatibility
+  // Includes colonelpanichacks/Sky-Spy + Scout camera signature JSON keys for USB logging
+  if (t.isCamera) {
+    Serial.printf("{\"type\":\"cam_sig\",\"vendor\":\"%s\",\"conf\":\"%s\",\"reason\":\"%s\","
+                  "\"mac\":\"%s\",\"rssi\":%d,\"ch\":%u,\"ssid\":\"%s\"}\n",
+                  t.vendor, t.camConf >= skyspy::CAM_HIGH ? "high" : "med",
+                  t.camReason, macStr, int(t.rssi), unsigned(t.channel), t.ssid);
+    return;
+  }
   Serial.printf("{\"type\":\"sky_spy\",\"rid\":%s,\"vendor\":\"%s\",\"mac\":\"%s\",\"rssi\":%d,"
                 "\"drone_lat\":%.6f,\"drone_long\":%.6f,\"drone_altitude\":%d,"
                 "\"pilot_lat\":%.6f,\"pilot_long\":%.6f,\"basic_id\":\"%s\"}\n",
@@ -1712,7 +1719,9 @@ static void serviceRfSuite() {
       bool isNew = g_skyTable.upsert(ev, now);
       const skyspy::SkyTrack* newest = g_skyTable.byRecency(0);
       if (newest) emitSkySpyJson(*newest);
-      if (isNew && g_skyAudioAlerts) {
+      // Audible/LED alert on new UAV/RID or HIGH-confidence camera (medium camera OUIs log silently)
+      bool alertWorthy = (!ev.isCamera) || (ev.camConf >= skyspy::CAM_HIGH);
+      if (isNew && g_skyAudioAlerts && alertWorthy) {
         g_skyChirpRem = 3;
         g_nextSkyChirpMs = now;
       }
@@ -1735,14 +1744,23 @@ static void serviceRfSuite() {
         const char* vOui  = skyspy::lookupUavOui(bssid);
         const char* vSsid = skyspy::lookupUavSsid(ssid.c_str());
         const char* vend  = vOui ? vOui : vSsid;
-        if (vend && bssid) {
+        skyspy::CamMatch cm = (!vend && bssid) ? skyspy::classifyCamera(ssid.c_str(), nullptr, bssid)
+                                               : skyspy::CamMatch{};
+        if ((vend || cm.conf != skyspy::CAM_NONE) && bssid) {
           skyspy::SkyParsedFrame f{};
-          f.isOuiMatch = true;
-          f.isRemoteId = (strcmp(vend, "RemoteID") == 0 || strcmp(vend, "ASTM-RID") == 0);
+          if (vend) {
+            f.isOuiMatch = true;
+            f.isRemoteId = (strcmp(vend, "RemoteID") == 0 || strcmp(vend, "ASTM-RID") == 0);
+            strncpy(f.vendor, vend, sizeof(f.vendor) - 1);
+          } else {
+            f.isCamera = true;
+            f.camConf  = uint8_t(cm.conf);
+            if (cm.vendor) strncpy(f.vendor, cm.vendor, sizeof(f.vendor) - 1);
+            if (cm.reason) strncpy(f.camReason, cm.reason, sizeof(f.camReason) - 1);
+          }
           memcpy(f.mac, bssid, 6);
           f.rssi    = int8_t(constrain(int(WiFi.RSSI(n)), -127, -10));
           f.channel = uint8_t(constrain(int(WiFi.channel(n)), 1, 14));
-          strncpy(f.vendor, vend, sizeof(f.vendor) - 1);
           strncpy(f.ssid, ssid.c_str(), sizeof(f.ssid) - 1);
           bool isNew = g_skyTable.upsert(f, now);
           const skyspy::SkyTrack* newest = g_skyTable.byRecency(0);
@@ -2163,7 +2181,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.35", 310, 8);
+  g.drawRightString("V0.8.36", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3753,19 +3771,21 @@ static void drawRfSuite(GFX& g) {
     g.setTextColor(C_MUTED);
     g.drawCenterString(sub, 160, 199);
   } else {
-    // Tab 3: SKY-SPY Passive Drone Remote ID (ASTM F3411) + UAV Wi-Fi OUI Recon
+    // Tab 3: SKY-SPY Passive Drone Remote ID (ASTM F3411) + UAV OUI + Camera Signature Recon
     const size_t nTracks = g_skyTable.count();
     const size_t nRid    = g_skyTable.remoteIdCount();
+    const size_t nUav    = g_skyTable.uavCount();
+    const size_t nCam    = g_skyTable.cameraCount();
     if (nTracks > 0 && g_skySelIdx >= nTracks) g_skySelIdx = 0;
 
     char stHdr[48];
 #if !defined(NEXUS_BOARD_P45)
-    snprintf(stHdr, sizeof(stHdr), "CH%u SCAN · UAV:%u (RID:%u) · PKT:%lu",
-             unsigned(g_skyCurCh), unsigned(nTracks), unsigned(nRid),
+    snprintf(stHdr, sizeof(stHdr), "CH%u | UAV:%u CAM:%u | PKT:%lu",
+             unsigned(g_skyCurCh), unsigned(nUav), unsigned(nCam),
              (unsigned long)g_skyTable.totalFrames());
 #else
-    snprintf(stHdr, sizeof(stHdr), "2.4G C6 RECON · UAV:%u · PKT:%lu",
-             unsigned(nTracks), (unsigned long)g_skyTable.totalFrames());
+    snprintf(stHdr, sizeof(stHdr), "2.4G | UAV:%u CAM:%u | PKT:%lu",
+             unsigned(nUav), unsigned(nCam), (unsigned long)g_skyTable.totalFrames());
 #endif
     g.fillRoundRect(8, 81, 224, 16, 4, nTracks > 0 ? C_RED_DK : C_CARD2);
     g.drawRoundRect(8, 81, 224, 16, 4, nTracks > 0 ? C_RED_HI : C_LINE);
@@ -3777,21 +3797,25 @@ static void drawRfSuite(GFX& g) {
     g.setTextColor(g_skyAudioAlerts ? C_MT : C_MUTED);
     g.drawCenterString(g_skyAudioAlerts ? "[M] ALERT" : "[M] MUTED", 274, 85);
 
-    // Main Sky-Spy Aircraft / UAV Telemetry Card (y = 99..169, h = 70)
+    // Main Sky-Spy Aircraft / Camera Telemetry Card (y = 99..169, h = 70)
     const int gx = 8, gy = 99, gw = 304, gh = 70;
     g.fillRoundRect(gx, gy, gw, gh, 5, C_CARD);
-    g.drawRoundRect(gx, gy, gw, gh, 5, nRid > 0 ? C_GOLD : (nTracks > 0 ? C_MC_VIO : C_LINE));
-
     const skyspy::SkyTrack* sel = (nTracks > 0) ? g_skyTable.byRecency(g_skySelIdx) : nullptr;
+    uint16_t cardBorder = C_LINE;
+    if (sel) {
+      if (sel->isRemoteId) cardBorder = C_GOLD;
+      else if (sel->isCamera) cardBorder = (sel->camConf >= skyspy::CAM_HIGH) ? C_RED_HI : C_GOLD;
+      else cardBorder = C_MC_VIO;
+    } else if (nRid > 0) {
+      cardBorder = C_GOLD;
+    }
+    g.drawRoundRect(gx, gy, gw, gh, 5, cardBorder);
+
     if (!sel) {
       g.setTextColor(C_TEXT);
-      g.drawCenterString("Passive ASTM F3411 Remote ID + UAV OUI", 160, gy + 14);
+      g.drawCenterString("Passive Drone Remote ID + Camera Recon", 160, gy + 14);
       g.setTextColor(C_CYAN);
-#if !defined(NEXUS_BOARD_P45)
-      g.drawCenterString("Sniffing Wi-Fi NAN (Ch 6) & Beacons (Ch 1-13)...", 160, gy + 31);
-#else
-      g.drawCenterString("Scanning 2.4 GHz UAV OUIs & RemoteID SSIDs...", 160, gy + 31);
-#endif
+      g.drawCenterString("ASTM RID, UAVs, Flock / Axon / WatchGuard / Genetec", 160, gy + 31);
       g.setTextColor(C_MT);
       g.drawCenterString("Dual-Mesh LoRa (MT + MC) stays LIVE in background", 160, gy + 49);
     } else {
@@ -3799,49 +3823,57 @@ static void drawRfSuite(GFX& g) {
       snprintf(macTail, sizeof(macTail), "%02X:%02X:%02X",
                unsigned(sel->mac[3]), unsigned(sel->mac[4]), unsigned(sel->mac[5]));
       const char* mainId = sel->uasId[0] ? sel->uasId : (sel->ssid[0] ? sel->ssid : macTail);
+      const char* tag = sel->isRemoteId ? "RID"
+                      : (sel->isCamera ? (sel->camConf >= skyspy::CAM_HIGH ? "CAM-HI" : "CAM-MD") : "UAV");
 
-      char line1L[44], line1R[24];
-      snprintf(line1L, sizeof(line1L), "[%s %u/%u] %s · %.16s",
-               sel->isRemoteId ? "RID" : "OUI",
-               unsigned(g_skySelIdx + 1), unsigned(nTracks),
-               sel->vendor[0] ? sel->vendor : "UAV", mainId);
+      char line1L[52], line1R[24];
+      snprintf(line1L, sizeof(line1L), "[%s %u/%u] %s | %s",
+               tag, unsigned(g_skySelIdx + 1), unsigned(nTracks),
+               sel->vendor[0] ? sel->vendor : (sel->isCamera ? "Cam" : "UAV"),
+               sel->isCamera && sel->camReason[0] ? sel->camReason : mainId);
       snprintf(line1R, sizeof(line1R), "%ddBm C%u", int(sel->rssi), unsigned(sel->channel));
-      g.setTextColor(sel->isRemoteId ? C_GOLD : C_MC_VIO);
-      g.drawString(line1L, gx + 7, gy + 5);
+      g.setTextColor(sel->isCamera ? (sel->camConf >= skyspy::CAM_HIGH ? C_RED_HI : C_GOLD)
+                                   : (sel->isRemoteId ? C_GOLD : C_MC_VIO));
+      drawTruncatedText(g, line1L, gx + 7, gy + 5, 224);
       g.setTextColor(C_MT);
       g.drawRightString(line1R, gx + gw - 7, gy + 5);
 
-      char line2[54];
+      char line2[56];
       if (sel->hasPos) {
         int alt = (sel->heightAglM > -900) ? int(sel->heightAglM) : int(sel->altGeoM);
-        snprintf(line2, sizeof(line2), "UAV: %.5f, %.5f  ·  ALT %dm",
+        snprintf(line2, sizeof(line2), "UAV: %.5f, %.5f | ALT %dm",
                  double(sel->latE7) * 1e-7, double(sel->lonE7) * 1e-7, alt);
         g.setTextColor(C_TEXT);
       } else {
-        snprintf(line2, sizeof(line2), "MAC %02X:%02X:%02X:%s  ·  Peak %ddBm (%lu pkts)",
+        snprintf(line2, sizeof(line2), "MAC %02X:%02X:%02X:%s | Peak %ddBm (%lu pkts)",
                  unsigned(sel->mac[0]), unsigned(sel->mac[1]), unsigned(sel->mac[2]),
                  macTail, int(sel->peakRssi), (unsigned long)sel->packets);
         g.setTextColor(C_SOFT);
       }
-      g.drawString(line2, gx + 7, gy + 19);
+      drawTruncatedText(g, line2, gx + 7, gy + 19, gw - 14);
 
-      char line3[54];
+      char line3[56];
       if (sel->isRemoteId) {
         int spd = (sel->speedMps >= 0.0f) ? int(lroundf(sel->speedMps)) : 0;
         if (sel->headingDeg < 360u) {
-          snprintf(line3, sizeof(line3), "SPD %d m/s · HDG %u deg (%s) · %s",
+          snprintf(line3, sizeof(line3), "SPD %d m/s | HDG %u deg (%s) | %s",
                    spd, unsigned(sel->headingDeg), cardinal8(int(sel->headingDeg)),
                    skyspy::uaTypeShort(sel->uaType));
         } else {
-          snprintf(line3, sizeof(line3), "SPD %d m/s · TYPE %s · PKTS %lu",
+          snprintf(line3, sizeof(line3), "SPD %d m/s | TYPE %s | PKTS %lu",
                    spd, skyspy::uaTypeShort(sel->uaType), (unsigned long)sel->packets);
         }
+        g.setTextColor(C_CYAN);
+      } else if (sel->isCamera) {
+        snprintf(line3, sizeof(line3), "SIG: %s | SSID: %s",
+                 sel->camConf >= skyspy::CAM_HIGH ? "HIGH" : "MED (heuristic)",
+                 sel->ssid[0] ? sel->ssid : "(OUI / probe)");
         g.setTextColor(C_CYAN);
       } else {
         snprintf(line3, sizeof(line3), "SSID: %s", sel->ssid[0] ? sel->ssid : "(hidden / probe frame)");
         g.setTextColor(C_CYAN);
       }
-      g.drawString(line3, gx + 7, gy + 33);
+      drawTruncatedText(g, line3, gx + 7, gy + 33, gw - 14);
 
       char line4[54];
       if (sel->hasPilotPos && sel->hasPos) {
