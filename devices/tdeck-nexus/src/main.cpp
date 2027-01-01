@@ -28,8 +28,9 @@
   static constexpr const char* BOARD_PREFIX  = "L2PRO";
   static constexpr const char* RADIO_LABEL   = "SX1262";
 #elif defined(NEXUS_BOARD_X2)
+  #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.40-aio";
+  static constexpr const char* FW_VER        = "0.8.41-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -539,7 +540,14 @@ static int g_msgLines = 0;     // total wrapped lines (computed while drawing)
 static constexpr int MSG_VIS_LINES = 5;
 static int g_logScroll = 0;
 static int g_setRow = 0;
-static uint8_t g_setPage = 0;  // 0 = Mesh & Radio, 1 = Device & Display
+static uint8_t g_setPage = 0;  // 0 = Mesh & Radio, 1 = Display & OTA, 2 = Tools & Power
+static bool g_chActFocus = false; // SCR_CHANNELS: D-pad focus on bottom action buttons
+static uint8_t g_chActIdx = 0;    // 0=RENAME, 1=KEY/PATH, 2=SET PSK/USE
+#if defined(NEXUS_HAS_DPAD_VK)
+static bool g_vkActive = false;   // true when D-pad is typing on the on-screen keyboard
+static int8_t g_vkRow = 1;        // 0=top bar (EDIT_MSG), 1..4=keyboard rows
+static int8_t g_vkCol = 0;
+#endif
 static bool g_dirty = true;
 static uint32_t g_lastUiMs = 0;
 static uint8_t g_pulseStep = 0;
@@ -2693,8 +2701,15 @@ static void drawCompose(GFX& g) {
                       : (g_editMode == EDIT_MT_KEY)   ? "MT PSK KEY (Base64 / 32 or 64 Hex)"
                       : (g_editMode == EDIT_FREQ)     ? "ENTER FREQ MHz  (e.g. 910.525)"
                       :                                 "MC #CHANNEL or 16B KEY (Hex/Base64)";
-#if defined(NEXUS_HAS_TOUCH_VK)
-  // Touch Compose with built-in On-Screen QWERTY Keyboard + Quick Channel/Presets
+#if defined(NEXUS_HAS_TOUCH_VK) || defined(NEXUS_HAS_DPAD_VK)
+  // On-Screen QWERTY Keyboard (Touch on L2/P45, D-Pad cursor on MeshPager X2)
+  auto vkHi = [&](int r, int c) -> bool {
+#if defined(NEXUS_HAS_DPAD_VK)
+    return g_vkActive && g_vkRow == r && g_vkCol == c;
+#else
+    (void)r; (void)c; return false;
+#endif
+  };
   if (isMsg) {
     char t0[16], t1[16];
     snprintf(t0, sizeof(t0), "MT:%u", unsigned(g_mtChIdx));
@@ -2705,15 +2720,17 @@ static void drawCompose(GFX& g) {
     for (int i = 0; i < 3; ++i) {
       int x = 6 + i * 58;
       bool sel = (int(g_target) == i);
-      g.fillRoundRect(x, 65, 54, 17, 4, sel ? COLS[i] : C_CARD);
-      g.drawRoundRect(x, 65, 54, 17, 4, COLS[i]);
-      g.setTextColor(sel ? C_BG : COLS[i]);
+      bool hi  = vkHi(0, i);
+      g.fillRoundRect(x, 65, 54, 17, 4, hi ? C_CYAN : (sel ? COLS[i] : C_CARD));
+      g.drawRoundRect(x, 65, 54, 17, 4, hi ? C_GOLD : COLS[i]);
+      g.setTextColor((hi || sel) ? C_BG : COLS[i]);
       g.drawCenterString(NAMES[i], x + 27, 69);
     }
     // Channel picker + quick PING button
-    g.fillRoundRect(184, 65, 76, 17, 4, C_CARD2);
-    g.drawRoundRect(184, 65, 76, 17, 4, C_CYAN);
-    g.setTextColor(C_CYAN);
+    bool hiCh = vkHi(0, 3);
+    g.fillRoundRect(184, 65, 76, 17, 4, hiCh ? C_CYAN : C_CARD2);
+    g.drawRoundRect(184, 65, 76, 17, 4, hiCh ? C_GOLD : C_CYAN);
+    g.setTextColor(hiCh ? C_BG : C_CYAN);
     char shortCh[14];
     if (g_target == TGT_BOTH) {
       snprintf(shortCh, sizeof(shortCh), "%.4s/%.4s", g_mtCh[g_mtChIdx].name, g_mcCh[g_mcChIdx].name);
@@ -2723,9 +2740,10 @@ static void drawCompose(GFX& g) {
     }
     g.drawCenterString(shortCh, 222, 69);
 
-    g.fillRoundRect(264, 65, 50, 17, 4, C_CARD2);
-    g.drawRoundRect(264, 65, 50, 17, 4, C_GOLD);
-    g.setTextColor(C_GOLD);
+    bool hiPg = vkHi(0, 4);
+    g.fillRoundRect(264, 65, 50, 17, 4, hiPg ? C_GOLD : C_CARD2);
+    g.drawRoundRect(264, 65, 50, 17, 4, hiPg ? C_TEXT : C_GOLD);
+    g.setTextColor(hiPg ? C_BG : C_GOLD);
     g.drawCenterString("PING", 289, 69);
   } else {
     g.setFont(&fonts::DejaVu9);
@@ -2736,17 +2754,26 @@ static void drawCompose(GFX& g) {
   // Single-line scrolling draft box
   g.fillRoundRect(6, 85, 308, 22, 4, C_CARD2);
   g.drawRoundRect(6, 85, 308, 22, 4, !isMsg ? C_GOLD : C_RED);
-  char shown[38];
-  int start = max(0, g_draftLen - 33);
-  int n = min(33, g_draftLen - start);
-  memcpy(shown, g_draft + start, n);
-  shown[n++] = '_';
-  shown[n] = '\0';
-  g.setFont(&fonts::DejaVu12);
-  g.setTextColor(C_TEXT);
-  g.drawString(shown, 12, 89);
+#if defined(NEXUS_HAS_DPAD_VK)
+  if (isMsg && !g_vkActive && g_draftLen == 0) {
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(C_GOLD);
+    g.drawCenterString("PRESS OK TO TYPE  |  < > SWITCH TABS", 160, 92);
+  } else
+#endif
+  {
+    char shown[38];
+    int start = max(0, g_draftLen - 33);
+    int n = min(33, g_draftLen - start);
+    memcpy(shown, g_draft + start, n);
+    shown[n++] = '_';
+    shown[n] = '\0';
+    g.setFont(&fonts::DejaVu12);
+    g.setTextColor(C_TEXT);
+    g.drawString(shown, 12, 89);
+  }
 
-  // 4-row On-Screen Touch QWERTY Keyboard (y = 110..211) with lowercase, Shift & Caps Lock
+  // 4-row On-Screen QWERTY Keyboard (y = 110..211) with lowercase, Shift & Caps Lock
   static constexpr const char* R0_LOW = "qwertyuiop";
   static constexpr const char* R1_LOW = "asdfghjkl";
   static constexpr const char* R2_LOW = "zxcvbnm";
@@ -2764,24 +2791,27 @@ static void drawCompose(GFX& g) {
   g.setFont(&fonts::DejaVu9);
   for (int i = 0; i < 10; ++i) {
     int x = 5 + i * 31;
-    g.fillRoundRect(x, 110, 29, 23, 4, C_CARD2);
-    g.drawRoundRect(x, 110, 29, 23, 4, C_LINE);
+    bool hi = vkHi(1, i);
+    g.fillRoundRect(x, 110, 29, 23, 4, hi ? C_CYAN : C_CARD2);
+    g.drawRoundRect(x, 110, 29, 23, 4, hi ? C_GOLD : C_LINE);
     char k[2] = {r0[i], 0};
-    g.setTextColor(C_TEXT);
+    g.setTextColor(hi ? C_BG : C_TEXT);
     g.drawCenterString(k, x + 14, 117);
   }
   for (int i = 0; i < 9; ++i) {
     int x = 20 + i * 31;
-    g.fillRoundRect(x, 136, 29, 23, 4, C_CARD2);
-    g.drawRoundRect(x, 136, 29, 23, 4, C_LINE);
+    bool hi = vkHi(2, i);
+    g.fillRoundRect(x, 136, 29, 23, 4, hi ? C_CYAN : C_CARD2);
+    g.drawRoundRect(x, 136, 29, 23, 4, hi ? C_GOLD : C_LINE);
     char k[2] = {r1[i], 0};
-    g.setTextColor(C_TEXT);
+    g.setTextColor(hi ? C_BG : C_TEXT);
     g.drawCenterString(k, x + 14, 143);
   }
   // Row 2 Left: Shift / Caps Lock key (or ABC when in symbols)
-  uint16_t shFill = g_vkSymbols ? C_CARD : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_CARD));
-  uint16_t shBrd  = g_vkSymbols ? C_CYAN : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_SOFT));
-  uint16_t shTxt  = g_vkSymbols ? C_CYAN : (g_vkCase != 0 ? C_BG : C_SOFT);
+  bool hiSh = vkHi(3, 0);
+  uint16_t shFill = hiSh ? C_CYAN : (g_vkSymbols ? C_CARD : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_CARD)));
+  uint16_t shBrd  = hiSh ? C_GOLD : (g_vkSymbols ? C_CYAN : (g_vkCase == 2 ? C_CYAN : (g_vkCase == 1 ? C_GOLD : C_SOFT)));
+  uint16_t shTxt  = hiSh ? C_BG   : (g_vkSymbols ? C_CYAN : (g_vkCase != 0 ? C_BG : C_SOFT));
   const char* shLbl = g_vkSymbols ? "abc" : (g_vkCase == 2 ? "CAPS" : (g_vkCase == 1 ? "SHFT" : "abc"));
   g.fillRoundRect(5, 162, 42, 23, 4, shFill);
   g.drawRoundRect(5, 162, 42, 23, 4, shBrd);
@@ -2789,37 +2819,43 @@ static void drawCompose(GFX& g) {
   g.drawCenterString(shLbl, 26, 169);
   for (int i = 0; i < 7; ++i) {
     int x = 51 + i * 31;
-    g.fillRoundRect(x, 162, 29, 23, 4, C_CARD2);
-    g.drawRoundRect(x, 162, 29, 23, 4, C_LINE);
+    bool hi = vkHi(3, i + 1);
+    g.fillRoundRect(x, 162, 29, 23, 4, hi ? C_CYAN : C_CARD2);
+    g.drawRoundRect(x, 162, 29, 23, 4, hi ? C_GOLD : C_LINE);
     char k[2] = {r2[i], 0};
-    g.setTextColor(C_TEXT);
+    g.setTextColor(hi ? C_BG : C_TEXT);
     g.drawCenterString(k, x + 14, 169);
   }
-  g.fillRoundRect(270, 162, 45, 23, 4, C_RED_DK);
-  g.drawRoundRect(270, 162, 45, 23, 4, C_RED);
+  bool hiDel = vkHi(3, 8);
+  g.fillRoundRect(270, 162, 45, 23, 4, hiDel ? C_RED : C_RED_DK);
+  g.drawRoundRect(270, 162, 45, 23, 4, hiDel ? C_GOLD : C_RED);
   g.setTextColor(C_TEXT);
   g.drawCenterString("DEL", 292, 169);
 
   // Row 3: ESC | #123/ABC | SPACE | SEND/SAVE
-  g.fillRoundRect(5, 188, 44, 23, 4, C_CARD);
-  g.drawRoundRect(5, 188, 44, 23, 4, C_LINE);
-  g.setTextColor(C_SOFT);
+  bool hiEsc = vkHi(4, 0);
+  g.fillRoundRect(5, 188, 44, 23, 4, hiEsc ? C_CYAN : C_CARD);
+  g.drawRoundRect(5, 188, 44, 23, 4, hiEsc ? C_GOLD : C_LINE);
+  g.setTextColor(hiEsc ? C_BG : C_SOFT);
   g.drawCenterString("ESC", 27, 195);
 
-  g.fillRoundRect(53, 188, 46, 23, 4, g_vkSymbols ? C_CYAN : C_CARD);
-  g.drawRoundRect(53, 188, 46, 23, 4, C_CYAN);
-  g.setTextColor(g_vkSymbols ? C_BG : C_CYAN);
+  bool hiSym = vkHi(4, 1);
+  g.fillRoundRect(53, 188, 46, 23, 4, (hiSym || g_vkSymbols) ? C_CYAN : C_CARD);
+  g.drawRoundRect(53, 188, 46, 23, 4, hiSym ? C_GOLD : C_CYAN);
+  g.setTextColor((hiSym || g_vkSymbols) ? C_BG : C_CYAN);
   g.drawCenterString(g_vkSymbols ? "ABC" : "#123", 76, 195);
 
-  g.fillRoundRect(103, 188, 126, 23, 4, C_CARD2);
-  g.drawRoundRect(103, 188, 126, 23, 4, C_LINE);
-  g.setTextColor(C_MUTED);
+  bool hiSp = vkHi(4, 2);
+  g.fillRoundRect(103, 188, 126, 23, 4, hiSp ? C_CYAN : C_CARD2);
+  g.drawRoundRect(103, 188, 126, 23, 4, hiSp ? C_GOLD : C_LINE);
+  g.setTextColor(hiSp ? C_BG : C_MUTED);
   g.drawCenterString("SPACE", 166, 195);
 
+  bool hiSend = vkHi(4, 3);
   uint16_t actCol = !isMsg ? C_GOLD : C_MT;
-  g.fillRoundRect(233, 188, 82, 23, 4, g_draftLen > 0 ? actCol : C_CARD);
-  g.drawRoundRect(233, 188, 82, 23, 4, actCol);
-  g.setTextColor(g_draftLen > 0 ? C_BG : C_MUTED);
+  g.fillRoundRect(233, 188, 82, 23, 4, (hiSend || g_draftLen > 0) ? actCol : C_CARD);
+  g.drawRoundRect(233, 188, 82, 23, 4, hiSend ? C_TEXT : actCol);
+  g.setTextColor((hiSend || g_draftLen > 0) ? C_BG : C_MUTED);
   g.drawCenterString(!isMsg ? "SAVE" : "SEND", 274, 195);
   drawToast(g);
 #else
@@ -3253,7 +3289,7 @@ static void drawSettings(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(C_GOLD);
-  g.drawString(g_setPage == 0 ? "SET 1/2" : "SET 2/2", 8, 65);
+  g.drawString(g_setPage == 0 ? "SET 1/3" : (g_setPage == 1 ? "SET 2/3" : "SET 3/3"), 8, 65);
 
   // Tappable [F] RF SUITE pill in header
   g.fillRoundRect(68, 63, 60, 12, 3, C_MC_DK);
@@ -3313,7 +3349,7 @@ static void drawSettings(GFX& g) {
     vCols[3] = C_TEXT;
     vCols[4] = g_relayEnabled ? C_MT : C_RED_HI;
     vCols[5] = C_CYAN;
-  } else {
+  } else if (g_setPage == 1) {
     static constexpr uint8_t BRT_PCT[4] = {25, 50, 75, 100};
     static constexpr const char* SCR_LONG[4] = {"Always On", "30 sec", "60 sec", "90 sec"};
     static constexpr const char* UPD_LONG[4] = {"Off", "On Boot", "Every 6h", "Every 24h"};
@@ -3328,20 +3364,41 @@ static void drawSettings(GFX& g) {
     } else {
       snprintf(v4, sizeof(v4), "OPEN >");
     }
-    snprintf(v5, sizeof(v5), "PAGE 2/2");
+    snprintf(v5, sizeof(v5), "RF / PWR >");
 
     labels[0] = "[P] TX Power";
     labels[1] = "[1-4] Brightness";
     labels[2] = "[T] Screen Timeout";
     labels[3] = "[U] Auto-Update";
     labels[4] = "[O] Wi-Fi / Cloud OTA";
-    labels[5] = "< Back to Mesh Settings";
+    labels[5] = "Tools & Power";
 
     vCols[0] = C_GOLD;
     vCols[1] = C_CYAN;
     vCols[2] = (g_scrTimeoutIdx == 0) ? C_SOFT : C_MT;
     vCols[3] = (g_updCheckIdx == 0) ? C_SOFT : C_MT;
     vCols[4] = updReady ? C_GOLD : C_TEXT;
+    vCols[5] = C_RED_HI;
+  } else {
+    snprintf(v0, sizeof(v0), "OPEN >");
+    snprintf(v1, sizeof(v1), "%s >", REGIONS[g_regionIdx].code);
+    snprintf(v2, sizeof(v2), "RESTART >");
+    snprintf(v3, sizeof(v3), "SHUTDOWN >");
+    snprintf(v4, sizeof(v4), "%s", FW_VER);
+    snprintf(v5, sizeof(v5), "PAGE 3/3");
+
+    labels[0] = "[F] RF Suite";
+    labels[1] = "[G] LoRa Region";
+    labels[2] = "Reboot Device";
+    labels[3] = "Power Off Device";
+    labels[4] = BOARD_NAME;
+    labels[5] = "< Back to Mesh Settings";
+
+    vCols[0] = C_CYAN;
+    vCols[1] = C_MT;
+    vCols[2] = C_GOLD;
+    vCols[3] = C_RED_HI;
+    vCols[4] = C_SOFT;
     vCols[5] = C_GOLD;
   }
 
@@ -3411,14 +3468,17 @@ static void drawChannels(GFX& g) {
   }
 
   // Bottom action buttons: [RENAME] [KEY / PATH] [SET PSK / USE CH]
-  g.fillRoundRect(8, 188, 98, 22, 4, C_CARD2);
-  g.drawRoundRect(8, 188, 98, 22, 4, C_GOLD);
-  g.setTextColor(C_GOLD);
+  bool a0 = g_chActFocus && g_chActIdx == 0;
+  bool a1 = g_chActFocus && g_chActIdx == 1;
+  bool a2 = g_chActFocus && g_chActIdx == 2;
+  g.fillRoundRect(8, 188, 98, 22, 4, a0 ? C_GOLD : C_CARD2);
+  g.drawRoundRect(8, 188, 98, 22, 4, a0 ? C_TEXT : C_GOLD);
+  g.setTextColor(a0 ? C_BG : C_GOLD);
   g.drawCenterString("[E] RENAME", 57, 194);
 
-  g.fillRoundRect(111, 188, 102, 22, 4, C_CARD2);
-  g.drawRoundRect(111, 188, 102, 22, 4, C_CYAN);
-  g.setTextColor(C_CYAN);
+  g.fillRoundRect(111, 188, 102, 22, 4, a1 ? C_CYAN : C_CARD2);
+  g.drawRoundRect(111, 188, 102, 22, 4, a1 ? C_TEXT : C_CYAN);
+  g.setTextColor(a1 ? C_BG : C_CYAN);
   if (isMt) {
     char kLbl[18];
     if (g_mtCh[g_chEditSlot].pskId == 0) snprintf(kLbl, sizeof(kLbl), "[K] AES%u", g_mtCh[g_chEditSlot].customPskLen == 32 ? 256 : 128);
@@ -3430,8 +3490,8 @@ static void drawChannels(GFX& g) {
     g.drawCenterString(pLbl, 162, 194);
   }
 
-  g.fillRoundRect(218, 188, 94, 22, 4, isMt ? C_MT : C_MC);
-  g.drawRoundRect(218, 188, 94, 22, 4, C_TEXT);
+  g.fillRoundRect(218, 188, 94, 22, 4, a2 ? C_GOLD : (isMt ? C_MT : C_MC));
+  g.drawRoundRect(218, 188, 94, 22, 4, a2 ? C_RED : C_TEXT);
   g.setTextColor(C_BG);
   g.drawCenterString(isMt ? "[P] SET PSK" : "USE CH", 265, 194);
   drawToast(g);
@@ -4246,6 +4306,11 @@ static void openEditor(EditMode mode) {
     g_draftLen = 0;
   }
   g_screen = SCR_COMPOSE;
+#if defined(NEXUS_HAS_DPAD_VK)
+  g_vkActive = true;
+  g_vkRow = 1;
+  g_vkCol = 0;
+#endif
   g_dirty = true;
 }
 
@@ -4288,6 +4353,8 @@ static void openChannels(uint8_t net) {
   if (g_screen == SCR_RF) leaveRfSuite(SCR_CHANNELS);
   g_chEditNet = (net == 1) ? 1 : 0;
   g_chEditSlot = (g_chEditNet == 0) ? g_mtChIdx : g_mcChIdx;
+  g_chActFocus = false;
+  g_chActIdx = 0;
   g_screen = SCR_CHANNELS;
   g_dirty = true;
 }
@@ -4590,6 +4657,37 @@ static void activateRegionRow(int row, int dir = 1) {
   g_dirty = true;
 }
 
+static void performDeviceReboot() {
+  tft.fillScreen(C_BG);
+  tft.setFont(&fonts::DejaVu12);
+  tft.setTextColor(C_GOLD);
+  tft.drawCenterString("Rebooting...", 160, 114);
+  delay(300);
+  ESP.restart();
+}
+
+static void performDevicePowerOff() {
+  tft.fillScreen(C_BG);
+  tft.setFont(&fonts::DejaVu12);
+  tft.setTextColor(C_RED_HI);
+  tft.drawCenterString("Powering off...", 160, 108);
+  tft.setFont(&fonts::DejaVu9);
+  tft.setTextColor(C_SOFT);
+  tft.drawCenterString("Unplug USB if still lit", 160, 130);
+  delay(400);
+#if defined(NEXUS_BOARD_X2)
+  x2PowerOff();
+  // Wait for side power button release if held, then deep-sleep if USB 5V keeps MCU alive
+  uint32_t t0 = millis();
+  while (digitalRead(X2_BTN_PWR_GPIO) == HIGH && (millis() - t0) < 2000u) delay(20);
+  tft.setBrightness(0);
+  esp_deep_sleep_start();
+#else
+  tft.setBrightness(0);
+  esp_deep_sleep_start();
+#endif
+}
+
 static void activateSettingRow(int row, int touchX = -1) {
   (void)touchX;
   g_setRow = constrain(row, 0, 5);
@@ -4621,7 +4719,7 @@ static void activateSettingRow(int row, int touchX = -1) {
         g_dirty = true;
         break;
     }
-  } else {
+  } else if (g_setPage == 1) {
     switch (g_setRow) {
       case 0: {
         g_txPower = (g_txPower == 10) ? 17 : ((g_txPower == 17) ? 22 : 10);
@@ -4652,6 +4750,34 @@ static void activateSettingRow(int row, int touchX = -1) {
       case 4:
         enterOtaMode();
         break;
+      case 5:
+        g_setPage = 2;
+        g_setRow = 0;
+        g_dirty = true;
+        break;
+    }
+  } else {
+    switch (g_setRow) {
+      case 0:
+        openRfSuite(rf::RF_TAB_SUBGHZ);
+        break;
+      case 1:
+        g_screen = SCR_REGION;
+        g_regRow = 0;
+        g_dirty = true;
+        break;
+      case 2:
+        performDeviceReboot();
+        break;
+      case 3:
+        performDevicePowerOff();
+        break;
+      case 4: {
+        char info[48];
+        snprintf(info, sizeof(info), "%s · %s · %s", BOARD_NAME, RADIO_LABEL, FW_VER);
+        showToast(info);
+        break;
+      }
       case 5:
         g_setPage = 0;
         g_setRow = 5;
@@ -4807,7 +4933,7 @@ static void handleTouchAt(int x, int y) {
       else if (g_screen == SCR_MSG) { g_screen = SCR_INBOX; g_dirty = true; }
       else openInbox(INBOX_ALL, false);
     } else if (tab == 4) {
-      if (g_screen == SCR_SETTINGS) { g_setPage ^= 1u; g_setRow = 0; }
+      if (g_screen == SCR_SETTINGS) { g_setPage = uint8_t((g_setPage + 1) % 3); g_setRow = 0; }
       else { g_screen = SCR_SETTINGS; g_setPage = 0; g_setRow = 0; }
       g_dirty = true;
     } else {
@@ -5388,8 +5514,8 @@ static void handleKey(char c) {
     if (c == '\r' || c == '\n') { selectChannelSlot(g_chEditNet, g_chEditSlot); return; }
   }
 
-  if (g_screen == SCR_SETTINGS && g_setPage == 1 && (c == 0x1B || c == '\b')) {
-    g_setPage = 0; g_setRow = 5; g_dirty = true; return;
+  if (g_screen == SCR_SETTINGS && g_setPage > 0 && (c == 0x1B || c == '\b')) {
+    g_setPage--; g_setRow = 5; g_dirty = true; return;
   }
   switch (lc) {
     case 'h': g_screen = SCR_HOME; g_dirty = true; break;
@@ -5406,7 +5532,7 @@ static void handleKey(char c) {
       break;
     case 'l': g_screen = SCR_LOG;   g_logScroll = 0;   g_dirty = true; break;
     case 's':
-      if (g_screen == SCR_SETTINGS) { g_setPage ^= 1u; g_setRow = 0; }
+      if (g_screen == SCR_SETTINGS) { g_setPage = uint8_t((g_setPage + 1) % 3); g_setRow = 0; }
       else { g_screen = SCR_SETTINGS; g_setPage = 0; g_setRow = 0; }
       g_dirty = true;
       break;
@@ -5472,9 +5598,124 @@ static void handleKey(char c) {
   }
 }
 
+#if defined(NEXUS_HAS_DPAD_VK)
+static int dpadVkRowCols(int row) {
+  switch (row) {
+    case 0: return 5;  // MT, MC, BOTH, CH, PING
+    case 1: return 10; // qwertyuiop / 1234567890
+    case 2: return 9;  // asdfghjkl  / #-/:!?.,@
+    case 3: return 9;  // SHFT + zxcvbnm + DEL
+    default: return 4; // ESC, #123, SPACE, SEND/SAVE
+  }
+}
+
+static void dpadVkMove(int dr, int dc) {
+  int minRow = (g_editMode == EDIT_MSG) ? 0 : 1;
+  int maxRow = 4;
+  int oldCols = dpadVkRowCols(g_vkRow);
+  if (dr != 0) {
+    int nr = int(g_vkRow) + dr;
+    if (nr < minRow) nr = maxRow;
+    else if (nr > maxRow) nr = minRow;
+    int newCols = dpadVkRowCols(nr);
+    g_vkCol = int8_t((int(g_vkCol) * newCols) / oldCols);
+    if (g_vkCol >= newCols) g_vkCol = int8_t(newCols - 1);
+    g_vkRow = int8_t(nr);
+  }
+  if (dc != 0) {
+    int cols = dpadVkRowCols(g_vkRow);
+    g_vkCol = int8_t((int(g_vkCol) + cols + dc) % cols);
+  }
+  g_dirty = true;
+}
+
+static void dpadVkConfirm() {
+  bool isMsg = (g_editMode == EDIT_MSG);
+  static constexpr const char* R0_LOW = "qwertyuiop";
+  static constexpr const char* R1_LOW = "asdfghjkl";
+  static constexpr const char* R2_LOW = "zxcvbnm";
+  static constexpr const char* R0_UP  = "QWERTYUIOP";
+  static constexpr const char* R1_UP  = "ASDFGHJKL";
+  static constexpr const char* R2_UP  = "ZXCVBNM";
+  static constexpr const char* R0_SYM = "1234567890";
+  static constexpr const char* R1_SYM = "#-/:!?.,@";
+  static constexpr const char* R2_SYM = "+=_$%&*";
+  bool upper = (g_vkCase != 0);
+  int maxLen = isMsg ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
+  auto pushCh = [&](char ch) {
+    if (g_draftLen < maxLen) {
+      g_draft[g_draftLen++] = ch;
+      g_draft[g_draftLen] = '\0';
+      if (!g_vkSymbols && g_vkCase == 1) g_vkCase = 0;
+      g_dirty = true;
+    }
+  };
+  if (g_vkRow == 0 && isMsg) {
+    if (g_vkCol < 3) { g_target = TxTarget(g_vkCol); g_dirty = true; }
+    else if (g_vkCol == 3) { g_vkActive = false; openChannels(g_target == TGT_MC ? 1 : 0); }
+    else { strncpy(g_draft, "PING", sizeof(g_draft) - 1); g_draftLen = 4; g_dirty = true; }
+  } else if (g_vkRow == 1) {
+    pushCh((g_vkSymbols ? R0_SYM : (upper ? R0_UP : R0_LOW))[g_vkCol]);
+  } else if (g_vkRow == 2) {
+    pushCh((g_vkSymbols ? R1_SYM : (upper ? R1_UP : R1_LOW))[g_vkCol]);
+  } else if (g_vkRow == 3) {
+    if (g_vkCol == 0) {
+      if (g_vkSymbols) g_vkSymbols = false;
+      else g_vkCase = (g_vkCase + 1) % 3;
+      g_dirty = true;
+    } else if (g_vkCol == 8) {
+      if (g_draftLen > 0) { g_draft[--g_draftLen] = '\0'; g_dirty = true; }
+    } else {
+      pushCh((g_vkSymbols ? R2_SYM : (upper ? R2_UP : R2_LOW))[g_vkCol - 1]);
+    }
+  } else {
+    if (g_vkCol == 0) {
+      g_vkActive = false;
+      g_vkSymbols = false;
+      if (!isMsg) g_screen = cancelEditorScreen();
+      g_dirty = true;
+    } else if (g_vkCol == 1) {
+      g_vkSymbols = !g_vkSymbols;
+      g_dirty = true;
+    } else if (g_vkCol == 2) {
+      pushCh(' ');
+    } else {
+      g_vkActive = false;
+      submitCompose();
+    }
+  }
+}
+#endif
+
 static void handleNavEvent(uint8_t ev) {
   if (wakeGate()) return;
   // 1=UP, 2=DOWN, 3=LEFT, 4=RIGHT, 5=CLICK/SELECT, 6=HOME, 7=CANCEL
+#if defined(NEXUS_HAS_DPAD_VK)
+  if (g_screen == SCR_COMPOSE) {
+    if (g_vkActive) {
+      if (ev == 1)      dpadVkMove(-1, 0);
+      else if (ev == 2) dpadVkMove(1, 0);
+      else if (ev == 3) dpadVkMove(0, -1);
+      else if (ev == 4) dpadVkMove(0, 1);
+      else if (ev == 5) dpadVkConfirm();
+      else if (ev == 6) { g_vkActive = false; g_screen = SCR_HOME; g_dirty = true; }
+      else if (ev == 7) {
+        g_vkActive = false;
+        g_vkSymbols = false;
+        if (g_editMode != EDIT_MSG) g_screen = cancelEditorScreen();
+        g_dirty = true;
+      }
+      return;
+    }
+    if (ev == 5) {
+      g_vkActive = true;
+      g_vkRow = 1;
+      g_vkCol = 0;
+      g_dirty = true;
+      return;
+    }
+  }
+#endif
   if (g_screen == SCR_OTA) {
     if (!g_ota.uploading && !g_ota.cloudBusy) {
       if (ev == 5 && g_wifiSsid[0]) triggerCloudOta(false);
@@ -5545,8 +5786,17 @@ static void handleNavEvent(uint8_t ev) {
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 4) % 5); g_dirty = true; }
     else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 4) % 5); g_dirty = true; }
     else if (g_screen == SCR_CHANNELS) {
-      g_chEditSlot = uint8_t((g_chEditSlot + MAX_CH - 1) % MAX_CH);
-      selectChannelSlot(g_chEditNet, g_chEditSlot);
+      if (g_chActFocus) {
+        g_chActFocus = false;
+        g_chEditSlot = MAX_CH - 1;
+        g_dirty = true;
+      } else if (g_chEditSlot == 0) {
+        g_chActFocus = true;
+        g_dirty = true;
+      } else {
+        g_chEditSlot--;
+        selectChannelSlot(g_chEditNet, g_chEditSlot);
+      }
     }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + MAX_CH - 1) % MAX_CH));
@@ -5559,8 +5809,18 @@ static void handleNavEvent(uint8_t ev) {
     else if (g_screen == SCR_REGION) { g_regRow = uint8_t((g_regRow + 1) % 5); g_dirty = true; }
     else if (g_screen == SCR_CUSTOM_RF) { g_crfRow = uint8_t((g_crfRow + 1) % 5); g_dirty = true; }
     else if (g_screen == SCR_CHANNELS) {
-      g_chEditSlot = uint8_t((g_chEditSlot + 1) % MAX_CH);
-      selectChannelSlot(g_chEditNet, g_chEditSlot);
+      if (g_chActFocus) {
+        g_chActFocus = false;
+        g_chEditSlot = 0;
+        selectChannelSlot(g_chEditNet, g_chEditSlot);
+      } else if (g_chEditSlot + 1 >= MAX_CH) {
+        g_chActFocus = true;
+        g_chActIdx = 0;
+        g_dirty = true;
+      } else {
+        g_chEditSlot++;
+        selectChannelSlot(g_chEditNet, g_chEditSlot);
+      }
     }
     else if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
       if (g_target == TGT_MC) selectChannelSlot(1, uint8_t((g_mcChIdx + 1) % MAX_CH));
@@ -5576,7 +5836,8 @@ static void handleNavEvent(uint8_t ev) {
     } else if (g_screen == SCR_CUSTOM_RF) {
       activateCustomRfRow(g_crfRow, -1, false);
     } else if (g_screen == SCR_CHANNELS) {
-      g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true;
+      if (g_chActFocus) { g_chActIdx = uint8_t((g_chActIdx + 2) % 3); g_dirty = true; }
+      else { g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true; }
     } else if (g_screen != SCR_COMPOSE || g_editMode == EDIT_MSG) {
       g_screen = Screen((int(g_screen) + 4) % 5); g_dirty = true;
     }
@@ -5588,7 +5849,8 @@ static void handleNavEvent(uint8_t ev) {
     } else if (g_screen == SCR_CUSTOM_RF) {
       activateCustomRfRow(g_crfRow, 1, false);
     } else if (g_screen == SCR_CHANNELS) {
-      g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true;
+      if (g_chActFocus) { g_chActIdx = uint8_t((g_chActIdx + 1) % 3); g_dirty = true; }
+      else { g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true; }
     } else if (g_screen != SCR_COMPOSE || g_editMode == EDIT_MSG) {
       g_screen = Screen((int(g_screen) + 1) % 5); g_dirty = true;
     }
@@ -5602,7 +5864,17 @@ static void handleNavEvent(uint8_t ev) {
     } else if (g_screen == SCR_CUSTOM_RF) {
       activateCustomRfRow(g_crfRow, 1, false);
     } else if (g_screen == SCR_CHANNELS) {
-      selectChannelSlot(g_chEditNet, g_chEditSlot);
+      if (g_chActFocus) {
+        if (g_chActIdx == 0) openEditor(g_chEditNet == 0 ? EDIT_MT_CH : EDIT_MC_CH);
+        else if (g_chActIdx == 1) cycleChannelKey(g_chEditNet, g_chEditSlot);
+        else if (g_chEditNet == 0) openEditor(EDIT_MT_KEY);
+        else { selectChannelSlot(1, g_chEditSlot); g_chActFocus = false; g_screen = SCR_SETTINGS; g_dirty = true; }
+      } else {
+        selectChannelSlot(g_chEditNet, g_chEditSlot);
+        g_chActFocus = true;
+        g_chActIdx = 0;
+        g_dirty = true;
+      }
     } else if (g_screen == SCR_SETTINGS) {
       activateSettingRow(g_setRow);
     } else {
@@ -5611,8 +5883,8 @@ static void handleNavEvent(uint8_t ev) {
   } else if (ev == 6) {
     g_screen = SCR_HOME; g_dirty = true;
   } else if (ev == 7) {
-    if (g_screen == SCR_SETTINGS && g_setPage == 1) {
-      g_setPage = 0; g_setRow = 5; g_dirty = true;
+    if (g_screen == SCR_SETTINGS && g_setPage > 0) {
+      g_setPage--; g_setRow = 5; g_dirty = true;
     } else {
       g_screen = (g_screen == SCR_CUSTOM_RF) ? SCR_REGION
                : (g_screen == SCR_CHANNELS || g_screen == SCR_REGION) ? SCR_SETTINGS
@@ -6243,20 +6515,17 @@ void loop() {
     uint8_t x2Nav = x2PollNavButton();
     if (x2Nav) handleNavEvent(x2Nav);
     // Power/Wake button on GPIO 9 (active-HIGH): short press = sleep/wake, hold >= 2.5s = power off
+    static bool pwrArmed = false;
     static bool pwrDown = false;
     static uint32_t pwrDownMs = 0;
     bool curPwr = (digitalRead(X2_BTN_PWR_GPIO) == HIGH);
+    if (!curPwr) pwrArmed = true; // require at least one released read after boot
     uint32_t pnow = millis();
-    if (curPwr && !pwrDown) {
+    if (pwrArmed && curPwr && !pwrDown) {
       pwrDown = true;
       pwrDownMs = pnow;
-    } else if (curPwr && pwrDown && (pnow - pwrDownMs) >= 2500u) {
-      tft.fillScreen(C_BG);
-      tft.setFont(&fonts::DejaVu12);
-      tft.setTextColor(C_GOLD);
-      tft.drawCenterString("Powering off...", 160, 114);
-      delay(250);
-      x2PowerOff();
+    } else if (pwrArmed && curPwr && pwrDown && (pnow - pwrDownMs) >= 2500u) {
+      performDevicePowerOff();
     } else if (!curPwr && pwrDown) {
       pwrDown = false;
       if ((pnow - pwrDownMs) < 1500u) {
