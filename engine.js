@@ -33,6 +33,7 @@ export function variant(board,chip,rev,size){
   check(board==='D1001'&&rev>=301&&rev<=399,'Unsupported P4 revision. Tab5 requires an early P4.');
   return 'D1001-postv3';
  }
+ if(board==='X2')return 'X2aio';
  return board;
 }
 export async function group(seed){
@@ -75,7 +76,7 @@ export async function assemble(board,rev,packed,g,key,size){
  const expected=variant(board,boards[board][2],rev,size);
  key??=expected;
  check(key===expected||(board==='L2'&&['L2aio','L2stable','L2channels','L2remote','L2pin','L2pinRemote'].includes(key))||
-  (board==='M9'&&key==='M9aio')||(board==='Deck'&&key==='DeckAio')||(board==='P45'&&key==='P45aio')||
+  (board==='M9'&&key==='M9aio')||(board==='Deck'&&key==='DeckAio')||(board==='P45'&&key==='P45aio')||(board==='X2'&&key==='X2aio')||
   (board==='D1001'&&[expected.replace('D1001-','D1001-live-'),expected.replace('D1001-','D1001-command-')].includes(key)),'Wrong firmware variant.');
  const chip=boards[board][2],spec=images[key],p4=chip==='ESP32-P4';
  check(await sha(packed)===spec.sha,'Firmware failed SHA-256 verification. Reload the page.');
