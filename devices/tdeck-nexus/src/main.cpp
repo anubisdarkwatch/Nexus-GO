@@ -29,7 +29,7 @@
   static constexpr const char* RADIO_LABEL   = "SX1262";
 #elif defined(NEXUS_BOARD_X2)
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.39-aio";
+  static constexpr const char* FW_VER        = "0.8.40-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -5569,7 +5569,7 @@ static void handleNavEvent(uint8_t ev) {
     else if (g_screen == SCR_INBOX) { g_inboxScroll++; g_dirty = true; }
     else if (g_screen == SCR_LOG) { g_logScroll++; g_dirty = true; }
   } else if (ev == 3) {
-    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
+    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG && g_draft[0] != '\0') {
       g_target = TxTarget((int(g_target) + 2) % 3); g_dirty = true;
     } else if (g_screen == SCR_REGION) {
       activateRegionRow(g_regRow, -1);
@@ -5577,11 +5577,11 @@ static void handleNavEvent(uint8_t ev) {
       activateCustomRfRow(g_crfRow, -1, false);
     } else if (g_screen == SCR_CHANNELS) {
       g_chEditNet = 0; g_chEditSlot = g_mtChIdx; g_dirty = true;
-    } else if (g_screen != SCR_COMPOSE) {
+    } else if (g_screen != SCR_COMPOSE || g_editMode == EDIT_MSG) {
       g_screen = Screen((int(g_screen) + 4) % 5); g_dirty = true;
     }
   } else if (ev == 4) {
-    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG) {
+    if (g_screen == SCR_COMPOSE && g_editMode == EDIT_MSG && g_draft[0] != '\0') {
       g_target = TxTarget((int(g_target) + 1) % 3); g_dirty = true;
     } else if (g_screen == SCR_REGION) {
       activateRegionRow(g_regRow, 1);
@@ -5589,7 +5589,7 @@ static void handleNavEvent(uint8_t ev) {
       activateCustomRfRow(g_crfRow, 1, false);
     } else if (g_screen == SCR_CHANNELS) {
       g_chEditNet = 1; g_chEditSlot = g_mcChIdx; g_dirty = true;
-    } else if (g_screen != SCR_COMPOSE) {
+    } else if (g_screen != SCR_COMPOSE || g_editMode == EDIT_MSG) {
       g_screen = Screen((int(g_screen) + 1) % 5); g_dirty = true;
     }
   } else if (ev == 5) {

@@ -218,7 +218,7 @@ public:
       cfg.offset_y         = 0;
       cfg.offset_rotation  = 1; // Landscape with setRotation(0)
       cfg.invert           = true;
-      cfg.rgb_order        = true;
+      cfg.rgb_order        = false; // ST7789P3 uses standard RGB (MADCTL bit3=0)
       cfg.dlen_16bit       = false;
       cfg.bus_shared       = false;
       _panel.config(cfg);
