@@ -1,5 +1,6 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.38
-// Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.39
+// Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro,
+//           Seeed SenseCAP MeshPager X2 (LR2021), Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
 
@@ -11,7 +12,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.38-aio";
+  static constexpr const char* FW_VER        = "0.8.39-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,16 +21,24 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.38-aio";
+  static constexpr const char* FW_VER        = "0.8.39-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
   static constexpr const char* BOARD_PREFIX  = "L2PRO";
   static constexpr const char* RADIO_LABEL   = "SX1262";
+#elif defined(NEXUS_BOARD_X2)
+  #include "board_x2.h"
+  static constexpr const char* FW_VER        = "0.8.39-aio";
+  static constexpr const char* BOARD_OTA_KEY = "X2aio";
+  static constexpr const char* BOARD_NAME    = "MeshPager X2";
+  static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
+  static constexpr const char* BOARD_PREFIX  = "X2";
+  static constexpr const char* RADIO_LABEL   = "LR2021";
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.38-aio";
+  static constexpr const char* FW_VER        = "0.8.39-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +50,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.38-comm";
+  static constexpr const char* FW_VER        = "0.8.39-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -105,6 +114,9 @@ static LR1110 radio(&loraMod);
 #elif defined(NEXUS_BOARD_L2)
 static Module loraMod(L2_LORA_CS, L2_LORA_DIO1, L2_LORA_RST, L2_LORA_BUSY, SPI);
 static SX1262 radio(&loraMod);
+#elif defined(NEXUS_BOARD_X2)
+static Module loraMod(X2_LORA_CS, X2_LORA_DIO1, RADIOLIB_NC, X2_LORA_BUSY, SPI);
+static LR2021 radio(&loraMod);
 #elif defined(NEXUS_BOARD_P45)
 static P45RadioHal g_p45Hal;
 static Module loraMod(&g_p45Hal, P45_LORA_CS, P45_LORA_DIO1, P45_LORA_RST, P45_LORA_BUSY);
@@ -121,6 +133,8 @@ static const char* const g_flasherSignature __attribute__((used)) =
   "THINKNODE M9 NEXUS AIO [NEXUS MT] [NEXUS MC] MeshCore v%u BLE pairing";
 #elif defined(NEXUS_BOARD_L2)
   "L2 PRO NEXUS AIO [NEXUS MT] [NEXUS MC] MeshCore v%u BLE pairing";
+#elif defined(NEXUS_BOARD_X2)
+  "MESHPAGER X2 NEXUS AIO LR2021 320X240";
 #elif defined(NEXUS_BOARD_P45)
   "CROWPANEL P4 5 NEXUS AIO 800X480 SX1262";
 #else
@@ -565,6 +579,8 @@ static float readBatteryVolts() {
   return (mv * 2.0f) / 1000.0f;
 #elif defined(NEXUS_BOARD_L2)
   return l2ReadBatteryVolts();
+#elif defined(NEXUS_BOARD_X2)
+  return x2ReadBatteryVolts();
 #elif defined(NEXUS_BOARD_P45)
   return p45ReadBatteryVolts();
 #else
@@ -895,8 +911,12 @@ static void emitJsonRx(uint8_t prof, const uint8_t* buf, size_t len, float rssi,
 
 // ---------- SX1262 / LR1110 Profile Tuning & Zero-Drop CAD_GOTO_RX EDF CAD ----------
 static void applyRadioRxPatches() {
+#if defined(NEXUS_BOARD_X2)
+  radio.setRxBoostedGainMode(7); // LR2021 max RX gain boost (0..7)
+#else
   radio.setRxBoostedGainMode(true);
-#if !defined(NEXUS_BOARD_M9)
+#endif
+#if !defined(NEXUS_BOARD_M9) && !defined(NEXUS_BOARD_X2)
   // Semtech/Meshtastic 2.8 SX1262 register 0x08B5 bit 0 patch for improved RX sensitivity
   loraMod.SPIsetRegValue(0x08B5, 0x01, 0, 0);
 #endif
@@ -910,7 +930,7 @@ static bool tuneProfile(uint8_t idx) {
   int16_t st = radio.standby();
   if (st == RADIOLIB_ERR_NONE) st = radio.setFrequency(p.freqMhz);
   if (st == RADIOLIB_ERR_NONE) st = radio.setBandwidth(p.bwKhz);
-#if !defined(NEXUS_BOARD_M9)
+#if !defined(NEXUS_BOARD_M9) && !defined(NEXUS_BOARD_X2)
   // Semtech SX1262 Datasheet §15.1: RadioLib's setBandwidth() & startChannelScan() do NOT
   // run fixSensitivity(). Bit 2 of 0x0889 MUST be 0 for 500 kHz LoRa (LongTurbo) and 1 otherwise.
   if (st == RADIOLIB_ERR_NONE) {
@@ -954,7 +974,7 @@ static constexpr RadioLibIrqFlags_t CAD_GOTO_RX_DIO_MASK =
   (1UL << RADIOLIB_IRQ_TIMEOUT);
 
 static uint8_t cadSymCode(uint8_t syms) {
-#if defined(NEXUS_BOARD_M9)
+#if defined(NEXUS_BOARD_M9) || defined(NEXUS_BOARD_X2)
   if (syms <= 1) return 1;
   if (syms <= 2) return 2;
   if (syms <= 4) return 4;
@@ -982,6 +1002,10 @@ static bool startEdfCad(uint8_t prof, const phy::CadParams& cad) {
       .detPeak  = RADIOLIB_LR11X0_CAD_PARAM_DEFAULT,
       .detMin   = RADIOLIB_LR11X0_CAD_PARAM_DEFAULT,
       .exitMode = RADIOLIB_LR11X0_CAD_EXIT_MODE_RX,
+#elif defined(NEXUS_BOARD_X2)
+      .detPeak  = RADIOLIB_LR2021_CAD_PARAM_DEFAULT,
+      .detMin   = RADIOLIB_LR2021_CAD_PARAM_DEFAULT,
+      .exitMode = RADIOLIB_LR2021_CAD_EXIT_MODE_RX,
 #else
       .detPeak  = RADIOLIB_SX126X_CAD_PARAM_DEFAULT,
       .detMin   = RADIOLIB_SX126X_CAD_PARAM_DEFAULT,
@@ -2088,7 +2112,7 @@ static void serviceRadio() {
   if (!g_radioReady) return;
   uint32_t nowUs = micros();
 
-#if !defined(NEXUS_BOARD_M9)
+#if !defined(NEXUS_BOARD_M9) && !defined(NEXUS_BOARD_X2)
   // SX1262 Periodic AGC / RX Watchdog (adapted from marcho78/offgrid-os):
   // If idle in listen mode with zero RX activity for 90s, refresh standby + RX patches to prevent AGC wedge.
   uint32_t nowMs = millis();
@@ -2138,6 +2162,8 @@ static void serviceRadio() {
       uint32_t irq = radio.getIrqFlags();
 #if defined(NEXUS_BOARD_M9)
       bool detected = (irq & RADIOLIB_LR11X0_IRQ_CAD_DETECTED) != 0;
+#elif defined(NEXUS_BOARD_X2)
+      bool detected = (irq & RADIOLIB_LR2021_IRQ_CAD_DETECTED) != 0;
 #else
       bool detected = (irq & RADIOLIB_SX126X_IRQ_CAD_DETECTED) != 0;
 #endif
@@ -2150,6 +2176,8 @@ static void serviceRadio() {
       // Clear ONLY the latched CAD bits so DIO1 releases cleanly without touching PREAMBLE/HEADER/RX_DONE.
 #if defined(NEXUS_BOARD_M9)
       radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_CAD_DONE | RADIOLIB_LR11X0_IRQ_CAD_DETECTED);
+#elif defined(NEXUS_BOARD_X2)
+      radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_CAD_DONE | RADIOLIB_LR2021_IRQ_CAD_DETECTED);
 #else
       radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_CAD_DONE | RADIOLIB_SX126X_IRQ_CAD_DETECTED);
 #endif
@@ -2181,6 +2209,29 @@ static void serviceRadio() {
     }
     if (irq & (RADIOLIB_LR11X0_IRQ_HEADER_ERR | RADIOLIB_LR11X0_IRQ_TIMEOUT)) {
       radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_HEADER_ERR | RADIOLIB_LR11X0_IRQ_TIMEOUT);
+      executeEdfAction(g_edf.onRxDone(false, micros()));
+      return;
+    }
+#elif defined(NEXUS_BOARD_X2)
+    if (irq & RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED) {
+      g_edf.onPreamble(nowUs);
+      radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_PREAMBLE_DETECTED);
+    }
+    if (irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) {
+      g_edf.onHeader(nowUs);
+      radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID);
+    }
+    if (irq & (RADIOLIB_LR2021_IRQ_RX_DONE | RADIOLIB_LR2021_IRQ_CRC_ERROR)) {
+      uint8_t prof = g_edf.activeProfile();
+      bool ok = (irq & RADIOLIB_LR2021_IRQ_RX_DONE) && !(irq & RADIOLIB_LR2021_IRQ_CRC_ERROR);
+      if (ok) { handleReceivedPacket(prof); }
+      else { radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_RX_DONE | RADIOLIB_LR2021_IRQ_CRC_ERROR); }
+      EdfAction nextAct = g_edf.onRxDone(ok, micros());
+      if (g_ackWaitNet < 0) executeEdfAction(nextAct);
+      return;
+    }
+    if (irq & (RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR | RADIOLIB_LR2021_IRQ_TIMEOUT)) {
+      radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_LORA_HDR_CRC_ERROR | RADIOLIB_LR2021_IRQ_TIMEOUT);
       executeEdfAction(g_edf.onRxDone(false, micros()));
       return;
     }
@@ -2273,7 +2324,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.38", 310, 8);
+  g.drawRightString("V0.8.39", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -5853,6 +5904,8 @@ void setup() {
   m9BoardEarlyInit();
 #elif defined(NEXUS_BOARD_L2)
   l2BoardEarlyInit();
+#elif defined(NEXUS_BOARD_X2)
+  x2BoardEarlyInit();
 #elif defined(NEXUS_BOARD_P45)
   p45BoardEarlyInit();
 #else
@@ -5922,6 +5975,8 @@ void setup() {
   SPI.begin(M9_SPI_SCK, M9_SPI_MISO, M9_SPI_MOSI);
 #elif defined(NEXUS_BOARD_L2)
   SPI.begin(L2_LORA_SCK, L2_LORA_MISO, L2_LORA_MOSI);
+#elif defined(NEXUS_BOARD_X2)
+  SPI.begin(X2_LORA_SCK, X2_LORA_MISO, X2_LORA_MOSI);
 #elif defined(NEXUS_BOARD_P45)
   // P45RadioHal manages SPI2_HOST on GPIO 26/47/48 directly
 #else
@@ -5933,7 +5988,7 @@ void setup() {
   tft.init();
 #if defined(NEXUS_BOARD_M9)
   tft.setRotation(3);
-#elif defined(NEXUS_BOARD_L2) || defined(NEXUS_BOARD_P45)
+#elif defined(NEXUS_BOARD_L2) || defined(NEXUS_BOARD_P45) || defined(NEXUS_BOARD_X2)
   tft.setRotation(0);
 #else
   tft.setRotation(1);
@@ -5998,6 +6053,32 @@ void setup() {
   } else {
     g_radioReady = false;
     Serial.printf("LR1110 init failed: %d\n", st);
+    runSplashPhase(splashT0, 1450, "RADIO STANDBY (CHECK ANTENNA)");
+  }
+#elif defined(NEXUS_BOARD_X2)
+  radio.irqDioNum = X2_LORA_IRQ_DIO;
+  radio.setRfSwitchTable(X2_RFSWITCH_PINS, X2_RFSWITCH_TABLE);
+  int16_t st = radio.begin(
+      PROFILES[0].freqMhz, PROFILES[0].bwKhz, PROFILES[0].sf,
+      PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, X2_LORA_TCXO);
+  if (st == RADIOLIB_ERR_SPI_CMD_FAILED) {
+    delay(100);
+    x2ResetRadio();
+    st = radio.begin(
+        PROFILES[0].freqMhz, PROFILES[0].bwKhz, PROFILES[0].sf,
+        PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, X2_LORA_TCXO);
+  }
+  if (st == RADIOLIB_ERR_NONE) {
+    radio.setRfSwitchTable(X2_RFSWITCH_PINS, X2_RFSWITCH_TABLE);
+    applyRadioRxPatches();
+    radio.setPacketReceivedAction(onDio1);
+    g_radioReady = true;
+    g_tunedProfile = -1;
+    runSplashPhase(splashT0, 1450, "STARTING EDF CAD (MT 2.7/2.8 + MC)");
+    enterListenMode();
+  } else {
+    g_radioReady = false;
+    Serial.printf("LR2021 init failed: %d\n", st);
     runSplashPhase(splashT0, 1450, "RADIO STANDBY (CHECK ANTENNA)");
   }
 #elif defined(NEXUS_BOARD_P45)
@@ -6155,6 +6236,33 @@ void loop() {
         else if (g_screen != SCR_OTA && g_screen != SCR_RF) screenSleep();
       }
       prevWake = pressed;
+    }
+  }
+#elif defined(NEXUS_BOARD_X2)
+  {
+    uint8_t x2Nav = x2PollNavButton();
+    if (x2Nav) handleNavEvent(x2Nav);
+    // Power/Wake button on GPIO 9 (active-HIGH): short press = sleep/wake, hold >= 2.5s = power off
+    static bool pwrDown = false;
+    static uint32_t pwrDownMs = 0;
+    bool curPwr = (digitalRead(X2_BTN_PWR_GPIO) == HIGH);
+    uint32_t pnow = millis();
+    if (curPwr && !pwrDown) {
+      pwrDown = true;
+      pwrDownMs = pnow;
+    } else if (curPwr && pwrDown && (pnow - pwrDownMs) >= 2500u) {
+      tft.fillScreen(C_BG);
+      tft.setFont(&fonts::DejaVu12);
+      tft.setTextColor(C_GOLD);
+      tft.drawCenterString("Powering off...", 160, 114);
+      delay(250);
+      x2PowerOff();
+    } else if (!curPwr && pwrDown) {
+      pwrDown = false;
+      if ((pnow - pwrDownMs) < 1500u) {
+        if (g_screenOff) screenWake();
+        else if (g_screen != SCR_OTA && g_screen != SCR_RF) screenSleep();
+      }
     }
   }
 #endif
