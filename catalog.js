@@ -47,7 +47,9 @@ export const boards={
   "0.8.39-aio",
   "ESP32-S3",
   [
-   16
+   8,
+   16,
+   32
   ],
   [
    "MESHPAGER X2",
