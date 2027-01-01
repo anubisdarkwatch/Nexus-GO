@@ -13,10 +13,10 @@
     "size": 1246064
   },
   "X2aio": {
-    "version": "0.8.40-aio",
+    "version": "0.8.41-aio",
     "url": "https://anubisdarkwatch.github.io/Nexus-GO/firmware/X2aio.bin",
-    "sha256": "f2beb4e09d7480d99b25ac2320ef680b485202bbc95f33eea0b3382d91d98d8c",
-    "size": 1243360
+    "sha256": "fd7f2b92aa4c23c573f1fe376db4a681380783bc66bedd6ce3bf30b3a9413dee",
+    "size": 1256272
   },
   "DeckAio": {
     "version": "0.8.39-comm",
