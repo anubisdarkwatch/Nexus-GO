@@ -36,8 +36,7 @@
 #define M9_KB_LED        46
 #define M9_KB_ADDR_V1    0x6C
 #define M9_KB_ADDR_V2    0x6D
-#define M9_KB_REG_BAT    0x01 // Battery voltage LSB (or key reg on alt STC8H rev)
-#define M9_KB_REG_KEY    0x05 // STC8_REG_ADDR_MATRIX_KEY
+#define M9_KB_REG_KEY    0x01 // Pending keycode register (clears on read, 0x00 when idle; V1.0 & V1.1)
 #define M9_KB_REG_STATE  0x06
 
 // Piezo Buzzer & Battery & GPS
@@ -128,6 +127,7 @@ static uint32_t g_m9KbLastProbeMs = 0;
 static uint32_t g_m9KbLastPollMs = 0;
 static uint32_t g_m9KbLastKeyMs = 0;
 static uint8_t g_m9KbLastKey = 0;
+static uint8_t g_m9KbErrs = 0;
 
 static void IRAM_ATTR onM9KbInt() { g_m9KbIrq = true; }
 
@@ -162,7 +162,9 @@ static bool m9ProbeKeypad() {
     gpio_reset_pin(GPIO_NUM_21);
     delay(5);
     Wire.begin(M9_I2C_SDA, M9_I2C_SCL, 100000);
+    Wire.setTimeOut(20);
     Wire1.begin(M9_I2C1_SDA, M9_I2C1_SCL, 100000);
+    Wire1.setTimeOut(20);
     busesInit = true;
     delay(20);
   }
@@ -213,23 +215,40 @@ static uint8_t m9ReadKbReg(uint8_t reg) {
   g_m9KbBus->beginTransmission(g_m9KbAddr);
   g_m9KbBus->write(reg);
   if (g_m9KbBus->endTransmission(false) == 0 && g_m9KbBus->requestFrom(g_m9KbAddr, uint8_t(1)) == 1) {
+    g_m9KbErrs = 0;
     return g_m9KbBus->read();
   }
   // Fallback with explicit STOP before START (some STC8H I2C slaves prefer stop+start)
   g_m9KbBus->beginTransmission(g_m9KbAddr);
   g_m9KbBus->write(reg);
-  if (g_m9KbBus->endTransmission(true) != 0) return 0xFF;
+  if (g_m9KbBus->endTransmission(true) != 0) {
+    if (++g_m9KbErrs >= 8) {
+      g_m9KbErrs = 0;
+      g_m9KbAddr = 0;
+      g_m9KbBus = nullptr;
+    }
+    return 0xFF;
+  }
   delayMicroseconds(200);
-  if (g_m9KbBus->requestFrom(g_m9KbAddr, uint8_t(1)) != 1) return 0xFF;
+  if (g_m9KbBus->requestFrom(g_m9KbAddr, uint8_t(1)) != 1) {
+    if (++g_m9KbErrs >= 8) {
+      g_m9KbErrs = 0;
+      g_m9KbAddr = 0;
+      g_m9KbBus = nullptr;
+    }
+    return 0xFF;
+  }
+  g_m9KbErrs = 0;
   return g_m9KbBus->read();
 }
 
 static bool m9IsValidKey(uint8_t c) {
-  if (c == 0x00 || c == 0xFF || c == 0x88) return false;
+  if (c == 0x00 || c == 0xFF) return false;
   if (c >= 0x20 && c <= 0x7E) return true;
   if (c == 0x08 || c == 0x0D || c == 0x0A || c == 0x1B) return true;
-  if (c >= 0x81 && c <= 0x89) return true;
-  if (c >= 0xB4 && c <= 0xB7) return true;
+  if (c >= 0x81 && c <= 0x89) return true; // includes 0x88 D-pad center
+  if (c == 0xA3) return true;              // Enter long-press
+  if (c >= 0xB4 && c <= 0xB7) return true; // D-pad Left/Up/Down/Right
   return false;
 }
 
@@ -248,22 +267,17 @@ static uint8_t m9PollRawKey() {
   }
 
   bool fromInt = g_m9KbIrq || (digitalRead(M9_KB_INT) == HIGH);
-  bool periodicPoll = ((now - g_m9KbLastPollMs) >= 45u);
+  bool periodicPoll = ((now - g_m9KbLastPollMs) >= 15u);
   if (!fromInt && !periodicPoll) return 0;
   g_m9KbIrq = false;
   g_m9KbLastPollMs = now;
 
-  // Read STC8_REG_ADDR_MATRIX_KEY (0x05) first
+  // Read pending keycode register 0x01 directly (clears on read, returns 0x00 when idle)
   uint8_t c = m9ReadKbReg(M9_KB_REG_KEY);
   if (!m9IsValidKey(c) && fromInt) {
-    // Allow STC8H 2ms to latch keycode after raising KB_INT, then retry 0x05
+    // Allow STC8H 2ms to latch keycode after raising KB_INT, then retry 0x01
     delay(2);
     c = m9ReadKbReg(M9_KB_REG_KEY);
-    if (!m9IsValidKey(c)) {
-      // Fallback for alternate STC8H firmware that maps keycode to reg 0x01
-      uint8_t c1 = m9ReadKbReg(M9_KB_REG_BAT);
-      if (m9IsValidKey(c1)) c = c1;
-    }
   }
   if (!m9IsValidKey(c)) return 0;
 

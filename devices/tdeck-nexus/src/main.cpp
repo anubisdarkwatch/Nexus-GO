@@ -1,4 +1,4 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.37
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.38
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro, Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
 // ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
@@ -11,7 +11,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.37-aio";
+  static constexpr const char* FW_VER        = "0.8.38-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -20,7 +20,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.37-aio";
+  static constexpr const char* FW_VER        = "0.8.38-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -29,7 +29,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.37-aio";
+  static constexpr const char* FW_VER        = "0.8.38-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -41,7 +41,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.37-comm";
+  static constexpr const char* FW_VER        = "0.8.38-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -2273,7 +2273,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.37", 310, 8);
+  g.drawRightString("V0.8.38", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -5601,7 +5601,21 @@ static void handleRawKey(uint8_t raw) {
     case 0xB6: handleNavEvent(2); return; // Down
     case 0xB4: handleNavEvent(3); return; // Left
     case 0xB7: handleNavEvent(4); return; // Right
+    case 0x88: // D-pad center -> Select/Confirm outside Compose
+      if (g_screen != SCR_COMPOSE) handleNavEvent(5);
+      return;
+    case 0x0D:
+    case 0xA3: // Enter / Enter long-press -> Submit in Compose, Select/Confirm everywhere else
+      if (g_screen == SCR_COMPOSE) handleKey('\r');
+      else handleNavEvent(5);
+      return;
+    case 0x08: // Del -> Backspace in Compose, Back everywhere else
+      if (g_screen == SCR_COMPOSE) handleKey('\b');
+      else handleNavEvent(7);
+      return;
     case 0x82: handleNavEvent(6); return; // Home
+    case 0x83: openInbox(INBOX_ALL, false); return; // Inbox shortcut
+    case 0x84: openRfSuite(rf::RF_TAB_SUBGHZ); return; // RF Suite shortcut
     case 0x85:
     case 0x86: handleNavEvent(7); return; // FM / Cancel
     case 0x81: // Mute toggle
