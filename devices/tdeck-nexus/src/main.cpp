@@ -12,7 +12,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.47-aio";
+  static constexpr const char* FW_VER        = "0.8.48-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -21,7 +21,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.47-aio";
+  static constexpr const char* FW_VER        = "0.8.48-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.47-aio";
+  static constexpr const char* FW_VER        = "0.8.48-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -39,7 +39,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.47-aio";
+  static constexpr const char* FW_VER        = "0.8.48-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -51,7 +51,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.47-comm";
+  static constexpr const char* FW_VER        = "0.8.48-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -4825,26 +4825,87 @@ static void phoneJsonEsc(String& out, const char* s) {
   out += '"';
 }
 
+static void performDeviceReboot();
+static void performDevicePowerOff();
+static uint8_t  g_phonePendingPwr = 0; // 1=reboot, 2=poweroff
+static uint32_t g_phonePendingPwrMs = 0;
+
 static void buildPhoneStateJson(String& out) {
-  uint32_t scans = g_edf.slot(0).cadCount + g_edf.slot(1).cadCount +
-                   (g_edf.profileCount() > 2 ? g_edf.slot(2).cadCount : 0u);
+  uint32_t scans = 0, hits = 0, falseCad = 0;
+  for (int i = 0; i < g_edf.profileCount(); ++i) {
+    scans    += g_edf.slot(i).cadCount;
+    hits     += g_edf.slot(i).hitCount;
+    falseCad += g_edf.slot(i).falseAlarmCount;
+  }
+  int mtMsgs = 0, mcMsgs = 0;
+  for (int i = 0; i < g_inboxCount; ++i) {
+    int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
+    if (!g_inbox[idx].text[0]) continue;
+    if (g_inbox[idx].net == 0) mtMsgs++; else mcMsgs++;
+  }
   out += "{\"board\":"; phoneJsonEsc(out, BOARD_NAME);
   out += ",\"fw\":"; phoneJsonEsc(out, FW_VER);
   out += ",\"callsign\":"; phoneJsonEsc(out, g_callsign);
   out += ",\"region\":"; phoneJsonEsc(out, REGIONS[g_regionIdx].code);
-  out += ",\"mtPreset\":"; phoneJsonEsc(out, MT_PRESETS[g_mtPresetIdx].name);
-  out += ",\"mtPresetIdx\":"; out += String(g_mtPresetIdx);
-  out += ",\"mtCh\":"; phoneJsonEsc(out, g_mtCh[g_mtChIdx].name);
-  out += ",\"mcCh\":"; phoneJsonEsc(out, g_mcCh[g_mcChIdx].name);
+  out += ",\"regionIdx\":"; out += String(g_regionIdx);
+  out += ",\"regions\":[";
+  for (size_t i = 0; i < REGION_COUNT; ++i) {
+    if (i) out += ',';
+    phoneJsonEsc(out, REGIONS[i].code);
+  }
+  out += "],\"mode\":"; out += String(int(g_mode));
   out += ",\"relay\":"; out += g_relayEnabled ? "true" : "false";
   out += ",\"radio\":"; out += g_radioReady ? "true" : "false";
   out += ",\"bat\":"; out += String(readBatteryVolts(), 2);
+  out += ",\"txPwr\":"; out += String(int(g_txPower));
+  out += ",\"bright\":"; out += String(int(g_brightIdx & 3));
+  out += ",\"scrTo\":"; out += String(int(g_scrTimeoutIdx & 3));
+  out += ",\"updChk\":"; out += String(int(g_updCheckIdx & 3));
+  out += ",\"wifiSsid\":"; phoneJsonEsc(out, g_wifiSsid);
+  out += ",\"mtPreset\":"; phoneJsonEsc(out, MT_PRESETS[g_mtPresetIdx].name);
+  out += ",\"mtPresetIdx\":"; out += String(g_mtPresetIdx);
+  out += ",\"mtFreq\":"; out += String(PROFILES[0].freqMhz, 2);
+  out += ",\"mcFreq\":"; out += String(PROFILES[1].freqMhz, 3);
+  out += ",\"mtChIdx\":"; out += String(g_mtChIdx);
+  out += ",\"mcChIdx\":"; out += String(g_mcChIdx);
+  out += ",\"mtCh\":"; phoneJsonEsc(out, g_mtCh[g_mtChIdx].name);
+  out += ",\"mcCh\":"; phoneJsonEsc(out, g_mcCh[g_mcChIdx].name);
+  out += ",\"mcPath\":"; out += String(g_mcPathBytes);
+  out += ",\"mtChs\":[";
+  for (int i = 0; i < MAX_CH; ++i) {
+    if (i) out += ',';
+    out += "{\"n\":"; phoneJsonEsc(out, g_mtCh[i].name);
+    out += ",\"k\":"; out += String(g_mtCh[i].pskId);
+    out += ",\"b\":"; out += String(g_mtCh[i].customPskLen == 32 ? 256 : 128);
+    out += '}';
+  }
+  out += "],\"mcChs\":[";
+  for (int i = 0; i < MAX_CH; ++i) {
+    if (i) out += ',';
+    out += "{\"n\":"; phoneJsonEsc(out, g_mcCh[i].name);
+    out += '}';
+  }
+  out += "],\"mtMsgs\":"; out += String(mtMsgs);
+  out += ",\"mcMsgs\":"; out += String(mcMsgs);
   out += ",\"mtRx\":"; out += String(g_rxCount[0]);
+  out += ",\"mtTx\":"; out += String(g_txCount[0]);
+  out += ",\"mtOk\":"; out += String(g_okCount[0]);
   out += ",\"mcRx\":"; out += String(g_rxCount[1]);
+  out += ",\"mcTx\":"; out += String(g_txCount[1]);
+  out += ",\"mcOk\":"; out += String(g_okCount[1]);
+  out += ",\"mtHasRf\":"; out += g_hasRf[0] ? "true" : "false";
+  out += ",\"mcHasRf\":"; out += g_hasRf[1] ? "true" : "false";
+  out += ",\"mtRssi\":"; out += String(g_lastRssi[0], 1);
+  out += ",\"mtSnr\":"; out += String(g_lastSnr[0], 1);
+  out += ",\"mcRssi\":"; out += String(g_lastRssi[1], 1);
+  out += ",\"mcSnr\":"; out += String(g_lastSnr[1], 1);
   out += ",\"scans\":"; out += String(scans);
+  out += ",\"hits\":"; out += String(hits);
+  out += ",\"falseCad\":"; out += String(falseCad);
+  out += ",\"errors\":"; out += String(g_radioErrors);
   out += ",\"msgs\":[";
   int shown = 0;
-  for (int i = 0; i < g_inboxCount && shown < 20; ++i) {
+  for (int i = 0; i < g_inboxCount && shown < 24; ++i) {
     int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
     const InboxEntry& e = g_inbox[idx];
     if (!e.text[0]) continue;
@@ -4874,6 +4935,21 @@ static void buildPhoneStateJson(String& out) {
     out += ",\"pki\":"; out += e->hasPubKey ? "true" : "false";
     out += '}';
   }
+  out += "],\"logs\":[";
+  int lShown = 0;
+  for (int i = 0; i < g_logCount && lShown < 24; ++i) {
+    int idx = (g_logHead - 1 - i + MAX_LOG) % MAX_LOG;
+    const LogEntry& l = g_log[idx];
+    if (lShown++) out += ',';
+    out += "{\"net\":"; out += String(l.net);
+    out += ",\"tx\":"; out += l.isTx ? "true" : "false";
+    out += ",\"dup\":"; out += l.isDup ? "true" : "false";
+    out += ",\"type\":"; phoneJsonEsc(out, l.type);
+    out += ",\"len\":"; out += String(l.len);
+    out += ",\"rssi\":"; out += String(int(lroundf(l.rssi)));
+    out += ",\"snr\":"; out += String(l.snr, 1);
+    out += '}';
+  }
   out += "]}";
 }
 
@@ -4890,31 +4966,173 @@ static bool phoneSendDmCb(uint8_t net, uint32_t peerId, const char* text) {
   return sendEncryptedDm(net, peer->id, peer->pubKey, nm, text);
 }
 
-static bool phoneConfigCb(const char* callsign, int mtPreset, int relay, const char* mtCh, const char* mcCh) {
-  if (callsign && *callsign) {
-    strncpy(g_callsign, callsign, sizeof(g_callsign) - 1);
-    g_callsign[sizeof(g_callsign) - 1] = '\0';
-    prefs.putString("callsign", g_callsign);
+static bool phoneConfigCb(WebServer& srv, String& errOut) {
+  int pg = srv.hasArg("page") ? srv.arg("page").toInt() : 0;
+  bool rebuild = false;
+  if (pg == 0) {
+    if (srv.hasArg("callsign")) {
+      String cs = srv.arg("callsign"); cs.trim();
+      if (cs.length() > 0) {
+        strncpy(g_callsign, cs.c_str(), sizeof(g_callsign) - 1);
+        g_callsign[sizeof(g_callsign) - 1] = '\0';
+        prefs.putString("callsign", g_callsign);
+      }
+    }
+    if (srv.hasArg("mode")) {
+      int m = constrain(srv.arg("mode").toInt(), 0, 2);
+      g_mode = RxMode(m);
+      prefs.putUChar("mode", uint8_t(g_mode));
+      rebuild = true;
+    }
+    if (srv.hasArg("relay")) {
+      g_relayEnabled = (srv.arg("relay").toInt() == 1);
+    }
+    if (srv.hasArg("mtPreset")) {
+      int pre = srv.arg("mtPreset").toInt();
+      if (pre >= 0 && pre < int(MT_PRESET_COUNT)) {
+        g_mtPresetIdx = uint8_t(pre);
+        prefs.putUChar("mt_pre", g_mtPresetIdx);
+        rebuild = true;
+      }
+    }
+    if (srv.hasArg("mtSlot")) {
+      uint8_t sl = uint8_t(constrain(srv.arg("mtSlot").toInt(), 0, MAX_CH - 1));
+      g_mtChIdx = sl;
+      prefs.putUChar("mt_idx", g_mtChIdx);
+      if (srv.hasArg("mtCh")) {
+        String nm = srv.arg("mtCh"); nm.trim();
+        if (nm.length() > 0) {
+          strncpy(g_mtCh[sl].name, nm.c_str(), sizeof(g_mtCh[sl].name) - 1);
+          g_mtCh[sl].name[sizeof(g_mtCh[sl].name) - 1] = '\0';
+        }
+      }
+      if (srv.hasArg("mtKey")) {
+        String keyStr = srv.arg("mtKey"); keyStr.trim();
+        if (keyStr.length() > 0) {
+          uint8_t keyBuf[32]; uint8_t keyLen = 0;
+          if (!parsePrivateKey(keyStr.c_str(), keyBuf, keyLen)) {
+            errOut = "Invalid MT key (use Base64 or 32/64-char Hex)";
+            return false;
+          }
+          memcpy(g_mtCh[sl].customPsk, keyBuf, keyLen);
+          g_mtCh[sl].customPskLen = keyLen;
+          g_mtCh[sl].pskId = 0;
+        }
+      } else if (srv.hasArg("mtPsk")) {
+        int pk = srv.arg("mtPsk").toInt();
+        if (pk >= 1 && pk <= 10) g_mtCh[sl].pskId = uint8_t(pk);
+      }
+      saveMtChannel(sl);
+      rebuild = true;
+    }
+    if (srv.hasArg("mcSlot")) {
+      uint8_t sl = uint8_t(constrain(srv.arg("mcSlot").toInt(), 0, MAX_CH - 1));
+      g_mcChIdx = sl;
+      prefs.putUChar("mc_idx", g_mcChIdx);
+      if (srv.hasArg("mcCh")) {
+        String nm = srv.arg("mcCh"); nm.trim();
+        if (nm.length() > 0) {
+          strncpy(g_mcCh[sl].name, nm.c_str(), sizeof(g_mcCh[sl].name) - 1);
+          g_mcCh[sl].name[sizeof(g_mcCh[sl].name) - 1] = '\0';
+        }
+      }
+      saveMcChannel(sl);
+    }
+    if (srv.hasArg("mcPath")) {
+      uint8_t pb = uint8_t(constrain(srv.arg("mcPath").toInt(), 1, 3));
+      g_mcPathBytes = pb;
+      prefs.putUChar("mc_path", g_mcPathBytes);
+    }
+  } else if (pg == 1) {
+    if (srv.hasArg("txPwr")) {
+      int p = srv.arg("txPwr").toInt();
+      if (p == 10 || p == 17 || p == 22) {
+        if (p > REGIONS[g_regionIdx].maxTxDbm) p = REGIONS[g_regionIdx].maxTxDbm;
+        g_txPower = int8_t(p);
+        prefs.putChar("txpwr", g_txPower);
+        rebuild = true;
+      }
+    }
+    if (srv.hasArg("bright")) {
+      g_brightIdx = uint8_t(srv.arg("bright").toInt() & 3);
+      prefs.putUChar("bright", g_brightIdx);
+      applyBrightness();
+    }
+    if (srv.hasArg("scrTo")) {
+      g_scrTimeoutIdx = uint8_t(srv.arg("scrTo").toInt() & 3);
+      prefs.putUChar("scr_to", g_scrTimeoutIdx);
+    }
+    if (srv.hasArg("updChk")) {
+      g_updCheckIdx = uint8_t(srv.arg("updChk").toInt() & 3);
+      prefs.putUChar("upd_chk", g_updCheckIdx);
+    }
+    if (srv.hasArg("ssid")) {
+      String ss = srv.arg("ssid"); ss.trim();
+      String pw = srv.hasArg("pass") ? srv.arg("pass") : String(g_wifiPass);
+      saveWifiCreds(ss.c_str(), pw.c_str());
+    }
+  } else if (pg == 2) {
+    if (srv.hasArg("region")) {
+      int ri = srv.arg("region").toInt();
+      if (ri >= 0 && ri < int(REGION_COUNT)) {
+        g_regionIdx = uint8_t(ri);
+        prefs.putUChar("region", g_regionIdx);
+        if (g_txPower > REGIONS[g_regionIdx].maxTxDbm) {
+          g_txPower = REGIONS[g_regionIdx].maxTxDbm;
+          prefs.putChar("txpwr", g_txPower);
+        }
+        rebuild = true;
+      }
+    }
   }
-  if (mtPreset >= 0 && mtPreset < int(MT_PRESET_COUNT)) {
-    g_mtPresetIdx = uint8_t(mtPreset);
-    prefs.putUChar("mt_pre", g_mtPresetIdx);
+  if (rebuild) {
     rebuildRadioProfiles(true);
-  }
-  if (relay == 0 || relay == 1) g_relayEnabled = (relay == 1);
-  if (mtCh && *mtCh) {
-    strncpy(g_mtCh[g_mtChIdx].name, mtCh, sizeof(g_mtCh[g_mtChIdx].name) - 1);
-    g_mtCh[g_mtChIdx].name[sizeof(g_mtCh[g_mtChIdx].name) - 1] = '\0';
-    saveMtChannel(g_mtChIdx);
-    rebuildRadioProfiles(true);
-  }
-  if (mcCh && *mcCh) {
-    strncpy(g_mcCh[g_mcChIdx].name, mcCh, sizeof(g_mcCh[g_mcChIdx].name) - 1);
-    g_mcCh[g_mcChIdx].name[sizeof(g_mcCh[g_mcChIdx].name) - 1] = '\0';
-    saveMcChannel(g_mcChIdx);
+    g_tunedProfile = -1;
+    enterListenMode();
   }
   g_dirty = true;
   return true;
+}
+
+static bool phoneActionCb(const char* action, String& msgOut) {
+  if (!action) return false;
+  if (strcmp(action, "toggle_relay") == 0) {
+    g_relayEnabled = !g_relayEnabled;
+    msgOut = g_relayEnabled ? "Auto-Relay LIVE" : "Auto-Relay PAUSED";
+    g_dirty = true;
+    return true;
+  }
+  if (strcmp(action, "announce") == 0) {
+    broadcastDualAnnounce();
+    msgOut = "Announced MT + MC PKI keys";
+    return true;
+  }
+  if (strcmp(action, "clear_log") == 0) {
+    g_logCount = 0; g_logHead = 0; g_logScroll = 0;
+    msgOut = "Radio log cleared";
+    g_dirty = true;
+    return true;
+  }
+  if (strcmp(action, "screen_home") == 0) {
+    g_screen = SCR_HOME;
+    g_dirty = true;
+    msgOut = "Device switched to HOME";
+    return true;
+  }
+  if (strcmp(action, "reboot") == 0) {
+    g_phonePendingPwr = 1;
+    g_phonePendingPwrMs = millis() + 300u;
+    msgOut = "Rebooting device...";
+    return true;
+  }
+  if (strcmp(action, "poweroff") == 0) {
+    g_phonePendingPwr = 2;
+    g_phonePendingPwrMs = millis() + 300u;
+    msgOut = "Powering off device...";
+    return true;
+  }
+  msgOut = "Unknown action";
+  return false;
 }
 
 static void togglePhoneCompanion() {
@@ -4937,8 +5155,8 @@ static void togglePhoneCompanion() {
   cb.buildStateJson = buildPhoneStateJson;
   cb.onSend         = phoneSendCb;
   cb.onSendDm       = phoneSendDmCb;
-  cb.onAnnounce     = broadcastDualAnnounce;
   cb.onConfig       = phoneConfigCb;
+  cb.onAction       = phoneActionCb;
   if (nexus::phone::startPhoneCompanion(suf, cb)) {
     char msg[64];
     snprintf(msg, sizeof(msg), "WiFi:%s pw:darkwatch", nexus::phone::g_phone.ssid);
@@ -7103,7 +7321,16 @@ void loop() {
       else if (g_rfTab == rf::RF_TAB_SKYSPY) serviceRfSuite();
     }
   }
-  if (nexus::phone::g_phone.active) nexus::phone::servicePhoneCompanion();
+  if (nexus::phone::g_phone.active) {
+    nexus::phone::servicePhoneCompanion();
+    if (g_phonePendingPwr && millis() >= g_phonePendingPwrMs) {
+      uint8_t p = g_phonePendingPwr;
+      g_phonePendingPwr = 0;
+      nexus::phone::stopPhoneCompanion();
+      if (p == 1) performDeviceReboot();
+      else performDevicePowerOff();
+    }
+  }
   pollSerial();
   pollTrackball();
 
