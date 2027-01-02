@@ -1,8 +1,8 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.42
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.46
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro,
 //           Seeed SenseCAP MeshPager X2 (LR2021), Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
-// Encrypted MT PKI & MC Ed25519 DMs, Polar Node Radar, Sky-Spy Drone/Cam Recon, 2.4G SDR, OTA
+// Encrypted MT PKI & MC Ed25519 DMs, Polar Node Radar, Phone Web Companion, Sky-Spy, 2.4G SDR, OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -12,7 +12,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.42-aio";
+  static constexpr const char* FW_VER        = "0.8.46-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -21,7 +21,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.42-aio";
+  static constexpr const char* FW_VER        = "0.8.46-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.45-aio";
+  static constexpr const char* FW_VER        = "0.8.46-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -39,7 +39,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.42-aio";
+  static constexpr const char* FW_VER        = "0.8.46-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -51,7 +51,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.42-comm";
+  static constexpr const char* FW_VER        = "0.8.46-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -63,6 +63,7 @@
 #include "mesh_codec.h"
 #include "node_db.h"
 #include "nexus_dm.h"
+#include "phone_companion.h"
 #include "lora_phy.h"
 #include "rx_scheduler.h"
 #include "radio_regions.h"
@@ -1752,6 +1753,7 @@ static void configureRfTab(rf::RfToolTab tab) {
     calcSubGhzSpan(f0, f1);
     g_rfWf.reset(f0, f1, -124.0f, -44.0f);
   } else if (tab == rf::RF_TAB_SDR24) {
+    if (nexus::phone::g_phone.active) nexus::phone::stopPhoneCompanion();
 #if !defined(NEXUS_BOARD_P45)
     // On ESP32-S3 without PSRAM enabled, free the 150 KB full-screen sprite before
     // starting Wi-Fi / ESP-SDR so internal DRAM keeps >180 KB free and never starves.
@@ -1772,6 +1774,7 @@ static void configureRfTab(rf::RfToolTab tab) {
     }
     espsdr::start();
   } else if (tab == rf::RF_TAB_SKYSPY) {
+    if (nexus::phone::g_phone.active) nexus::phone::stopPhoneCompanion();
     startSkySpyHardware();
   }
   g_dirty = true;
@@ -2538,7 +2541,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.42", 310, 8);
+  g.drawRightString("V0.8.46", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -3600,21 +3603,24 @@ static void drawSettings(GFX& g) {
     snprintf(v1, sizeof(v1), "%s >", REGIONS[g_regionIdx].code);
     snprintf(v2, sizeof(v2), "RESTART >");
     snprintf(v3, sizeof(v3), "SHUTDOWN >");
-    snprintf(v4, sizeof(v4), "%s", FW_VER);
+    if (nexus::phone::g_phone.active)
+      snprintf(v4, sizeof(v4), "ON · %s", nexus::phone::g_phone.ip);
+    else
+      snprintf(v4, sizeof(v4), "OFF >");
     snprintf(v5, sizeof(v5), "PAGE 3/3");
 
     labels[0] = "[F] RF Suite";
     labels[1] = "[G] LoRa Region";
     labels[2] = "Reboot Device";
     labels[3] = "Power Off Device";
-    labels[4] = BOARD_NAME;
+    labels[4] = "Phone Companion";
     labels[5] = "< Back to Mesh Settings";
 
     vCols[0] = C_CYAN;
     vCols[1] = C_MT;
     vCols[2] = C_GOLD;
     vCols[3] = C_RED_HI;
-    vCols[4] = C_SOFT;
+    vCols[4] = nexus::phone::g_phone.active ? C_MT : C_CYAN;
     vCols[5] = C_GOLD;
   }
 
@@ -4756,8 +4762,144 @@ static void saveWifiCreds(const char* ssid, const char* pass) {
   prefs.putString("wifi_pass", g_wifiPass);
 }
 
+static void phoneJsonEsc(String& out, const char* s) {
+  out += '"';
+  if (s) {
+    for (const char* p = s; *p; ++p) {
+      if (*p == '"' || *p == '\\') { out += '\\'; out += *p; }
+      else if (uint8_t(*p) >= 0x20) out += *p;
+    }
+  }
+  out += '"';
+}
+
+static void buildPhoneStateJson(String& out) {
+  uint32_t scans = g_edf.slot(0).cadCount + g_edf.slot(1).cadCount +
+                   (g_edf.profileCount() > 2 ? g_edf.slot(2).cadCount : 0u);
+  out += "{\"board\":"; phoneJsonEsc(out, BOARD_NAME);
+  out += ",\"fw\":"; phoneJsonEsc(out, FW_VER);
+  out += ",\"callsign\":"; phoneJsonEsc(out, g_callsign);
+  out += ",\"region\":"; phoneJsonEsc(out, REGIONS[g_regionIdx].code);
+  out += ",\"mtPreset\":"; phoneJsonEsc(out, MT_PRESETS[g_mtPresetIdx].name);
+  out += ",\"mtPresetIdx\":"; out += String(g_mtPresetIdx);
+  out += ",\"mtCh\":"; phoneJsonEsc(out, g_mtCh[g_mtChIdx].name);
+  out += ",\"mcCh\":"; phoneJsonEsc(out, g_mcCh[g_mcChIdx].name);
+  out += ",\"relay\":"; out += g_relayEnabled ? "true" : "false";
+  out += ",\"radio\":"; out += g_radioReady ? "true" : "false";
+  out += ",\"bat\":"; out += String(readBatteryVolts(), 2);
+  out += ",\"mtRx\":"; out += String(g_rxCount[0]);
+  out += ",\"mcRx\":"; out += String(g_rxCount[1]);
+  out += ",\"scans\":"; out += String(scans);
+  out += ",\"msgs\":[";
+  int shown = 0;
+  for (int i = 0; i < g_inboxCount && shown < 20; ++i) {
+    int idx = (g_inboxHead - 1 - i + MAX_INBOX) % MAX_INBOX;
+    const InboxEntry& e = g_inbox[idx];
+    if (!e.text[0]) continue;
+    if (shown++) out += ',';
+    out += "{\"net\":"; out += String(e.net);
+    out += ",\"tx\":"; out += e.isTx ? "true" : "false";
+    out += ",\"ch\":"; phoneJsonEsc(out, e.chName);
+    out += ",\"from\":"; phoneJsonEsc(out, e.sender);
+    out += ",\"text\":"; phoneJsonEsc(out, e.text);
+    out += ",\"rssi\":"; out += String(int(lroundf(e.rssi)));
+    out += ",\"route\":"; phoneJsonEsc(out, e.routeInfo);
+    out += '}';
+  }
+  out += "],\"nodes\":[";
+  int nShown = 0;
+  for (size_t i = 0; i < g_nodeDb.capacity() && nShown < 24; ++i) {
+    const NodeEntry* e = g_nodeDb.at(i);
+    if (!e) continue;
+    if (nShown++) out += ',';
+    const char* nm = e->longName[0] ? e->longName : (e->shortName[0] ? e->shortName : "Node");
+    out += "{\"net\":"; out += String(e->net);
+    out += ",\"id\":"; out += String(e->id);
+    out += ",\"name\":"; phoneJsonEsc(out, nm);
+    out += ",\"rssi\":"; out += String(int(lroundf(e->lastRssi)));
+    out += ",\"snr\":"; out += String(e->lastSnr, 1);
+    out += ",\"hops\":"; out += String(e->lastHops);
+    out += ",\"pki\":"; out += e->hasPubKey ? "true" : "false";
+    out += '}';
+  }
+  out += "]}";
+}
+
+static bool phoneSendCb(uint8_t tgt, const char* text) {
+  if (!text || !*text) return false;
+  sendCompose(TxTarget(constrain(int(tgt), 0, 2)), text);
+  return true;
+}
+
+static bool phoneSendDmCb(uint8_t net, uint32_t peerId, const char* text) {
+  const NodeEntry* peer = (net == 0) ? g_nodeDb.findMt(peerId) : g_nodeDb.findMc(nullptr, peerId);
+  if (!peer || !peer->hasPubKey) return false;
+  const char* nm = peer->longName[0] ? peer->longName : (peer->shortName[0] ? peer->shortName : "Peer");
+  return sendEncryptedDm(net, peer->id, peer->pubKey, nm, text);
+}
+
+static bool phoneConfigCb(const char* callsign, int mtPreset, int relay, const char* mtCh, const char* mcCh) {
+  if (callsign && *callsign) {
+    strncpy(g_callsign, callsign, sizeof(g_callsign) - 1);
+    g_callsign[sizeof(g_callsign) - 1] = '\0';
+    prefs.putString("callsign", g_callsign);
+  }
+  if (mtPreset >= 0 && mtPreset < int(MT_PRESET_COUNT)) {
+    g_mtPresetIdx = uint8_t(mtPreset);
+    prefs.putUChar("mt_pre", g_mtPresetIdx);
+    rebuildRadioProfiles(true);
+  }
+  if (relay == 0 || relay == 1) g_relayEnabled = (relay == 1);
+  if (mtCh && *mtCh) {
+    strncpy(g_mtCh[g_mtChIdx].name, mtCh, sizeof(g_mtCh[g_mtChIdx].name) - 1);
+    g_mtCh[g_mtChIdx].name[sizeof(g_mtCh[g_mtChIdx].name) - 1] = '\0';
+    saveMtChannel(g_mtChIdx);
+    rebuildRadioProfiles(true);
+  }
+  if (mcCh && *mcCh) {
+    strncpy(g_mcCh[g_mcChIdx].name, mcCh, sizeof(g_mcCh[g_mcChIdx].name) - 1);
+    g_mcCh[g_mcChIdx].name[sizeof(g_mcCh[g_mcChIdx].name) - 1] = '\0';
+    saveMcChannel(g_mcChIdx);
+  }
+  g_dirty = true;
+  return true;
+}
+
+static void togglePhoneCompanion() {
+  if (nexus::phone::g_phone.active) {
+    nexus::phone::stopPhoneCompanion();
+    showToast("Phone Companion OFF");
+    g_dirty = true;
+    return;
+  }
+#if !defined(NEXUS_BOARD_P45)
+  if (g_hasSprite && ESP.getFreeHeap() < 76000u) {
+    spr.deleteSprite();
+    g_hasSprite = false;
+    tft.fillScreen(C_BG);
+  }
+#endif
+  char suf[8];
+  snprintf(suf, sizeof(suf), "%04X", unsigned(g_nodeId & 0xFFFFu));
+  nexus::phone::CompanionCallbacks cb;
+  cb.buildStateJson = buildPhoneStateJson;
+  cb.onSend         = phoneSendCb;
+  cb.onSendDm       = phoneSendDmCb;
+  cb.onAnnounce     = broadcastDualAnnounce;
+  cb.onConfig       = phoneConfigCb;
+  if (nexus::phone::startPhoneCompanion(suf, cb)) {
+    char msg[64];
+    snprintf(msg, sizeof(msg), "WiFi:%s pw:darkwatch", nexus::phone::g_phone.ssid);
+    showToast(msg);
+  } else {
+    showToast("Phone AP failed to start");
+  }
+  g_dirty = true;
+}
+
 static void enterOtaMode() {
   if (g_screen == SCR_OTA) return;
+  if (nexus::phone::g_phone.active) nexus::phone::stopPhoneCompanion();
   if (g_screen == SCR_RF) stopRfSweepHardware(false);
   if (g_radioReady) {
     g_ackWaitNet = -1;
@@ -5152,12 +5294,9 @@ static void activateSettingRow(int row, int touchX = -1) {
       case 3:
         performDevicePowerOff();
         break;
-      case 4: {
-        char info[48];
-        snprintf(info, sizeof(info), "%s · %s · %s", BOARD_NAME, RADIO_LABEL, FW_VER);
-        showToast(info);
+      case 4:
+        togglePhoneCompanion();
         break;
-      }
       case 5:
         g_setPage = 0;
         g_setRow = 5;
@@ -6896,6 +7035,7 @@ void loop() {
       else if (g_rfTab == rf::RF_TAB_SKYSPY) serviceRfSuite();
     }
   }
+  if (nexus::phone::g_phone.active) nexus::phone::servicePhoneCompanion();
   pollSerial();
   pollTrackball();
 
