@@ -12,7 +12,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.46-aio";
+  static constexpr const char* FW_VER        = "0.8.47-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -21,7 +21,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.46-aio";
+  static constexpr const char* FW_VER        = "0.8.47-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.46-aio";
+  static constexpr const char* FW_VER        = "0.8.47-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -39,7 +39,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.46-aio";
+  static constexpr const char* FW_VER        = "0.8.47-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -51,7 +51,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.46-comm";
+  static constexpr const char* FW_VER        = "0.8.47-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -216,6 +216,10 @@ static uint8_t g_sdrPresetIdx = 0;    // 2402 MHz BLE Ch37 default
 static uint16_t g_sdrCenterMhz = 2402;
 static bool g_rfPaused = false;
 static bool g_sdrUsedWifi = false;
+static bool g_sdrUsbStream = false;
+static uint32_t g_sdrUsbFrames = 0;
+static char g_sdrSerialBuf[48] = {0};
+static uint8_t g_sdrSerialLen = 0;
 static uint8_t g_subSweepCursor = 0;
 static int8_t g_subSweepBuf[rf::SPEC_BINS] = {0};
 static bool g_subRadioPrepped = false;
@@ -1748,6 +1752,9 @@ static void configureRfTab(rf::RfToolTab tab) {
   stopRfSweepHardware(keepMeshLoRaLive);
   g_rfTab = tab;
   g_rfPaused = false;
+  g_sdrUsbStream = false;
+  g_sdrUsbFrames = 0;
+  g_sdrSerialLen = 0;
   if (tab == rf::RF_TAB_SUBGHZ) {
     float f0 = 902.0f, f1 = 928.0f;
     calcSubGhzSpan(f0, f1);
@@ -1803,6 +1810,7 @@ static void leaveRfSuite(Screen nextScr) {
   }
 #endif
   g_sdrUsedWifi = false;
+  g_sdrUsbStream = false;
   g_screen = nextScr;
   if (g_radioReady && nextScr != SCR_OTA) {
     g_tunedProfile = -1;
@@ -1870,12 +1878,52 @@ static void serviceRfSuite() {
       g_dirty = true;
     }
   } else if (g_rfTab == rf::RF_TAB_SDR24) {
+    // Non-blocking USB serial control channel for nexus_iq_bridge.py / Space Observatory host
+    while (Serial.available() > 0) {
+      int ch = Serial.read();
+      if (ch == '\r' || ch == '\n') {
+        if (g_sdrSerialLen > 0) {
+          g_sdrSerialBuf[g_sdrSerialLen] = '\0';
+          if (strncmp(g_sdrSerialBuf, "TUNE ", 5) == 0 && espsdr::hasRawIqSdr()) {
+            int f = atoi(g_sdrSerialBuf + 5);
+            g_sdrCenterMhz = uint16_t(constrain(f, int(rf::SDR_S3_MIN_MHZ), int(rf::SDR_S3_MAX_MHZ)));
+            g_rfWf.reset(float(g_sdrCenterMhz) - 8.0f, float(g_sdrCenterMhz) + 8.0f, -116.0f, -28.0f);
+            g_dirty = true;
+          } else if (strcmp(g_sdrSerialBuf, "START") == 0 && espsdr::hasRawIqSdr()) {
+            g_sdrUsbStream = true;
+            g_sdrUsbFrames = 0;
+            g_dirty = true;
+          } else if (strcmp(g_sdrSerialBuf, "STOP") == 0) {
+            g_sdrUsbStream = false;
+            g_dirty = true;
+          } else if (strcmp(g_sdrSerialBuf, "INFO") == 0) {
+            Serial.printf("{\"board\":\"%s\",\"fw\":\"%s\",\"raw_iq\":%s,\"min_mhz\":%u,\"max_mhz\":%u,"
+                          "\"center_mhz\":%u,\"rate_ksps\":16000,\"iq_invert\":1,\"rx_only\":true,\"audits\":%lu}\n",
+                          BOARD_NAME, FW_VER, espsdr::hasRawIqSdr() ? "true" : "false",
+                          unsigned(espsdr::minTuneMhz()), unsigned(espsdr::maxTuneMhz()),
+                          unsigned(g_sdrCenterMhz), (unsigned long)espsdr::rxOnlyAudits());
+          }
+          g_sdrSerialLen = 0;
+        }
+      } else if (ch >= 32 && ch < 127 && g_sdrSerialLen < sizeof(g_sdrSerialBuf) - 1) {
+        g_sdrSerialBuf[g_sdrSerialLen++] = char(ch);
+      }
+    }
     uint32_t now = millis();
-    uint32_t intervalMs = espsdr::hasRawIqSdr() ? 65u : 120u;
+    uint32_t intervalMs = g_sdrUsbStream ? 35u : (espsdr::hasRawIqSdr() ? 65u : 120u);
     if ((now - g_lastSdrCaptureMs) >= intervalMs) {
       g_lastSdrCaptureMs = now;
       int8_t bins[rf::SPEC_BINS];
-      if (espsdr::captureSpectrum16MHz(g_sdrCenterMhz, bins, &g_sdrStats)) {
+      if (g_sdrUsbStream && espsdr::hasRawIqSdr()) {
+        bool doWf = ((g_sdrUsbFrames & 3u) == 0u);
+        if (espsdr::streamIqSnapshotUsb(g_sdrCenterMhz, doWf ? bins : nullptr, doWf ? &g_sdrStats : nullptr)) {
+          g_sdrUsbFrames++;
+          if (doWf) {
+            g_rfWf.pushSweep(bins);
+            g_dirty = true;
+          }
+        }
+      } else if (espsdr::captureSpectrum16MHz(g_sdrCenterMhz, bins, &g_sdrStats)) {
         g_rfWf.pushSweep(bins);
         g_dirty = true;
       }
@@ -4054,7 +4102,10 @@ static void drawRfSuite(GFX& g) {
       snprintf(info, sizeof(info), "[Z] %s %.1f-%.1f | PK %.2f %ddB",
                spLbl, g_rfWf.startMhz, g_rfWf.endMhz, pkFreq, int(pkDbm));
     } else if (espsdr::hasRawIqSdr()) {
-      if (g_sdrStats.bleTotal > 0 && g_sdrCenterMhz >= 2396 && g_sdrCenterMhz <= 2486) {
+      if (g_sdrUsbStream) {
+        snprintf(info, sizeof(info), "%uM USB-IQ #%lu · %s %ddB",
+                 unsigned(g_sdrCenterMhz), (unsigned long)g_sdrUsbFrames, g_sdrStats.tag, int(pkDbm));
+      } else if (g_sdrStats.bleTotal > 0 && g_sdrCenterMhz >= 2396 && g_sdrCenterMhz <= 2486) {
         snprintf(info, sizeof(info), "%uM [%s] %s #%lu (%ddB)",
                  unsigned(g_sdrCenterMhz), SDR24_PRESET_LBL[g_sdrPresetIdx % SDR24_PRESET_COUNT],
                  g_sdrStats.tag, (unsigned long)g_sdrStats.bleTotal, int(pkDbm));
@@ -4068,18 +4119,19 @@ static void drawRfSuite(GFX& g) {
                g_sdrStats.tag, pkFreq, int(pkDbm));
     }
     g.fillRoundRect(8, 181, 244, 18, 4, C_CARD2);
-    g.drawRoundRect(8, 181, 244, 18, 4, t0 ? C_MT : (g_sdrStats.bleDetected ? C_GOLD : C_CYAN));
+    g.drawRoundRect(8, 181, 244, 18, 4, t0 ? C_MT : (g_sdrUsbStream ? C_MT : (g_sdrStats.bleDetected ? C_GOLD : C_CYAN)));
     g.setTextColor(C_TEXT);
     g.drawString(info, 13, 186);
 
-    g.fillRoundRect(256, 181, 56, 18, 4, g_rfPaused ? C_RED_DK : C_CARD2);
-    g.drawRoundRect(256, 181, 56, 18, 4, g_rfPaused ? C_RED : C_GOLD);
-    g.setTextColor(g_rfPaused ? C_TEXT : C_GOLD);
-    g.drawCenterString(g_rfPaused ? "PAUSED" : "[C] CLR", 284, 186);
+    const bool showUsbBtn = (!t0 && espsdr::hasRawIqSdr());
+    g.fillRoundRect(256, 181, 56, 18, 4, showUsbBtn ? (g_sdrUsbStream ? C_MT_DK : C_CARD2) : (g_rfPaused ? C_RED_DK : C_CARD2));
+    g.drawRoundRect(256, 181, 56, 18, 4, showUsbBtn ? (g_sdrUsbStream ? C_MT : C_CYAN) : (g_rfPaused ? C_RED : C_GOLD));
+    g.setTextColor(showUsbBtn ? (g_sdrUsbStream ? C_MT : C_CYAN) : (g_rfPaused ? C_TEXT : C_GOLD));
+    g.drawCenterString(showUsbBtn ? (g_sdrUsbStream ? "USB ON" : "[U] USB") : (g_rfPaused ? "PAUSED" : "[C] CLR"), 284, 186);
 
     g.setTextColor(C_MUTED);
     g.drawCenterString(t0 ? "Tap bar: Span · <-/->: Mode · Space: Pause"
-                          : (espsdr::hasRawIqSdr() ? "RX-ONLY 1830-2799 MHz · -/+ Tune · [Z] Band"
+                          : (espsdr::hasRawIqSdr() ? "RX-ONLY 1830-2799 MHz · [Z] Band · [U] USB IQ"
                                                    : "Live 2.4 GHz Wi-Fi spectrum · [C]: Clear Peaks"),
                        160, 202);
   } else if (g_rfTab == rf::RF_TAB_FOXHUNT) {
@@ -5573,9 +5625,17 @@ static void handleTouchAt(int x, int y) {
     } else {
       if (y >= 178 && y < 210) {
         if (x >= 254) {
-          g_rfWf.clearPeaks();
-          g_rfPaused = false;
-          g_dirty = true;
+          if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr()) {
+            g_sdrUsbStream = !g_sdrUsbStream;
+            g_sdrUsbFrames = 0;
+            g_rfPaused = false;
+            showToast(g_sdrUsbStream ? "USB IQ Stream ON (16 MS/s)" : "USB IQ Stream OFF");
+            g_dirty = true;
+          } else {
+            g_rfWf.clearPeaks();
+            g_rfPaused = false;
+            g_dirty = true;
+          }
         } else if (g_rfTab == rf::RF_TAB_SUBGHZ) {
           g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3);
           configureRfTab(rf::RF_TAB_SUBGHZ);
@@ -5944,6 +6004,14 @@ static void handleKey(char c) {
       return;
     }
     if (g_rfTab == rf::RF_TAB_SDR24 && espsdr::hasRawIqSdr()) {
+      if (lc == 'u') {
+        g_sdrUsbStream = !g_sdrUsbStream;
+        g_sdrUsbFrames = 0;
+        g_rfPaused = false;
+        showToast(g_sdrUsbStream ? "USB IQ Stream ON (16 MS/s)" : "USB IQ Stream OFF");
+        g_dirty = true;
+        return;
+      }
       if (lc == 'z') {
         g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
         g_sdrCenterMhz = SDR24_PRESET_MHZ[g_sdrPresetIdx];

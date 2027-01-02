@@ -189,6 +189,77 @@ namespace nexus::espsdr {
     g_lastTunedMhz = 0;
   }
 
+  // Captures raw 10-bit IQ10 words (1024 or 256 samples @ 16 MS/s) into outWords.
+  static inline bool captureRawIqBurst(uint16_t centerMhz, uint32_t outWords[rf::IQ_BURST_N], uint16_t* outCount) {
+    if (!g_sdrActive && !start()) return false;
+    if (!g_s3ApertureOwned) return false;
+    if (g_lastTunedMhz != centerMhz) {
+      s3TuneMhz(centerMhz);
+    }
+
+    const uint16_t nWords = (g_s3ApertureWords >= rf::IQ_BURST_N) ? uint16_t(rf::IQ_BURST_N) : uint16_t(rf::FFT_N);
+    volatile uint32_t* iqBuf = reinterpret_cast<volatile uint32_t*>(S3_IQ_APERTURE_ADDR);
+    static constexpr uint32_t SENTINEL = 0xa5a0055au;
+    for (unsigned j = 0; j < nWords; ++j) iqBuf[j] = SENTINEL;
+
+    uint32_t owner = REG_READ(S3_SRAM_OWNER_REG);
+    uint32_t rate16Msps = (1u << 16); // divider=6 -> 16 MS/s native hardware path
+    uint32_t ctrl = 0x80000000u | rate16Msps | uint32_t(nWords);
+    uint32_t lanes = 0u | (1u << 6) | (2u << 12) | (3u << 18);
+
+    int64_t t0 = s3DumpTrigger(lanes, (owner & ~15u) | 4u, ctrl);
+    while (!(REG_READ(0x60033d5c) & (1u << 18)) && (esp_timer_get_time() - t0) < 5000) {}
+    bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
+    REG_WRITE(0x60033d5c, 0);
+    REG_WRITE(S3_SRAM_OWNER_REG, owner);
+
+    if (!done) return false;
+    for (unsigned j = 0; j < nWords; ++j) {
+      uint32_t w = iqBuf[j];
+      if (w == SENTINEL) return false;
+      outWords[j] = w;
+    }
+    if (outCount) *outCount = nWords;
+    return true;
+  }
+
+  // Streams one framed raw IQ10 burst over USB Serial ("NXIQ" 16-byte header + nWords * 4B payload)
+  // and optionally computes the 76-bin waterfall + signal classifier from the exact same capture.
+  static inline bool streamIqSnapshotUsb(uint16_t centerMhz, int8_t* outBins = nullptr,
+                                         rf::SdrSignalStats* outStats = nullptr) {
+    static uint32_t s_usbWords[rf::IQ_BURST_N];
+    uint16_t nWords = 0;
+    if (!captureRawIqBurst(centerMhz, s_usbWords, &nWords)) return false;
+
+    uint8_t hdr[16];
+    hdr[0] = 'N'; hdr[1] = 'X'; hdr[2] = 'I'; hdr[3] = 'Q';
+    uint16_t ver = 1u;
+    uint16_t rateKhz = 16000u;
+    uint32_t tsUs = uint32_t(esp_timer_get_time());
+    memcpy(hdr + 4,  &ver,       2);
+    memcpy(hdr + 6,  &centerMhz, 2);
+    memcpy(hdr + 8,  &rateKhz,   2);
+    memcpy(hdr + 10, &nWords,    2);
+    memcpy(hdr + 12, &tsUs,      4);
+    Serial.write(hdr, sizeof(hdr));
+    Serial.write(reinterpret_cast<const uint8_t*>(s_usbWords), size_t(nWords) * 4u);
+
+    if (outBins) {
+      if (nWords == rf::IQ_BURST_N) {
+        rf::SdrSignalStats tmpStats{};
+        rf::SdrSignalStats& dst = outStats ? *outStats : tmpStats;
+        rf::iq1024ToSpectrum76AndClassify(s_usbWords, centerMhz, outBins, dst, true);
+      } else {
+        rf::iqWordsToSpectrum76(s_usbWords, outBins, true);
+        if (outStats) {
+          outStats->bleDetected = false;
+          rf::classifySdrSpectrum(centerMhz, outBins, *outStats);
+        }
+      }
+    }
+    return true;
+  }
+
   // Captures 1024 (or 256) complex I/Q samples @ 16 MS/s (16 MHz span centered on centerMhz),
   // computes 76 Welch-averaged spectrum bins, and runs on-chip BLE GFSK & LTE/5G classification.
   static inline bool captureSpectrum16MHz(uint16_t centerMhz, int8_t outBins[rf::SPEC_BINS],
@@ -228,33 +299,9 @@ namespace nexus::espsdr {
       return false;
     }
 
-    if (g_lastTunedMhz != centerMhz) {
-      s3TuneMhz(centerMhz);
-    }
-
-    const uint16_t nWords = (g_s3ApertureWords >= rf::IQ_BURST_N) ? uint16_t(rf::IQ_BURST_N) : uint16_t(rf::FFT_N);
-    volatile uint32_t* iqBuf = reinterpret_cast<volatile uint32_t*>(S3_IQ_APERTURE_ADDR);
-    static constexpr uint32_t SENTINEL = 0xa5a0055au;
-    for (unsigned j = 0; j < nWords; ++j) iqBuf[j] = SENTINEL;
-
-    uint32_t owner = REG_READ(S3_SRAM_OWNER_REG);
-    uint32_t rate16Msps = (1u << 16); // divider=6 -> 16 MS/s native hardware path
-    uint32_t ctrl = 0x80000000u | rate16Msps | uint32_t(nWords);
-    uint32_t lanes = 0u | (1u << 6) | (2u << 12) | (3u << 18);
-
-    int64_t t0 = s3DumpTrigger(lanes, (owner & ~15u) | 4u, ctrl);
-    while (!(REG_READ(0x60033d5c) & (1u << 18)) && (esp_timer_get_time() - t0) < 5000) {}
-    bool done = (REG_READ(0x60033d5c) & (1u << 18)) != 0;
-    REG_WRITE(0x60033d5c, 0);
-    REG_WRITE(S3_SRAM_OWNER_REG, owner);
-
-    if (!done) return false;
     static uint32_t s_localWords[rf::IQ_BURST_N];
-    for (unsigned j = 0; j < nWords; ++j) {
-      uint32_t w = iqBuf[j];
-      if (w == SENTINEL) return false;
-      s_localWords[j] = w;
-    }
+    uint16_t nWords = 0;
+    if (!captureRawIqBurst(centerMhz, s_localWords, &nWords)) return false;
     if (nWords == rf::IQ_BURST_N) {
       rf::SdrSignalStats tmpStats{};
       rf::SdrSignalStats& dst = outStats ? *outStats : tmpStats;
@@ -300,6 +347,9 @@ namespace nexus::espsdr {
     g_scanRunning = false;
     g_sdrActive = false;
   }
+
+  static inline bool streamIqSnapshotUsb(uint16_t /*centerMhz*/, int8_t* /*outBins*/ = nullptr,
+                                         rf::SdrSignalStats* /*outStats*/ = nullptr) { return false; }
 
   static inline bool captureSpectrum16MHz(uint16_t /*centerMhz*/, int8_t outBins[rf::SPEC_BINS],
                                           rf::SdrSignalStats* outStats = nullptr) {
