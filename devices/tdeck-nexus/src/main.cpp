@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.42-aio";
+  static constexpr const char* FW_VER        = "0.8.43-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -117,7 +117,8 @@ static LR1110 radio(&loraMod);
 static Module loraMod(L2_LORA_CS, L2_LORA_DIO1, L2_LORA_RST, L2_LORA_BUSY, SPI);
 static SX1262 radio(&loraMod);
 #elif defined(NEXUS_BOARD_X2)
-static Module loraMod(X2_LORA_CS, X2_LORA_DIO1, RADIOLIB_NC, X2_LORA_BUSY, SPI);
+static SPIClass x2LoraSpi(HSPI); // Dedicated SPI3_HOST (Display ST7789P3 owns SPI2_HOST)
+static Module loraMod(X2_LORA_CS, X2_LORA_DIO1, RADIOLIB_NC, X2_LORA_BUSY, x2LoraSpi);
 static LR2021 radio(&loraMod);
 #elif defined(NEXUS_BOARD_P45)
 static P45RadioHal g_p45Hal;
@@ -6625,7 +6626,9 @@ void setup() {
 #elif defined(NEXUS_BOARD_L2)
   SPI.begin(L2_LORA_SCK, L2_LORA_MISO, L2_LORA_MOSI);
 #elif defined(NEXUS_BOARD_X2)
-  SPI.begin(X2_LORA_SCK, X2_LORA_MISO, X2_LORA_MOSI);
+  pinMode(X2_LORA_CS, OUTPUT);
+  digitalWrite(X2_LORA_CS, HIGH);
+  x2LoraSpi.begin(X2_LORA_SCK, X2_LORA_MISO, X2_LORA_MOSI, X2_LORA_CS);
 #elif defined(NEXUS_BOARD_P45)
   // P45RadioHal manages SPI2_HOST on GPIO 26/47/48 directly
 #else
@@ -6705,12 +6708,13 @@ void setup() {
     runSplashPhase(splashT0, 1450, "RADIO STANDBY (CHECK ANTENNA)");
   }
 #elif defined(NEXUS_BOARD_X2)
+  x2ResetRadio();
   radio.irqDioNum = X2_LORA_IRQ_DIO;
   radio.setRfSwitchTable(X2_RFSWITCH_PINS, X2_RFSWITCH_TABLE);
   int16_t st = radio.begin(
       PROFILES[0].freqMhz, PROFILES[0].bwKhz, PROFILES[0].sf,
       PROFILES[0].cr, PROFILES[0].sync, g_txPower, PROFILES[0].preamble, X2_LORA_TCXO);
-  if (st == RADIOLIB_ERR_SPI_CMD_FAILED) {
+  if (st != RADIOLIB_ERR_NONE) {
     delay(100);
     x2ResetRadio();
     st = radio.begin(
