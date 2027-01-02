@@ -1,6 +1,6 @@
 import {atlasProfile,validateProfile} from './profile.js?v=190';
-import {boards} from './catalog.js?v=1948';
-import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=1948';
+import {boards} from './catalog.js?v=1949';
+import {connect,readAll,write,close,snapshot,restore,fullL2,assemble,plan,planL2,inspectSlots,buildOtaData,verifyBoot,newGroup,importGroup,saveLocal,check} from './engine.js?v=1949';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id), txt=(id,t)=>$(id).textContent=t;
 import {decorate} from './graphics.js?v=130';
@@ -28,9 +28,9 @@ const dLive=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value===
 let profile=null, profileFor='';
 const l2remote=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pinRemote','L2remote'].includes($('release').value);
 const channelsBuild=()=>!recover()&&!slotMode()&&board==='L2'&&['L2pin','L2channels'].includes($('release').value);
-const l2version=()=>({L2aio:'0.8.47-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
-const m9version=()=>({M9aio:'0.8.47-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
-const deckversion=()=>({DeckAio:'0.8.47-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
+const l2version=()=>({L2aio:'0.8.48-aio All-in-One',L2pin:'0.4.3 Standalone',L2pinRemote:'0.4.3R D1001',L2:'0.4.0',L2stable:'0.3.9',L2channels:'0.4.1 Channels',L2remote:'0.4.2R D1001'})[$('release').value];
+const m9version=()=>({M9aio:'0.8.48-aio All-in-One',M9:'0.4.1 BLE Bridge'})[$('m9release').value];
+const deckversion=()=>({DeckAio:'0.8.48-comm All-in-One',Deck:'0.7.0-dev Field RX'})[$('deckrelease').value];
 const command=()=>!recover()&&!slotMode()&&board==='D1001'&&$('drelease').value==='command';
 const paired=()=>!recover()&&!slotMode()&&((board==='Deck'&&$('deckrelease').value==='Deck')||['Lab','Nano','Tab'].includes(board)||dLive());
 const chapters={Tanmatsu:'tanmatsu',Universal:'universal',Micro:'micro',L2:'l2',M9:'m9',X2:'x2',P45:'p45',Deck:'deck',Lab:'w10',Tab:'tab5',Nano:'nano',Xiao:'xiao',D1001:'d1001'};

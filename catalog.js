@@ -31,7 +31,7 @@ export const boards={
  ],
  "P45": [
   "CrowPanel 5 P4",
-  "0.8.47-aio",
+  "0.8.48-aio",
   "ESP32-P4",
   [
    16
@@ -44,7 +44,7 @@ export const boards={
  ],
  "X2": [
   "MeshPager X2",
-  "0.8.47-aio",
+  "0.8.48-aio",
   "ESP32-S3",
   [
    8,
@@ -195,11 +195,11 @@ export const images={
   ]
  },
  "DeckAio": {
-  "sha": "ef71d3d125955c951703254add20c9a11adaa69519ad30670e47162813061f12",
-  "len": 1359616,
+  "sha": "fc9b272646c9fe2c23ba338520730d3c1f138474b4a06da71e078ead13e4da77",
+  "len": 1378496,
   "slots": [],
-  "version": "0.8.47-comm",
-  "appSHA": "c229f6a1a3132315f099c979b05e7f539efeed45a56055f6adc4ca96d384a19b"
+  "version": "0.8.48-comm",
+  "appSHA": "374c4462ea6cfab70316231e3fb66c1abc783b131d8e02ad5138add8c0bb5bf1"
  },
  "Lab": {
   "sha": "b30a141df4f2a992223eb4bf74726b4d235f928db44d83ddc7ee90fa72f82030",
@@ -286,32 +286,32 @@ export const images={
   "appSHA": "7466c350f9cc7b0a5717bfc8b00f76a272ca5ee20049edabcba7818cbd13168c"
  },
  "M9aio": {
-  "sha": "76fce79e7b1dcfba0a544540ba0138f78997884339770d5cb09b8d6c65c01902",
-  "len": 1367792,
+  "sha": "2187d1c5a3abbd2e9df098996f8ad4ba51c02f26aba5626dc7077ac3609ff5f1",
+  "len": 1386784,
   "slots": [],
-  "version": "0.8.47-aio",
-  "appSHA": "a9beb422bdbf80f58c4b3822a35e0ab96e2e7c96ff385b0183e365fb15b171ac"
+  "version": "0.8.48-aio",
+  "appSHA": "b272d3ddd26a0a1bf31e312cb6b57e91b74c312617832d73d03ebca948847df3"
  },
  "L2aio": {
-  "sha": "465a693f84a760315b3c7a0308381ac6ddd2a6f16e5203e273b0ddaea03e25e1",
-  "len": 1360208,
+  "sha": "11be44c1d6b29486bacebd3491dfc700733ef8b0bd280de6dbe7b4c196d05314",
+  "len": 1379088,
   "slots": [],
-  "version": "0.8.47-aio",
-  "appSHA": "6b926043c451f9d4813befd981a7895972d71f95b6dcb7b5746274018bebfce6"
+  "version": "0.8.48-aio",
+  "appSHA": "4be1c95b1de78a29301d1c2fe0fd15c9fee98a806b8b143be678166a9f36f5d6"
  },
  "X2aio": {
-  "sha": "d76e262be8864f5b9cbaa2554db8df1432863fa432bd52977baf70bdd064f9b9",
-  "len": 1362528,
+  "sha": "8e0c311ce00c1d79e0f6c799004876e4f383dab02f3535a3c41bbeb527e80b89",
+  "len": 1381376,
   "slots": [],
-  "version": "0.8.47-aio",
-  "appSHA": "c9f3ab01344a7d6c7600702385d9cce4ef97b1c9b350aebbb62cd80552143c1b"
+  "version": "0.8.48-aio",
+  "appSHA": "298a96fe08a7394477dd650356fc9fa741cfa74595156a8175dbac2c25bc3693"
  },
  "P45aio": {
-  "sha": "c0c33fe131db8a6c2d9d566c8bd64e12c493e1e97b0ccdfa1334b3d0be07f3ed",
-  "len": 1460736,
+  "sha": "22f3af6a8e4c282cbb43438c19ba98228040e5339a8429ccec8772d2b66d9277",
+  "len": 1479056,
   "slots": [],
-  "version": "0.8.47-aio",
-  "appSHA": "9db694b21f91dd754758a0974f1d2e60d3ecf76ae6932fb633fb9692d6c0ad51"
+  "version": "0.8.48-aio",
+  "appSHA": "e35b26228aa582b00589f867c9d8e669843c427b752411fc61b283b034c4d20a"
  },
  "M9fs": {
   "sha": "ce33b913123a7039bc6fee5f0353d443fc1e2d567547852399f5b23c8f1fc84d",

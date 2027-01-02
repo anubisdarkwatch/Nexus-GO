@@ -1,5 +1,5 @@
 import { decorate } from './graphics.js?v=130';
-import { boards } from './catalog.js?v=1948';
+import { boards } from './catalog.js?v=1949';
 
 const byId = id => document.getElementById(id);
 decorate();
@@ -35,12 +35,12 @@ const devices = [
  ['Tanmatsu',1,'tanmatsu','Tanmatsu','Keyboard console · Beta','0.1.0-beta.2','Press F1 to switch between Nexus and Meshtastic chat. Add a wired MeshCore serial companion for two-way bridging.'],
  ['Universal',1,'universal','ESP32-S3 Universal Bridge','Radio bridge · Beta','0.1.0-beta.1','Generic boards with two external radios. The flasher detects the capacity.'],
  ['Micro',1,'micro','XIAO S3 Micro Bridge','Radio bridge · Beta','0.1.0-beta.1','Bare XIAO with two external radios. Meshtastic over Wi-Fi and MeshCore over Bluetooth.'],
- ['L2',1,'l2','Wio Tracker L2 Pro','All-in-One or BLE bridge','0.8.47-aio (USB IQ + Phone Companion) · 0.4.3 BLE','Standalone Touch QWERTY MT+MC (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy Drone/Cam Recon, Geiger Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR, Cloud OTA) or BLE bridge.'],
- ['M9',1,'m9','Elecrow ThinkNode M9','All-in-One or BLE bridge','0.8.47-aio (USB IQ + Phone Companion) · 0.4.1 BLE','LR1110 + 37-key QWERTY · Standalone MT+MC (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy, Geiger Buzzer Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR) or BLE bridge.'],
- ['X2',1,'x2','Seeed SenseCAP MeshPager X2','All-in-One LR2021 Handheld','0.8.47-aio (LR2021 + USB IQ + Phone)','ESP32-S3 + Semtech LR2021 · 2.0″ 320×240 IPS + 5-way D-pad · Phone Web Companion, D-Pad Keyboard, Encrypted MT/MC DMs, Polar Radar, Dual MT 2.8/2.7 + MC EDF CAD, Sky-Spy, Cloud OTA.'],
- ['P45',1,'p45','Elecrow CrowPanel 5″ P4','All-in-One 800×480 Deck','0.8.47-aio (Phone Companion + DMs)','ESP32-P4 v1.0/v1.2 + SX1262 Addon · 5″ 800×480 IPS Touch QWERTY + Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy UAV OUI Recon, Geiger Foxhunt, Dual MT 2.8/2.7 + MeshCore.'],
+ ['L2',1,'l2','Wio Tracker L2 Pro','All-in-One or BLE bridge','0.8.48-aio (Full WebUI + USB IQ) · 0.4.3 BLE','Standalone Touch QWERTY MT+MC (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy Drone/Cam Recon, Geiger Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR, Cloud OTA) or BLE bridge.'],
+ ['M9',1,'m9','Elecrow ThinkNode M9','All-in-One or BLE bridge','0.8.48-aio (Full WebUI + USB IQ) · 0.4.1 BLE','LR1110 + 37-key QWERTY · Standalone MT+MC (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy, Geiger Buzzer Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR) or BLE bridge.'],
+ ['X2',1,'x2','Seeed SenseCAP MeshPager X2','All-in-One LR2021 Handheld','0.8.48-aio (LR2021 + Full WebUI + USB IQ)','ESP32-S3 + Semtech LR2021 · 2.0″ 320×240 IPS + 5-way D-pad · Phone Web Companion, D-Pad Keyboard, Encrypted MT/MC DMs, Polar Radar, Dual MT 2.8/2.7 + MC EDF CAD, Sky-Spy, Cloud OTA.'],
+ ['P45',1,'p45','Elecrow CrowPanel 5″ P4','All-in-One 800×480 Deck','0.8.48-aio (Full WebUI + DMs)','ESP32-P4 v1.0/v1.2 + SX1262 Addon · 5″ 800×480 IPS Touch QWERTY + Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy UAV OUI Recon, Geiger Foxhunt, Dual MT 2.8/2.7 + MeshCore.'],
  ['Pi',1,'whisplay','Pi 5 + Whisplay Plus','USB bridge','0.6.0 preview 1','Touch display with two USB gateways.'],
- ['Deck',2,'deck','LILYGO T-Deck Plus','All-in-One or Receiver','0.8.47-comm (USB IQ + Phone Companion) · 0.7.0-dev RX','SX1262 · Standalone MT+MC communicator (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy, Geiger Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR, Cloud OTA) or RX monitor.'],
+ ['Deck',2,'deck','LILYGO T-Deck Plus','All-in-One or Receiver','0.8.48-comm (Full WebUI + USB IQ) · 0.7.0-dev RX','SX1262 · Standalone MT+MC communicator (Phone Web Companion, Encrypted MT/MC DMs, Polar Radar, Sky-Spy, Geiger Foxhunt, Dual MT 2.8/2.7 + MC, 1.83–2.8G SDR, Cloud OTA) or RX monitor.'],
  ['Lab',2,'w10','Meshnology W10 LAB','Receiver','0.4.0-atlas','E22-900MM22S · GPS route data.'],
  ['Xiao',2,'xiao','XIAO S3 + Wio SX1262','Serial receiver','0.2.3-dev','B2B kit · Standalone USB counters.'],
  ['Nano',3,'nano','Nano Vision','Recorder','0.7.0','1.47″ display · Record sessions to SD.'],
