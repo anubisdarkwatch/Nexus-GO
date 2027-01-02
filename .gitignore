@@ -1,6 +1,7 @@
 *.nxb
 *.nxkey
 *.bin
+!firmware/*.bin
 *.zip
 
 *.nxprofile
