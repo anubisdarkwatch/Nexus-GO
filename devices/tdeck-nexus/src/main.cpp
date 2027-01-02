@@ -1,8 +1,8 @@
-// Nexus GO All-in-One Dual-Mesh Communicator v0.8.39
+// Nexus GO All-in-One Dual-Mesh Communicator v0.8.42
 // Supports: LILYGO T-Deck Plus, Elecrow ThinkNode M9 (LR1110), Seeed Wio Tracker L2 Pro,
 //           Seeed SenseCAP MeshPager X2 (LR2021), Elecrow CrowPanel 5" ESP32-P4 v1.2
 // Anubis Darkwatch UI: Simultaneous MT 2.8 LongTurbo + 2.7 LongFast + MeshCore EDF CAD,
-// ALL/MT/MC Filtered Inbox, Sky-Spy Drone RID + UAV OUI, Geiger Foxhunt, 1.83-2.80G SDR, Auto-Check Cloud OTA Badge
+// Encrypted MT PKI & MC Ed25519 DMs, Polar Node Radar, Sky-Spy Drone/Cam Recon, 2.4G SDR, OTA
 
 #include <Arduino.h>
 #include <SPI.h>
@@ -12,7 +12,7 @@
 
 #if defined(NEXUS_BOARD_M9)
   #include "board_m9.h"
-  static constexpr const char* FW_VER        = "0.8.39-aio";
+  static constexpr const char* FW_VER        = "0.8.42-aio";
   static constexpr const char* BOARD_OTA_KEY = "M9aio";
   static constexpr const char* BOARD_NAME    = "ThinkNode M9";
   static constexpr const char* BOARD_SIG     = "THINKNODE M9";
@@ -21,7 +21,7 @@
 #elif defined(NEXUS_BOARD_L2)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_l2.h"
-  static constexpr const char* FW_VER        = "0.8.39-aio";
+  static constexpr const char* FW_VER        = "0.8.42-aio";
   static constexpr const char* BOARD_OTA_KEY = "L2aio";
   static constexpr const char* BOARD_NAME    = "Wio Tracker L2 Pro";
   static constexpr const char* BOARD_SIG     = "L2 PRO";
@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.41-aio";
+  static constexpr const char* FW_VER        = "0.8.42-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -39,7 +39,7 @@
 #elif defined(NEXUS_BOARD_P45)
   #define NEXUS_HAS_TOUCH_VK 1
   #include "board_crowpanel_p4.h"
-  static constexpr const char* FW_VER        = "0.8.39-aio";
+  static constexpr const char* FW_VER        = "0.8.42-aio";
   static constexpr const char* BOARD_OTA_KEY = "P45aio";
   static constexpr const char* BOARD_NAME    = "CrowPanel 5 P4";
   static constexpr const char* BOARD_SIG     = "CROWPANEL P4 5";
@@ -51,7 +51,7 @@
   #endif
   #include "tdeck_pins.h"
   using LGFX_Board = LGFX_TDeck;
-  static constexpr const char* FW_VER        = "0.8.39-comm";
+  static constexpr const char* FW_VER        = "0.8.42-comm";
   static constexpr const char* BOARD_OTA_KEY = "DeckAio";
   static constexpr const char* BOARD_NAME    = "T-Deck Plus";
   static constexpr const char* BOARD_SIG     = "T-Deck Plus";
@@ -62,6 +62,7 @@
 #include "nexus_logo.h"
 #include "mesh_codec.h"
 #include "node_db.h"
+#include "nexus_dm.h"
 #include "lora_phy.h"
 #include "rx_scheduler.h"
 #include "radio_regions.h"
@@ -191,7 +192,7 @@ static RadioProfile PROFILES[3] = {
 enum RxMode : uint8_t { MODE_EDF_CAD = 0, MODE_MT_FIXED = 1, MODE_MC_FIXED = 2 };
 enum TxTarget : uint8_t { TGT_MT = 0, TGT_MC = 1, TGT_BOTH = 2 };
 enum Screen : uint8_t { SCR_HOME = 0, SCR_COMPOSE = 1, SCR_INBOX = 2, SCR_LOG = 3, SCR_SETTINGS = 4, SCR_CHANNELS = 5, SCR_OTA = 6, SCR_REGION = 7, SCR_CUSTOM_RF = 8, SCR_MSG = 9, SCR_RF = 10 };
-enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5 };
+enum EditMode : uint8_t { EDIT_MSG = 0, EDIT_CALLSIGN = 1, EDIT_MT_CH = 2, EDIT_MC_CH = 3, EDIT_FREQ = 4, EDIT_MT_KEY = 5, EDIT_DM = 6 };
 enum DeliveryStatus : uint8_t { DLV_NONE = 0, DLV_WAIT = 1, DLV_ECHO = 2, DLV_ACKED = 3, DLV_NAK = 4, DLV_TIMEOUT = 5 };
 
 // ---------- RF Suite & Dual-Mesh NodeDB State ----------
@@ -543,6 +544,13 @@ static int g_setRow = 0;
 static uint8_t g_setPage = 0;  // 0 = Mesh & Radio, 1 = Display & OTA, 2 = Tools & Power
 static bool g_chActFocus = false; // SCR_CHANNELS: D-pad focus on bottom action buttons
 static uint8_t g_chActIdx = 0;    // 0=RENAME, 1=KEY/PATH, 2=SET PSK/USE
+static nexus::dm::Identity g_dmId;
+static uint8_t  g_dmPeerNet = 0;
+static uint32_t g_dmPeerId  = 0;
+static uint8_t  g_dmPeerPub[32] = {0};
+static char     g_dmPeerName[28] = {0};
+static uint8_t  g_radarSelIdx = 0;
+static bool     g_radarRepeatersOnly = false;
 #if defined(NEXUS_HAS_DPAD_VK)
 static bool g_vkActive = false;   // true when D-pad is typing on the on-screen keyboard
 static int8_t g_vkRow = 1;        // 0=top bar (EDIT_MSG), 1..4=keyboard rows
@@ -1355,6 +1363,102 @@ static bool transmitOn(uint8_t net, const char* text, uint32_t holdWindowMs = 28
   return true;
 }
 
+static void initDmIdentities() {
+  uint8_t mtPriv[32] = {0};
+  uint8_t mcSeed[32] = {0};
+  prefs.getBytes("mt_priv", mtPriv, 32);
+  prefs.getBytes("mc_seed", mcSeed, 32);
+  auto rndFill = [](uint8_t* out, size_t n) { esp_fill_random(out, n); };
+  if (nexus::dm::initMtIdentity(g_dmId, mtPriv, rndFill)) {
+    prefs.putBytes("mt_priv", g_dmId.mtPriv, 32);
+  }
+  if (nexus::dm::initMcIdentity(g_dmId, mcSeed, rndFill)) {
+    prefs.putBytes("mc_seed", g_dmId.mcSeed, 32);
+  }
+}
+
+static bool transmitRawOn(uint8_t net, const uint8_t* frame, size_t len, uint32_t holdWindowMs = 0) {
+  if (!g_radioReady || !frame || len == 0 || len > 255) return false;
+  if (!tuneProfile(net)) return false;
+  radio.setOutputPower(g_txPower);
+  g_dio1Irq = false;
+  int16_t st = radio.transmit(const_cast<uint8_t*>(frame), len);
+  if (st != RADIOLIB_ERR_NONE) {
+    g_radioErrors++;
+    enterListenMode();
+    return false;
+  }
+  g_txCount[net]++;
+  if (holdWindowMs > 0) {
+    g_ackWaitNet = int8_t(net);
+    g_ackWaitUntilMs = millis() + holdWindowMs;
+    if (!startFixedRx(net)) enterListenMode();
+  } else {
+    enterListenMode();
+  }
+  return true;
+}
+
+static void broadcastDualAnnounce() {
+  if (!g_radioReady) { showToast("Radio not ready"); return; }
+  uint8_t frame[256];
+  uint32_t pktId = nextMtPacketId();
+  uint8_t psk[32];
+  uint8_t pskLen = mtSlotPsk(g_mtChIdx, psk);
+  uint8_t chHash = mtChannelHash(g_mtCh[g_mtChIdx].name, psk, pskLen);
+  size_t mlen = nexus::dm::mtEncodeNodeInfoWithKey(
+      g_dmId, g_nodeId, g_callsign, g_callsign, pktId, g_mtHopLimit,
+      chHash, psk, pskLen, frame, sizeof(frame));
+  bool okMt = (mlen > 0) && transmitRawOn(0, frame, mlen, 0);
+  if (okMt) pushLog(0, true, false, "NODE", uint16_t(mlen), float(g_txPower), 0.0f);
+
+  uint32_t stamp = 1735689600u + (millis() / 1000u);
+  size_t clen = nexus::dm::mcEncodeAdvert(g_dmId, stamp, g_callsign, frame, sizeof(frame));
+  bool okMc = (clen > 0) && transmitRawOn(1, frame, clen, 0);
+  if (okMc) pushLog(1, true, false, "ADV", uint16_t(clen), float(g_txPower), 0.0f);
+
+  showToast((okMt || okMc) ? "Announced MT+MC PKI keys!" : "Announce TX failed");
+  g_dirty = true;
+}
+
+static bool sendEncryptedDm(uint8_t net, uint32_t peerId, const uint8_t peerPub[32], const char* peerName, const char* text) {
+  if (!g_radioReady || !text || !*text || !peerPub) return false;
+  uint8_t frame[256];
+  size_t len = 0;
+  uint32_t pktId = 0;
+  uint32_t stamp = 1735689600u + (millis() / 1000u);
+  if (net == 0) {
+    pktId = nextMtPacketId();
+    uint32_t extra = esp_random();
+    len = nexus::dm::mtEncodePkiDm(g_dmId, peerPub, g_nodeId, peerId, pktId, g_mtHopLimit, extra, text, frame, sizeof(frame));
+  } else {
+    uint8_t ack4[4];
+    len = nexus::dm::mcEncodeDirectText(g_dmId, peerPub, stamp, 0, text, frame, sizeof(frame), ack4);
+  }
+  if (len == 0) { showToast("DM key error"); return false; }
+  bool ok = transmitRawOn(net, frame, len, 2600);
+  if (!ok) { showToast("DM TX failed"); return false; }
+  pushLog(net, true, false, "DM", uint16_t(len), float(g_txPower), 0.0f);
+  char dmLbl[32];
+  snprintf(dmLbl, sizeof(dmLbl), "DM->%.18s", (peerName && *peerName) ? peerName : "Peer");
+  pushInbox(net, true, pktId, stamp, 0, "DM", dmLbl, text, float(g_txPower), 0.0f);
+  seenBefore(net, net == 0 ? pktId : fnv1a(frame, len), millis());
+  showToast(net == 0 ? "MT PKI DM sent!" : "MC E2E DM sent!");
+  g_dirty = true;
+  return true;
+}
+
+static size_t collectRadarNodes(const NodeEntry** outList, size_t cap) {
+  size_t n = 0;
+  for (size_t i = 0; i < g_nodeDb.capacity() && n < cap; ++i) {
+    const NodeEntry* e = g_nodeDb.at(i);
+    if (!e) continue;
+    if (g_radarRepeatersOnly && !NodeTable<64>::isRepeater(*e)) continue;
+    outList[n++] = e;
+  }
+  return n;
+}
+
 static void sendCompose(TxTarget tgt, const char* text) {
   if (!text || !*text) return;
   bool okMt = true, okMc = true;
@@ -1599,7 +1703,7 @@ static void stopRfSweepHardware(bool resumeMeshRx = true) {
 }
 
 static void configureRfTab(rf::RfToolTab tab) {
-  const bool keepMeshLoRaLive = (tab == rf::RF_TAB_FOXHUNT || tab == rf::RF_TAB_SKYSPY);
+  const bool keepMeshLoRaLive = (tab == rf::RF_TAB_FOXHUNT || tab == rf::RF_TAB_SKYSPY || tab == rf::RF_TAB_RADAR);
   stopRfSweepHardware(keepMeshLoRaLive);
   g_rfTab = tab;
   g_rfPaused = false;
@@ -2031,6 +2135,33 @@ static void handleReceivedPacket(uint8_t prof) {
     } else {
       pushLog(0, false, false, "RAW", uint16_t(len), rssi, snr);
     }
+    // Check for Meshtastic 2.5+/2.8 PKI Direct Message (channel byte 0x00, addressed to g_nodeId)
+    if (g_dmId.mtReady && len > 16 + nexus::dm::MT_PKI_OVERHEAD && buf[13] == 0x00) {
+      uint32_t toId = LoraCrypto::rd32le(buf + 0);
+      uint32_t fromId = LoraCrypto::rd32le(buf + 4);
+      uint32_t dmPktId = LoraCrypto::rd32le(buf + 8);
+      if (toId == g_nodeId && fromId != g_nodeId && !seenBefore(0, dmPktId ^ 0x504B4900u, nowMs)) {
+        const NodeEntry* peer = g_nodeDb.findMt(fromId);
+        if (peer && peer->hasPubKey) {
+          char dmTxt[164];
+          uint32_t dmPort = 0;
+          if (nexus::dm::mtDecodePkiDm(g_dmId, peer->pubKey, buf, len, dmTxt, sizeof(dmTxt), dmPort)) {
+            char sender[28];
+            g_nodeDb.formatMtSender(fromId, sender, sizeof(sender));
+            pushLog(0, false, false, "DM", uint16_t(len), rssi, snr);
+            pushInbox(0, false, dmPktId, 0, 0, "DM", sender, dmTxt, rssi, snr, rxMtPreset, 0, fromId, "PKI DM");
+            showToast("Encrypted MT DM received!");
+            // Send Meshtastic Routing ACK on active primary channel
+            uint8_t ackBuf[64], psk[32];
+            uint8_t pskLen = mtSlotPsk(g_mtChIdx, psk);
+            uint8_t chHash = mtChannelHash(g_mtCh[g_mtChIdx].name, psk, pskLen);
+            size_t alen = nexus::dm::mtEncodeRoutingAck(g_nodeId, fromId, dmPktId, nextMtPacketId(),
+                                                        g_mtHopLimit, chHash, psk, pskLen, ackBuf, sizeof(ackBuf));
+            if (alen > 0) transmitRawOn(0, ackBuf, alen, 0);
+          }
+        }
+      }
+    }
   } else {
     // Try active MC channel first, then remaining 3 saved MC slots
     McDecoded mc;
@@ -2046,9 +2177,40 @@ static void handleReceivedPacket(uint8_t prof) {
       }
     }
     if (parsed) {
+      // Compute MeshCore payload offset after 2-byte header + path bytes
+      uint8_t mcPathLenByte = (len >= 2) ? buf[1] : 0;
+      uint8_t mcHopSize = uint8_t((mcPathLenByte >> 6) + 1);
+      uint8_t mcHopCnt  = uint8_t(mcPathLenByte & 0x3F);
+      size_t  mcPayOff  = 2u + size_t(mcHopSize) * size_t(mcHopCnt);
       if (mc.payloadType == 4 && mc.decrypted && (mc.sender[0] || mc.hasPos || mc.pubkeyPrefix != 0)) {
+        const uint8_t* pub32 = (mcPayOff + 32 <= len) ? (buf + mcPayOff) : nullptr;
         g_nodeDb.upsertMcAdvert(mc.sender[0] ? mc.sender : "MC-ADV", mc.advertType, mc.pubkeyPrefix,
-                                mc.hasPos, mc.latE7, mc.lonE7, rssi, snr, mc.hops, nowMs / 1000u);
+                                mc.hasPos, mc.latE7, mc.lonE7, rssi, snr, mc.hops, nowMs / 1000u, pub32);
+      } else if (mc.payloadType == 2 && g_dmId.mcReady && mcPayOff + 20 <= len) {
+        // Incoming MeshCore Encrypted Direct Message (PAYLOAD_TYPE_TXT_MSG = 0x02)
+        const uint8_t* pay = buf + mcPayOff;
+        size_t payLen = len - mcPayOff;
+        if (pay[0] == g_dmId.mcPub[0]) {
+          uint32_t dk = fnv1a(pay, payLen);
+          if (!seenBefore(1, dk ^ 0x4D43444Du, nowMs)) {
+            for (size_t i = 0; i < g_nodeDb.capacity(); ++i) {
+              const NodeEntry* peer = g_nodeDb.at(i);
+              if (!peer || peer->net != 1 || !peer->hasPubKey || peer->pubKey[0] != pay[1]) continue;
+              char dmTxt[164];
+              uint8_t ack4[4];
+              if (nexus::dm::mcDecodeDirectText(g_dmId, peer->pubKey, pay, payLen, dmTxt, sizeof(dmTxt), ack4)) {
+                const char* who = peer->longName[0] ? peer->longName : "MC-Peer";
+                pushLog(1, false, false, "DM", uint16_t(len), rssi, snr);
+                pushInbox(1, false, 0, millis() / 1000u, 0, "DM", who, dmTxt, rssi, snr, 0xFF, mc.hops, peer->id, "E2E DM");
+                showToast("Encrypted MC DM received!");
+                uint8_t ackBuf[12];
+                size_t alen = nexus::dm::mcEncodeAck(ack4, ackBuf, sizeof(ackBuf));
+                if (alen > 0) transmitRawOn(1, ackBuf, alen, 0);
+                break;
+              }
+            }
+          }
+        }
       }
       uint8_t reps = 0;
       bool isEcho = (mc.decrypted && mc.hops >= 1 && strcmp(mc.sender, g_callsign) == 0) &&
@@ -2332,7 +2494,7 @@ static void drawSplashFrame(GFX& g, float t, const char* statusText) {
   g.setFont(&fonts::DejaVu9);
   g.setTextColor(edgeCol);
   g.drawString("NEXUS GO", 18, 8);
-  g.drawRightString("V0.8.39", 310, 8);
+  g.drawRightString("V0.8.42", 310, 8);
 
   // 3. 5-branch symmetric circuit traces (#921029) + traveling crimson pulse (#ff4459)
   struct Seg { int x0, y0, x1, y1; };
@@ -2696,10 +2858,16 @@ template <typename GFX>
 static void drawCompose(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   bool isMsg = (g_editMode == EDIT_MSG);
+  char dmHdr[48];
+  if (g_editMode == EDIT_DM) {
+    snprintf(dmHdr, sizeof(dmHdr), "DM -> %.16s (%s)", g_dmPeerName[0] ? g_dmPeerName : "Peer",
+             g_dmPeerNet == 0 ? "MT PKI" : "MC E2E");
+  }
   const char* editHdr = (g_editMode == EDIT_CALLSIGN) ? "EDIT DEVICE NAME  (ENTER / SAVE)"
                       : (g_editMode == EDIT_MT_CH)    ? "RENAME MT CHANNEL  (ENTER / SAVE)"
                       : (g_editMode == EDIT_MT_KEY)   ? "MT PSK KEY (Base64 / 32 or 64 Hex)"
                       : (g_editMode == EDIT_FREQ)     ? "ENTER FREQ MHz  (e.g. 910.525)"
+                      : (g_editMode == EDIT_DM)       ? dmHdr
                       :                                 "MC #CHANNEL or 16B KEY (Hex/Base64)";
 #if defined(NEXUS_HAS_TOUCH_VK) || defined(NEXUS_HAS_DPAD_VK)
   // On-Screen QWERTY Keyboard (Touch on L2/P45, D-Pad cursor on MeshPager X2)
@@ -3716,37 +3884,43 @@ static void drawRfSuite(GFX& g) {
   g.fillRect(0, 63, 320, 151, C_BG);
   g.setFont(&fonts::DejaVu9);
 
-  // Top 4-mode bar: [1 SUB-G] [2 FOXHUNT] [3 2.4G SDR] [4 SKY-SPY] [EXIT]
+  // Top 5-mode bar: [SUB-G] [FOX] [2.4G] [SKY] [RADAR] [X]
   const bool t0 = (g_rfTab == rf::RF_TAB_SUBGHZ);
   const bool t1 = (g_rfTab == rf::RF_TAB_FOXHUNT);
   const bool t2 = (g_rfTab == rf::RF_TAB_SDR24);
   const bool t3 = (g_rfTab == rf::RF_TAB_SKYSPY);
+  const bool t4 = (g_rfTab == rf::RF_TAB_RADAR);
   const uint16_t skyCol = (g_skyTable.count() > 0) ? C_RED_HI : C_MC_VIO;
 
-  g.fillRoundRect(5, 64, 63, 15, 4, t0 ? C_MT : C_CARD);
-  g.drawRoundRect(5, 64, 63, 15, 4, C_MT);
+  g.fillRoundRect(5, 64, 52, 15, 4, t0 ? C_MT : C_CARD);
+  g.drawRoundRect(5, 64, 52, 15, 4, C_MT);
   g.setTextColor(t0 ? C_BG : C_MT);
-  g.drawCenterString("SUB-G", 36, 67);
+  g.drawCenterString("SUB-G", 31, 67);
 
-  g.fillRoundRect(71, 64, 67, 15, 4, t1 ? C_GOLD : C_CARD);
-  g.drawRoundRect(71, 64, 67, 15, 4, C_GOLD);
+  g.fillRoundRect(60, 64, 48, 15, 4, t1 ? C_GOLD : C_CARD);
+  g.drawRoundRect(60, 64, 48, 15, 4, C_GOLD);
   g.setTextColor(t1 ? C_BG : C_GOLD);
-  g.drawCenterString("FOXHUNT", 104, 67);
+  g.drawCenterString("FOX", 84, 67);
 
-  g.fillRoundRect(141, 64, 67, 15, 4, t2 ? C_CYAN : C_CARD);
-  g.drawRoundRect(141, 64, 67, 15, 4, C_CYAN);
+  g.fillRoundRect(111, 64, 50, 15, 4, t2 ? C_CYAN : C_CARD);
+  g.drawRoundRect(111, 64, 50, 15, 4, C_CYAN);
   g.setTextColor(t2 ? C_BG : C_CYAN);
-  g.drawCenterString("2.4G SDR", 174, 67);
+  g.drawCenterString("2.4G", 136, 67);
 
-  g.fillRoundRect(211, 64, 63, 15, 4, t3 ? skyCol : C_CARD);
-  g.drawRoundRect(211, 64, 63, 15, 4, skyCol);
+  g.fillRoundRect(164, 64, 50, 15, 4, t3 ? skyCol : C_CARD);
+  g.drawRoundRect(164, 64, 50, 15, 4, skyCol);
   g.setTextColor(t3 ? C_BG : skyCol);
-  g.drawCenterString("SKY-SPY", 242, 67);
+  g.drawCenterString("SKY", 189, 67);
 
-  g.fillRoundRect(277, 64, 38, 15, 4, C_CARD2);
-  g.drawRoundRect(277, 64, 38, 15, 4, C_LINE);
+  g.fillRoundRect(217, 64, 60, 15, 4, t4 ? C_MT : C_CARD);
+  g.drawRoundRect(217, 64, 60, 15, 4, C_MT);
+  g.setTextColor(t4 ? C_BG : C_MT);
+  g.drawCenterString("RADAR", 247, 67);
+
+  g.fillRoundRect(280, 64, 35, 15, 4, C_CARD2);
+  g.drawRoundRect(280, 64, 35, 15, 4, C_LINE);
   g.setTextColor(C_SOFT);
-  g.drawCenterString("EXIT", 296, 67);
+  g.drawCenterString("EXIT", 297, 67);
 
   if (g_rfTab == rf::RF_TAB_SUBGHZ || g_rfTab == rf::RF_TAB_SDR24) {
     // Live 76-bin spectrum + peak-hold graph (y = 81..134, h = 54)
@@ -4000,7 +4174,7 @@ static void drawRfSuite(GFX& g) {
     }
     g.setTextColor(C_MUTED);
     g.drawCenterString(sub, 160, 199);
-  } else {
+  } else if (g_rfTab == rf::RF_TAB_SKYSPY) {
     // Tab 3: SKY-SPY Passive Drone Remote ID (ASTM F3411) + UAV OUI + Camera Signature Recon
     const size_t nTracks = g_skyTable.count();
     const size_t nRid    = g_skyTable.remoteIdCount();
@@ -4154,6 +4328,143 @@ static void drawRfSuite(GFX& g) {
 
     g.setTextColor(C_MUTED);
     g.drawCenterString("ASTM F3411 + DJI/Autel/Parrot/Skydio OUI · USB JSON live", 160, 199);
+  } else if (g_rfTab == rf::RF_TAB_RADAR) {
+    // Polar Node Radar (left 150x128) + Selected Node & Encrypted DM Controls (right 154x128)
+    const NodeEntry* nodes[64];
+    size_t nNodes = collectRadarNodes(nodes, 64);
+    if (g_radarSelIdx >= nNodes) g_radarSelIdx = 0;
+
+    // Origin: pinned GPS origin if set, otherwise centroid of positioned nodes
+    int32_t origLat = 0, origLon = 0;
+    bool hasOrigin = g_hasFoxRefPos;
+    if (hasOrigin) {
+      origLat = g_foxRefLatE7; origLon = g_foxRefLonE7;
+    } else {
+      int64_t sLat = 0, sLon = 0;
+      int cnt = 0;
+      for (size_t i = 0; i < nNodes; ++i) {
+        if (nodes[i]->hasPos) { sLat += nodes[i]->latE7; sLon += nodes[i]->lonE7; ++cnt; }
+      }
+      if (cnt > 0) { origLat = int32_t(sLat / cnt); origLon = int32_t(sLon / cnt); hasOrigin = true; }
+    }
+
+    // Compute auto-scale radius (min 500 m)
+    float maxDist = 500.0f;
+    if (hasOrigin) {
+      for (size_t i = 0; i < nNodes; ++i) {
+        if (!nodes[i]->hasPos) continue;
+        float d = haversineMeters(origLat, origLon, nodes[i]->latE7, nodes[i]->lonE7);
+        if (d > maxDist) maxDist = d;
+      }
+    }
+    maxDist *= 1.15f;
+
+    // Radar scope box (x=6..156, y=82..210)
+    const int cx = 81, cy = 146, rad = 56;
+    g.fillRoundRect(6, 82, 150, 128, 5, C_CARD);
+    g.drawRoundRect(6, 82, 150, 128, 5, C_LINE);
+    g.drawCircle(cx, cy, rad, 0x1244);
+    g.drawCircle(cx, cy, (rad * 2) / 3, 0x1183);
+    g.drawCircle(cx, cy, rad / 3, 0x1183);
+    g.drawFastHLine(cx - rad, cy, rad * 2, 0x1142);
+    g.drawFastVLine(cx, cy - rad, rad * 2, 0x1142);
+    g.fillCircle(cx, cy, 2, C_GOLD);
+    g.setFont(&fonts::DejaVu9);
+    g.setTextColor(C_MUTED);
+    g.drawCenterString("N", cx, cy - rad - 9);
+    g.drawString("E", cx + rad + 2, cy - 4);
+    g.drawString("W", cx - rad - 10, cy - 4);
+    char rngLbl[16];
+    if (maxDist >= 1000.0f) snprintf(rngLbl, sizeof(rngLbl), "%.1fkm", maxDist / 1000.0f);
+    else snprintf(rngLbl, sizeof(rngLbl), "%.0fm", maxDist);
+    g.drawString(rngLbl, 10, 198);
+    if (g_radarRepeatersOnly) {
+      g.setTextColor(C_GOLD);
+      g.drawRightString("RPT", 152, 85);
+    }
+
+    // Plot each node (true GPS bearing/range if hasPos, else RSSI ring + deterministic angle)
+    for (size_t i = 0; i < nNodes; ++i) {
+      const NodeEntry* e = nodes[i];
+      float frac = 0.5f, angRad = 0.0f;
+      if (hasOrigin && e->hasPos) {
+        float d = haversineMeters(origLat, origLon, e->latE7, e->lonE7);
+        int brg = initialBearingDeg(origLat, origLon, e->latE7, e->lonE7);
+        frac = min(1.0f, d / maxDist);
+        angRad = (float(brg) - 90.0f) * (3.14159265f / 180.0f);
+      } else {
+        // Fallback: RSSI distance ring (-40 dBm = inner, -120 dBm = outer)
+        frac = constrain((-e->lastRssi - 40.0f) / 80.0f, 0.18f, 0.92f);
+        angRad = float((e->id * 137u) % 360u) * (3.14159265f / 180.0f);
+      }
+      int px = cx + int(lroundf(cosf(angRad) * frac * float(rad - 4)));
+      int py = cy + int(lroundf(sinf(angRad) * frac * float(rad - 4)));
+      bool isRpt = NodeTable<64>::isRepeater(*e);
+      uint16_t col = isRpt ? C_GOLD : (e->net == 0 ? C_MT : C_CYAN);
+      if (isRpt) g.fillTriangle(px, py - 4, px - 4, py + 3, px + 4, py + 3, col);
+      else       g.fillCircle(px, py, 3, col);
+      if (i == g_radarSelIdx) g.drawCircle(px, py, 6, C_TEXT);
+    }
+
+    // Right panel: Node details + [OK] DM + [A] ANNOUNCE + [R] RPT
+    g.fillRoundRect(160, 82, 154, 128, 5, C_CARD);
+    g.drawRoundRect(160, 82, 154, 128, 5, C_LINE);
+    if (nNodes == 0) {
+      g.setTextColor(C_GOLD);
+      g.drawCenterString("NO NODES HEARD", 237, 102);
+      g.setTextColor(C_SOFT);
+      g.drawCenterString("Listening MT+MC...", 237, 118);
+      g.setTextColor(C_CYAN);
+      g.drawCenterString("Press OK to Announce", 237, 134);
+    } else {
+      const NodeEntry* s = nodes[g_radarSelIdx];
+      char hdr[24];
+      snprintf(hdr, sizeof(hdr), "%s %u/%u", s->net == 0 ? "MT" : "MC",
+               unsigned(g_radarSelIdx + 1), unsigned(nNodes));
+      g.setTextColor(s->net == 0 ? C_MT : C_CYAN);
+      g.drawString(hdr, 166, 87);
+      if (s->hasPubKey) {
+        g.setTextColor(C_GOLD);
+        g.drawRightString("PKI OK", 308, 87);
+      }
+      const char* nm = s->longName[0] ? s->longName : (s->shortName[0] ? s->shortName : "Unknown");
+      g.setTextColor(C_TEXT);
+      drawTruncatedText(g, nm, 166, 101, 142);
+
+      char rfL[32];
+      snprintf(rfL, sizeof(rfL), "%.0fdBm SNR%+.1f %uh", s->lastRssi, s->lastSnr, unsigned(s->lastHops));
+      g.setTextColor(C_SOFT);
+      drawTruncatedText(g, rfL, 166, 115, 142);
+
+      char posL[32];
+      if (hasOrigin && s->hasPos) {
+        formatRangeBearing(origLat, origLon, s->latE7, s->lonE7, posL, sizeof(posL));
+        g.setTextColor(C_CYAN);
+      } else {
+        snprintf(posL, sizeof(posL), s->hasPubKey ? "E2E DM Ready" : "No PKI key yet");
+        g.setTextColor(s->hasPubKey ? C_MT : C_MUTED);
+      }
+      drawTruncatedText(g, posL, 166, 129, 142);
+
+      // Action buttons inside right card
+      g.fillRoundRect(166, 146, 142, 18, 4, s->hasPubKey ? C_MT_DK : C_CARD2);
+      g.drawRoundRect(166, 146, 142, 18, 4, s->hasPubKey ? C_MT : C_LINE);
+      g.setTextColor(s->hasPubKey ? C_MT : C_MUTED);
+      g.drawCenterString(s->hasPubKey ? "[OK] ENCRYPTED DM" : "WAIT FOR KEY", 237, 151);
+    }
+    // Bottom two mini buttons: [A] ANN | [R] RPT
+    g.fillRoundRect(166, 168, 69, 18, 4, C_MC_DK);
+    g.drawRoundRect(166, 168, 69, 18, 4, C_CYAN);
+    g.setTextColor(C_CYAN);
+    g.drawCenterString("[A] ANN", 200, 173);
+
+    g.fillRoundRect(239, 168, 69, 18, 4, g_radarRepeatersOnly ? C_GOLD : C_CARD2);
+    g.drawRoundRect(239, 168, 69, 18, 4, C_GOLD);
+    g.setTextColor(g_radarRepeatersOnly ? C_BG : C_GOLD);
+    g.drawCenterString("[R] RPT", 273, 173);
+
+    g.setTextColor(C_MUTED);
+    g.drawCenterString("UP/DN Node · OK DM", 237, 193);
   }
   drawToast(g);
 }
@@ -4315,10 +4626,21 @@ static void openEditor(EditMode mode) {
 }
 
 static Screen cancelEditorScreen() {
+  if (g_editMode == EDIT_DM) return SCR_RF;
   if (g_editMode == EDIT_FREQ) return SCR_CUSTOM_RF;
   if (g_editMode == EDIT_MT_CH || g_editMode == EDIT_MC_CH || g_editMode == EDIT_MT_KEY) return SCR_CHANNELS;
   if (g_editMode == EDIT_CALLSIGN) return SCR_SETTINGS;
   return g_msgCancelScreen;
+}
+
+static void openDmComposer(const NodeEntry& peer) {
+  g_dmPeerNet = peer.net;
+  g_dmPeerId  = peer.id;
+  memcpy(g_dmPeerPub, peer.pubKey, 32);
+  const char* nm = peer.longName[0] ? peer.longName : (peer.shortName[0] ? peer.shortName : "Peer");
+  strncpy(g_dmPeerName, nm, sizeof(g_dmPeerName) - 1);
+  g_dmPeerName[sizeof(g_dmPeerName) - 1] = '\0';
+  openEditor(EDIT_DM);
 }
 
 static void setInboxFilter(InboxFilter f, bool syncTarget = true) {
@@ -4511,6 +4833,16 @@ static void submitCompose() {
     prefs.putUChar("mc_idx", g_mcChIdx);
     showToast("MC channel saved!");
     g_screen = SCR_CHANNELS;
+  } else if (g_editMode == EDIT_DM) {
+    char msgCopy[124];
+    strncpy(msgCopy, g_draft, sizeof(msgCopy) - 1);
+    msgCopy[sizeof(msgCopy) - 1] = '\0';
+    g_draft[0] = '\0';
+    g_draftLen = 0;
+    g_editMode = EDIT_MSG;
+    g_screen = SCR_INBOX;
+    sendEncryptedDm(g_dmPeerNet, g_dmPeerId, g_dmPeerPub, g_dmPeerName, msgCopy);
+    return;
   } else if (g_editMode == EDIT_FREQ) {
     float f = strtof(g_draft, nullptr);
     if (f >= 410.0f && f <= 930.0f) {
@@ -4965,11 +5297,33 @@ static void handleTouchAt(int x, int y) {
   }
   if (g_screen == SCR_RF) {
     if (y >= 62 && y <= 80) {
-      if (x < 70)       configureRfTab(rf::RF_TAB_SUBGHZ);
-      else if (x < 140) configureRfTab(rf::RF_TAB_FOXHUNT);
-      else if (x < 210) configureRfTab(rf::RF_TAB_SDR24);
-      else if (x < 275) configureRfTab(rf::RF_TAB_SKYSPY);
+      if (x < 59)       configureRfTab(rf::RF_TAB_SUBGHZ);
+      else if (x < 110) configureRfTab(rf::RF_TAB_FOXHUNT);
+      else if (x < 163) configureRfTab(rf::RF_TAB_SDR24);
+      else if (x < 216) configureRfTab(rf::RF_TAB_SKYSPY);
+      else if (x < 278) configureRfTab(rf::RF_TAB_RADAR);
       else              leaveRfSuite(SCR_SETTINGS);
+      return;
+    }
+    if (g_rfTab == rf::RF_TAB_RADAR) {
+      const NodeEntry* nodes[64];
+      size_t nNodes = collectRadarNodes(nodes, 64);
+      if (x < 158 && y >= 82 && nNodes > 0) {
+        g_radarSelIdx = uint8_t((g_radarSelIdx + 1u) % nNodes);
+        g_dirty = true;
+      } else if (x >= 164 && y >= 144 && y <= 165) {
+        if (nNodes > 0 && nodes[g_radarSelIdx % nNodes]->hasPubKey) {
+          openDmComposer(*nodes[g_radarSelIdx % nNodes]);
+        } else {
+          broadcastDualAnnounce();
+        }
+      } else if (x >= 164 && x < 237 && y >= 166 && y <= 188) {
+        broadcastDualAnnounce();
+      } else if (x >= 237 && y >= 166 && y <= 188) {
+        g_radarRepeatersOnly = !g_radarRepeatersOnly;
+        g_radarSelIdx = 0;
+        g_dirty = true;
+      }
       return;
     }
     if (g_rfTab == rf::RF_TAB_FOXHUNT) {
@@ -5184,7 +5538,7 @@ static void handleTouchAt(int x, int y) {
     static constexpr const char* R1_SYM = "#-/:!?.,@";
     static constexpr const char* R2_SYM = "+=_$%&*";
     bool upper = (g_vkCase != 0);
-    int maxLen = isMsg ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
+    int maxLen = (isMsg || g_editMode == EDIT_DM) ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
     auto pushVkChar = [&](char ch) {
       if (g_draftLen < maxLen) {
         g_draft[g_draftLen++] = ch;
@@ -5354,7 +5708,7 @@ static void handleKey(char c) {
       submitCompose();
       return;
     }
-    int maxLen = isMsg ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
+    int maxLen = (isMsg || g_editMode == EDIT_DM) ? 120 : ((g_editMode == EDIT_MT_KEY || g_editMode == EDIT_MC_CH) ? 64 : 18);
     if (c >= 32 && c <= 126 && g_draftLen < maxLen) {
       g_draft[g_draftLen++] = c;
       g_draft[g_draftLen] = '\0';
@@ -5375,6 +5729,18 @@ static void handleKey(char c) {
     if (c == '2') { configureRfTab(rf::RF_TAB_FOXHUNT); return; }
     if (c == '3') { configureRfTab(rf::RF_TAB_SDR24); return; }
     if (c == '4') { configureRfTab(rf::RF_TAB_SKYSPY); return; }
+    if (c == '5') { configureRfTab(rf::RF_TAB_RADAR); return; }
+    if (g_rfTab == rf::RF_TAB_RADAR) {
+      if (lc == 'a') { broadcastDualAnnounce(); return; }
+      if (lc == 'r') { g_radarRepeatersOnly = !g_radarRepeatersOnly; g_radarSelIdx = 0; g_dirty = true; return; }
+      if (c == '\r' || c == '\n') {
+        const NodeEntry* nodes[64];
+        size_t nNodes = collectRadarNodes(nodes, 64);
+        if (nNodes > 0 && nodes[g_radarSelIdx % nNodes]->hasPubKey) openDmComposer(*nodes[g_radarSelIdx % nNodes]);
+        else broadcastDualAnnounce();
+        return;
+      }
+    }
     if (c == ' ') { g_rfPaused = !g_rfPaused; g_dirty = true; return; }
     if (lc == 'c') {
       if (g_rfTab == rf::RF_TAB_SKYSPY) {
@@ -5725,9 +6091,9 @@ static void handleNavEvent(uint8_t ev) {
   }
   if (g_screen == SCR_RF) {
     if (ev == 3) {
-      configureRfTab(rf::RfToolTab((int(g_rfTab) + 3) % 4));
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 4) % 5));
     } else if (ev == 4) {
-      configureRfTab(rf::RfToolTab((int(g_rfTab) + 1) % 4));
+      configureRfTab(rf::RfToolTab((int(g_rfTab) + 1) % 5));
     } else if (ev == 1 || ev == 2) {
       if (g_rfTab == rf::RF_TAB_SUBGHZ) {
         g_subSpanIdx = uint8_t((int(g_subSpanIdx) + 3 + (ev == 1 ? -1 : 1)) % 3);
@@ -5744,10 +6110,20 @@ static void handleNavEvent(uint8_t ev) {
         size_t n = g_skyTable.count();
         g_skySelIdx = uint8_t((g_skySelIdx + n + (ev == 1 ? -1 : 1)) % n);
         g_dirty = true;
+      } else if (g_rfTab == rf::RF_TAB_RADAR) {
+        const NodeEntry* nodes[64];
+        size_t n = collectRadarNodes(nodes, 64);
+        if (n > 0) { g_radarSelIdx = uint8_t((g_radarSelIdx + n + (ev == 1 ? -1 : 1)) % n); g_dirty = true; }
       }
     } else if (ev == 5) {
       if (g_rfTab == rf::RF_TAB_FOXHUNT) pingFoxhuntTarget();
       else if (g_rfTab == rf::RF_TAB_SKYSPY) transmitSkySpyAlert();
+      else if (g_rfTab == rf::RF_TAB_RADAR) {
+        const NodeEntry* nodes[64];
+        size_t n = collectRadarNodes(nodes, 64);
+        if (n > 0 && nodes[g_radarSelIdx % n]->hasPubKey) openDmComposer(*nodes[g_radarSelIdx % n]);
+        else broadcastDualAnnounce();
+      }
       else if (g_rfTab == rf::RF_TAB_SUBGHZ) { g_subSpanIdx = uint8_t((g_subSpanIdx + 1) % 3); configureRfTab(rf::RF_TAB_SUBGHZ); }
       else if (espsdr::hasRawIqSdr()) {
         g_sdrPresetIdx = uint8_t((g_sdrPresetIdx + 1) % SDR24_PRESET_COUNT);
@@ -6239,6 +6615,7 @@ void setup() {
   bool updDueAtBoot = prefs.getBool("upd_due", false);
   if (updDueAtBoot) prefs.putBool("upd_due", false);
   loadChannelsFromPrefs();
+  initDmIdentities();
   restoreInbox();
   loadRegionFromPrefs();
 #if defined(NEXUS_BOARD_M9)

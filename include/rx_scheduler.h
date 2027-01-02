@@ -78,6 +78,8 @@ public:
     uint32_t irqLatencyUs = 100;
     uint8_t lockMarginSyms = 4;
     uint8_t verifySyms = 6;
+    uint32_t maxVerifyUs = 80000;      // Cap preamble-wait false-CAD bailout (80 ms, per JonnyNeutron/duo)
+    uint32_t maxHeaderWaitUs = 300000; // Cap header-wait bailout after preamble (300 ms)
     bool earlyAbort = true;
   };
 
@@ -189,7 +191,9 @@ public:
       s.nextDeadlineUs = nowUs + s.periodUs;
       return scheduleNext(nowUs, EdfActionKind::AbortToCad);
     }
-    uint32_t limit = headerSeen_ ? s.maxPacketUs : (s.verifyUs * 2 + 100000);
+    uint32_t hdrLimit = s.verifyUs * 2 + 100000;
+    if (cfg_.maxHeaderWaitUs > 0 && hdrLimit > cfg_.maxHeaderWaitUs) hdrLimit = cfg_.maxHeaderWaitUs;
+    uint32_t limit = headerSeen_ ? s.maxPacketUs : hdrLimit;
     if (elapsed >= limit) {
       s.nextDeadlineUs = nowUs + s.periodUs;
       headerSeen_ = preambleSeen_ = false;
@@ -220,6 +224,7 @@ private:
     if (period < minPeriod) period = minPeriod;
     s.periodUs = uint32_t(period);
     s.verifyUs = uint32_t(double(cfg_.verifySyms) * sym + double(retuneMeasuredUs_) + 2000.0);
+    if (cfg_.maxVerifyUs > 0 && s.verifyUs > cfg_.maxVerifyUs) s.verifyUs = cfg_.maxVerifyUs;
     s.maxPacketUs = phy::airtimeUs(s.profile, 255) + 50000;
   }
 

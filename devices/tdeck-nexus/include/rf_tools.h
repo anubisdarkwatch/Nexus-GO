@@ -26,6 +26,7 @@ enum RfToolTab : uint8_t {
   RF_TAB_FOXHUNT = 1, // LoRa Foxhunt bell-curve, Warmer/Colder & Geiger cadence tracker
   RF_TAB_SDR24   = 2, // 1.83-2.80 GHz ESP-SDR I/Q FFT (S3) / 2.4 GHz Wi-Fi 6 scan (P4)
   RF_TAB_SKYSPY  = 3, // Passive Drone Remote ID (ASTM F3411) + UAV Wi-Fi OUI Recon
+  RF_TAB_RADAR   = 4, // Polar Node Radar + Encrypted DM Launcher (MT PKI & MC Ed25519)
 };
 
 enum FoxTrend : uint8_t {

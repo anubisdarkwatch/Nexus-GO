@@ -220,9 +220,21 @@ public:
     return e;
   }
 
+  static constexpr size_t capacity() { return Cap; }
+
+  const NodeEntry* at(size_t i) const {
+    return (i < Cap && entries_[i].used) ? &entries_[i] : nullptr;
+  }
+
+  static bool isRepeater(const NodeEntry& e) {
+    if (e.net == 0) return (e.role == 2 || e.role == 3 || e.role == 4 || e.role == 11);
+    return (e.role == 2 || e.role == 3);
+  }
+
   NodeEntry& upsertMcAdvert(const char* name, uint8_t advertType, uint32_t pubPrefix,
                             bool hasPos, int32_t latE7, int32_t lonE7,
-                            float rssi, float snr, uint8_t hops, uint32_t nowSec) {
+                            float rssi, float snr, uint8_t hops, uint32_t nowSec,
+                            const uint8_t* pubKey32 = nullptr) {
     uint32_t key = pubPrefix ? pubPrefix : hashNameKey(name);
     NodeEntry& e = allocOrGet(1, key ? key : 1u, nowSec);
     if (name && *name) {
@@ -232,6 +244,14 @@ public:
       e.shortName[4] = '\0';
     }
     e.role = advertType;
+    if (pubKey32) {
+      uint8_t acc = 0;
+      for (int i = 0; i < 32; ++i) acc |= pubKey32[i];
+      if (acc != 0) {
+        memcpy(e.pubKey, pubKey32, 32);
+        e.hasPubKey = true;
+      }
+    }
     if (hasPos && (latE7 != 0 || lonE7 != 0)) {
       e.hasPos = true;
       e.latE7 = latE7;
