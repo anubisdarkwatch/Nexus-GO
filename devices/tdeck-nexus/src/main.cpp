@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.43-aio";
+  static constexpr const char* FW_VER        = "0.8.44-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -494,6 +494,11 @@ static float g_lastRssi[2] = {0, 0};
 static float g_lastSnr[2] = {0, 0};
 static bool g_hasRf[2] = {false, false};
 static uint32_t g_radioErrors = 0;
+static int16_t  g_lastRadioErr = 0;
+static char     g_lastRadioOp = ' ';
+#if defined(NEXUS_BOARD_X2)
+static bool     g_x2CadFallback = false;
+#endif
 
 // Post-TX confirmation listen window (temporarily holds single radio on TX net)
 static int8_t g_ackWaitNet = -1;
@@ -959,10 +964,16 @@ static bool tuneProfile(uint8_t idx) {
   if (st == RADIOLIB_ERR_NONE) st = radio.setCodingRate(p.cr);
   if (st == RADIOLIB_ERR_NONE) st = radio.setSyncWord(p.sync);
   if (st == RADIOLIB_ERR_NONE) st = radio.setPreambleLength(p.preamble);
+#if defined(NEXUS_BOARD_X2)
+  if (st == RADIOLIB_ERR_NONE) st = radio.setCRC(2);
+#else
   if (st == RADIOLIB_ERR_NONE) st = radio.setCRC(true);
+#endif
   g_retuneUs = micros() - t0;
   if (st != RADIOLIB_ERR_NONE) {
     g_radioErrors++;
+    g_lastRadioErr = st;
+    g_lastRadioOp = 'T';
     g_tunedProfile = -1;
     return false;
   }
@@ -1034,9 +1045,35 @@ static bool startEdfCad(uint8_t prof, const phy::CadParams& cad) {
     }
   };
   g_cadStartUs = micros();
+#if defined(NEXUS_BOARD_X2)
+  int16_t st = RADIOLIB_ERR_NONE;
+  if (!g_x2CadFallback) {
+    st = radio.startChannelScan(cfg);
+    if (st != RADIOLIB_ERR_NONE) {
+      g_x2CadFallback = true;
+    }
+  }
+  if (g_x2CadFallback) {
+    ChannelScanConfig_t fb = {
+      .cad = {
+        .symNum   = RADIOLIB_LR2021_CAD_PARAM_DEFAULT,
+        .detPeak  = RADIOLIB_LR2021_CAD_PARAM_DEFAULT,
+        .detMin   = RADIOLIB_LR2021_CAD_PARAM_DEFAULT,
+        .exitMode = RADIOLIB_LR2021_CAD_EXIT_MODE_FALLBACK,
+        .timeout  = 0,
+        .irqFlags = RADIOLIB_IRQ_CAD_DEFAULT_FLAGS,
+        .irqMask  = RADIOLIB_IRQ_CAD_DEFAULT_MASK,
+      }
+    };
+    st = radio.startChannelScan(fb);
+  }
+#else
   int16_t st = radio.startChannelScan(cfg);
+#endif
   if (st != RADIOLIB_ERR_NONE) {
     g_radioErrors++;
+    g_lastRadioErr = st;
+    g_lastRadioOp = 'C';
     return false;
   }
   return true;
@@ -1048,6 +1085,8 @@ static bool startFixedRx(uint8_t prof) {
   int16_t st = radio.startReceive();
   if (st != RADIOLIB_ERR_NONE) {
     g_radioErrors++;
+    g_lastRadioErr = st;
+    g_lastRadioOp = 'R';
     return false;
   }
   return true;
@@ -2349,6 +2388,9 @@ static void serviceRadio() {
       radio.clearIrqFlags(RADIOLIB_LR11X0_IRQ_CAD_DONE | RADIOLIB_LR11X0_IRQ_CAD_DETECTED);
 #elif defined(NEXUS_BOARD_X2)
       radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_CAD_DONE | RADIOLIB_LR2021_IRQ_CAD_DETECTED);
+      if (g_x2CadFallback) {
+        radio.startReceive();
+      }
 #else
       radio.clearIrqFlags(RADIOLIB_SX126X_IRQ_CAD_DONE | RADIOLIB_SX126X_IRQ_CAD_DETECTED);
 #endif
@@ -2839,7 +2881,11 @@ static void drawHome(GFX& g) {
   snprintf(b1, sizeof(b1), "%lu", (unsigned long)scans);
   snprintf(b2, sizeof(b2), "%lu", (unsigned long)hits);
   snprintf(b3, sizeof(b3), "%lu", (unsigned long)falses);
-  snprintf(b4, sizeof(b4), "%lu", (unsigned long)g_radioErrors);
+  if (g_radioErrors > 0 && g_lastRadioErr != 0) {
+    snprintf(b4, sizeof(b4), "%c%d", g_lastRadioOp, int(g_lastRadioErr));
+  } else {
+    snprintf(b4, sizeof(b4), "%lu", (unsigned long)g_radioErrors);
+  }
 
   g.setFont(&fonts::DejaVu12);
   g.setTextColor(C_CYAN); g.drawCenterString(b1, 40,  sy + 18);
