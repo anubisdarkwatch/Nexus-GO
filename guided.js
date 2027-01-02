@@ -1,7 +1,7 @@
-import {boards,images} from './catalog.js?v=1941';
+import {boards,images} from './catalog.js?v=1942';
 import {decorate} from './graphics.js?v=130';
 import {validateProfile,atlasProfile} from './profile.js?v=190';
-import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=1941';
+import {connect,close,readAll,write,saveLocal,assemble,plan,planL2,fullL2,snapshot,importGroup,newGroup,verifyBoot,check} from './engine.js?v=1942';
 import {markWriteStart,clearWriteMark,pendingWrite} from './recovery.js?v=190';
 const $=id=>document.getElementById(id);
 const text=(id,t)=>$(id).textContent=t;
