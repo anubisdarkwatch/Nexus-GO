@@ -1,6 +1,6 @@
 import {validateProfile} from './profile.js?v=190';
 import {ESPLoader,Transport,unzlibSync,md5} from './vendor.js';
-import {boards,images} from './catalog.js?v=1940';
+import {boards,images} from './catalog.js?v=1941';
 const APP=65536, MB=1048576, encoder=new TextEncoder();
 export const check=(ok,msg)=>{if(!ok)throw new Error(msg)};
 export const hex=a=>Array.from(a,x=>x.toString(16).padStart(2,'0')).join('');
@@ -208,10 +208,11 @@ export async function frame(t,n){
   t.buffer=new Uint8Array(0);
   for(let i=0;i<chunk.length;i++){
    let b=chunk[i];
-   if(!started){check(b===192,'Invalid USB response.');started=true;continue}
+   if(!started){if(b===192){started=true;}continue}
    if(esc){check(b===220||b===221,'Damaged USB frame.');b=b===220?192:219;esc=false}
    else if(b===219){esc=true;continue}
    else if(b===192){
+    if(pos===0)continue; // ignore consecutive SLIP sync delimiters (0xC0 0xC0)
     check(pos===n,'Incomplete USB transfer.');t.buffer=chunk.subarray(i+1);return out;
    }
    check(pos<n,'Oversized USB frame.');out[pos++]=b;
@@ -222,16 +223,36 @@ export async function frame(t,n){
 export async function readAll(dev,progress){
  const {loader:l,size}=dev,t=l.transport;
  const buf=new Uint8Array(size);
- // Limit in-flight packets on hardware UART bridges (CH340K on M9) to avoid FIFO overruns.
- const inFlight=dev.board==='M9'?2:16;
- await l.checkCommand('read flash',0xd2,ints(0,size,4096,inFlight));
- for(let off=0;off<size;off+=4096){
-  buf.set(await frame(t,4096),off);
-  await t.write(ints(off+4096));
-  if(off%16384===0)progress(off/size);
+ // Keep in-flight window modest (4x4KB on USB-CDC, 2x4KB on CH340K M9) and read in 1 MB chunks
+ // with per-chunk MD5 verification + automatic retry to survive transient WebSerial/USB-hub hiccups.
+ const chunkSize=Math.min(size,MB);
+ for(let base=0;base<size;base+=chunkSize){
+  const len=Math.min(chunkSize,size-base);
+  let ok=false,lastErr=null;
+  for(let attempt=0;attempt<3&&!ok;attempt++){
+   const inFlight=attempt>0?1:(dev.board==='M9'?2:4);
+   try{
+    t.buffer=new Uint8Array(0);
+    await l.checkCommand('read flash',0xd2,ints(base,len,4096,inFlight));
+    for(let off=0;off<len;off+=4096){
+     buf.set(await frame(t,4096),base+off);
+     await t.write(ints(off+4096));
+     if((base+off)%16384===0)progress((base+off)/size);
+    }
+    const sum=await frame(t,16);
+    check(equal(sum,md5(buf.subarray(base,base+len))),'Backup transfer verification failed.');
+    ok=true;
+   }catch(e){
+    lastErr=e;
+    // Drain any in-flight bytes and resync stub before retrying at inFlight=1
+    try{await t.write(ints(len))}catch{}
+    for(let w=0;w<15;w++){t.buffer=new Uint8Array(0);await new Promise(r=>setTimeout(r,20));}
+    try{await l.sync()}catch{}
+   }
+  }
+  if(!ok)throw lastErr;
  }
- const sum=await frame(t,16);
- check(equal(sum,md5(buf))&&!buf.every(x=>x===0),'Backup transfer verification failed.');
+ check(!buf.every(x=>x===0),'Backup transfer verification failed.');
  check(size!==32*MB||!equal(buf.subarray(0,16*MB),buf.subarray(16*MB)),'Unexpected mirrored flash.');
  progress(1);return buf;
 }
