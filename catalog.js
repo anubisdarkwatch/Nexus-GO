@@ -44,7 +44,7 @@ export const boards={
  ],
  "X2": [
   "MeshPager X2",
-  "0.8.42-aio",
+  "0.8.43-aio",
   "ESP32-S3",
   [
    8,
@@ -300,11 +300,11 @@ export const images={
   "appSHA": "27431a4ab41ffcb99b06a75eed250a11825e60b6c428371084efdcac6335b8b8"
  },
  "X2aio": {
-  "sha": "00d26f50d8b490c4ffbf72cda346a62f59c587c64d3b2a0ba9e5bad3d448eb4b",
-  "len": 1341984,
+  "sha": "3037020c631a2621a6b1f521920ba49a8ac310ebce005496a41ad050846c18eb",
+  "len": 1342016,
   "slots": [],
-  "version": "0.8.42-aio",
-  "appSHA": "2fb3a9c3e19e36b77571fcce67a75a08ce46ea361ed908b1fafcadc322f351de"
+  "version": "0.8.43-aio",
+  "appSHA": "186fe09963966f6cbb5a9360aed8d2ee7e80546933c8ed14f787d780cbc0b3b7"
  },
  "P45aio": {
   "sha": "4fb50a8d3a498828825651835fd1da69be71c0364bfef93cee0cb32770a0ab53",
