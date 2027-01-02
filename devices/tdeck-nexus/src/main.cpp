@@ -30,7 +30,7 @@
 #elif defined(NEXUS_BOARD_X2)
   #define NEXUS_HAS_DPAD_VK 1
   #include "board_x2.h"
-  static constexpr const char* FW_VER        = "0.8.44-aio";
+  static constexpr const char* FW_VER        = "0.8.45-aio";
   static constexpr const char* BOARD_OTA_KEY = "X2aio";
   static constexpr const char* BOARD_NAME    = "MeshPager X2";
   static constexpr const char* BOARD_SIG     = "MESHPAGER X2";
@@ -2432,7 +2432,8 @@ static void serviceRadio() {
     }
     if (irq & RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID) {
       g_edf.onHeader(nowUs);
-      radio.clearIrqFlags(RADIOLIB_LR2021_IRQ_LORA_HEADER_VALID);
+      // Do NOT clear LORA_HEADER_VALID here: LR2021::readData() checks that this bit is still
+      // set on RX_DONE (otherwise it returns RADIOLIB_ERR_LORA_HEADER_DAMAGED) and clears it itself.
     }
     if (irq & (RADIOLIB_LR2021_IRQ_RX_DONE | RADIOLIB_LR2021_IRQ_CRC_ERROR)) {
       uint8_t prof = g_edf.activeProfile();
